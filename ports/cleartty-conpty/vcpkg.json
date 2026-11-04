@@ -1,0 +1,8 @@
+{
+  "name": "cleartty-conpty",
+  "version": "1.25.260930003",
+  "description": "Pinned Microsoft ConPTY runtime and matching OpenConsole host",
+  "homepage": "https://github.com/microsoft/terminal",
+  "license": "MIT",
+  "supports": "windows & !uwp"
+}

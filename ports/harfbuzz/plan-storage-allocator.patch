@@ -1,0 +1,375 @@
+--- a/src/hb-map.hh
++++ b/src/hb-map.hh
+@@ -53,7 +53,7 @@
+ 
+     if (item_t::is_trivial)
+     {
+-      items = (item_t *) hb_malloc (sizeof (item_t) * (o.mask + 1));
++      items = allocate_items ((size_t) o.mask + 1u);
+       if (unlikely (!items))
+       {
+ 	successful = false;
+@@ -144,6 +144,27 @@
+   unsigned int mask;
+   unsigned int prime;
+   item_t *items;
++  /* Private empty-map borrow; selected local feature maps finish before Face. */
++  const hb_face_allocator_t *storage_allocator;
++  void bind_storage_allocator (const hb_face_allocator_t *allocator)
++  {
++    static_assert (item_t::is_trivial, "Selected local maps require trivial values");
++    assert (!items && !population && !storage_allocator);
++    storage_allocator = allocator;
++  }
++  item_t *allocate_items (size_t count)
++  {
++    if (count > SIZE_MAX / sizeof (item_t)) return nullptr;
++    const size_t bytes = count * sizeof (item_t);
++    return (item_t *) (storage_allocator ?
++      storage_allocator->allocate (storage_allocator->context, bytes) : hb_malloc (bytes));
++  }
++  void free_items (item_t *storage, size_t count)
++  {
++    if (!storage) return;
++    if (storage_allocator) storage_allocator->deallocate (storage_allocator->context, storage, count * sizeof (item_t));
++    else hb_free (storage);
++  }
+ 
+   friend void swap (hb_hashmap_t& a, hb_hashmap_t& b) noexcept
+   {
+@@ -155,6 +176,7 @@
+     hb_swap (a.mask, b.mask);
+     hb_swap (a.prime, b.prime);
+     hb_swap (a.items, b.items);
++    hb_swap (a.storage_allocator, b.storage_allocator);
+   }
+   void init ()
+   {
+@@ -166,6 +188,7 @@
+     mask = 0;
+     prime = 0;
+     items = nullptr;
++    storage_allocator = nullptr;
+   }
+   void fini ()
+   {
+@@ -177,7 +200,7 @@
+       if (!item_t::is_trivial)
+ 	for (unsigned i = 0; i < size; i++)
+ 	  items[i].~item_t ();
+-      hb_free (items);
++      free_items (items, size);
+       items = nullptr;
+     }
+     population = occupancy = 0;
+@@ -185,6 +208,7 @@
+ 
+   void reset ()
+   {
++    if (storage_allocator && !successful) return;
+     successful = true;
+     clear ();
+   }
+@@ -195,11 +219,13 @@
+   {
+     if (unlikely (!successful)) return false;
+ 
+-    if (new_population != 0 && (new_population + new_population / 2) < mask) return true;
+-
+-    unsigned int power = hb_bit_storage (hb_max ((unsigned) population, new_population) * 2 + 8);
++    if (new_population != 0 && ((size_t) new_population + new_population / 2) < mask) return true;
++    const unsigned target = hb_max ((unsigned) population, new_population);
++    if (target > (UINT_MAX - 8u) / 2u) { successful = false; return false; }
++    unsigned int power = hb_bit_storage (target * 2u + 8u);
++    if (power >= sizeof (unsigned) * 8u) { successful = false; return false; }
+     unsigned int new_size = 1u << power;
+-    item_t *new_items = (item_t *) hb_malloc ((size_t) new_size * sizeof (item_t));
++    item_t *new_items = allocate_items (new_size);
+     if (unlikely (!new_items))
+     {
+       successful = false;
+@@ -235,7 +261,7 @@
+       for (unsigned int i = 0; i < old_size; i++)
+ 	old_items[i].~item_t ();
+ 
+-    hb_free (old_items);
++    free_items (old_items, old_size);
+ 
+     return true;
+   }
+--- a/src/hb-ot-map.hh
++++ b/src/hb-ot-map.hh
+@@ -95,7 +95,7 @@
+     pause_func_t pause_func;
+   };
+ 
+-  void init ()
++  void init (const hb_face_allocator_t *allocator)
+   {
+     hb_memset (this, 0, sizeof (*this));
+ 
+@@ -105,6 +105,19 @@
+       lookups[table_index].init0 ();
+       stages[table_index].init0 ();
+     }
++    storage_allocator = allocator ? *allocator : hb_face_allocator_t {};
++    if (storage_allocator.allocate) {
++      features.bind_storage_allocator (&storage_allocator);
++      for (unsigned table_index = 0; table_index < 2; ++table_index) {
++        lookups[table_index].bind_storage_allocator (&storage_allocator);
++        stages[table_index].bind_storage_allocator (&storage_allocator);
++      }
++    }
++  }
++  bool allocation_successful () const
++  {
++    return !features.in_error () && !lookups[0].in_error () && !lookups[1].in_error () &&
++           !stages[0].in_error () && !stages[1].in_error ();
+   }
+   void fini ()
+   {
+@@ -178,6 +191,7 @@
+ 
+   hb_mask_t global_mask = 0;
+ 
++  hb_face_allocator_t storage_allocator; /* Stable copied descriptor; no Face borrow. */
+   hb_sorted_vector_t<feature_map_t> features;
+   hb_vector_t<lookup_map_t> lookups[2]; /* GSUB/GPOS */
+   hb_vector_t<stage_map_t> stages[2]; /* GSUB/GPOS */
+@@ -222,6 +236,7 @@
+ 				unsigned int value=1);
+ 
+   HB_INTERNAL bool has_feature (hb_tag_t tag);
++  HB_INTERNAL bool allocation_successful () const;
+ 
+   void add_feature (const hb_ot_map_feature_t &feat)
+   { add_feature (feat.tag, feat.flags); }
+--- a/src/hb-ot-map.cc
++++ b/src/hb-ot-map.cc
+@@ -53,6 +53,11 @@
+ 
+   face = face_;
+   props = props_;
++  if (face->allocator.allocate) {
++    feature_infos.bind_storage_allocator (&face->allocator);
++    for (unsigned table_index = 0; table_index < 2; ++table_index)
++      stages[table_index].bind_storage_allocator (&face->allocator);
++  }
+ 
+   /* Fetch script/language indices for GSUB/GPOS.  We need these later to skip
+    * features not available in either table and not waste precious bits for them. */
+@@ -94,12 +99,19 @@
+     stages[table_index].fini ();
+ }
+ 
++bool hb_ot_map_builder_t::allocation_successful () const
++{
++  return !face->allocation_failed.get_acquire () && !feature_infos.in_error () &&
++         !stages[0].in_error () && !stages[1].in_error ();
++}
++
+ void hb_ot_map_builder_t::add_feature (hb_tag_t tag,
+ 				       hb_ot_map_feature_flags_t flags,
+ 				       unsigned int value)
+ {
+-  if (unlikely (!tag)) return;
++  if (unlikely (!tag || !allocation_successful ())) return;
+   feature_info_t *info = feature_infos.push();
++  if (feature_infos.in_error ()) { face->allocation_failed.set_release (1); return; }
+   info->tag = tag;
+   info->seq = feature_infos.length;
+   info->max_value = value;
+@@ -111,6 +123,7 @@
+ 
+ bool hb_ot_map_builder_t::has_feature (hb_tag_t tag)
+ {
++  if (!allocation_successful ()) return false;
+   for (unsigned int table_index = 0; table_index < 2; table_index++)
+   {
+     if (hb_ot_layout_language_find_feature (face,
+@@ -136,6 +149,7 @@
+ 				  bool          per_syllable,
+ 				  hb_tag_t      feature_tag)
+ {
++  if (!allocation_successful () || !m.allocation_successful ()) return;
+   unsigned int lookup_indices[32];
+   unsigned int offset, len;
+   unsigned int table_lookup_count;
+@@ -157,6 +171,7 @@
+       if (lookup_indices[i] >= table_lookup_count)
+ 	continue;
+       hb_ot_map_t::lookup_map_t *lookup = m.lookups[table_index].push ();
++      if (m.lookups[table_index].in_error ()) { face->allocation_failed.set_release (1); return; }
+       lookup->mask = mask;
+       lookup->index = lookup_indices[i];
+       lookup->auto_zwnj = auto_zwnj;
+@@ -173,7 +188,9 @@
+ 
+ void hb_ot_map_builder_t::add_pause (unsigned int table_index, hb_ot_map_t::pause_func_t pause_func)
+ {
++  if (!allocation_successful ()) return;
+   stage_info_t *s = stages[table_index].push ();
++  if (stages[table_index].in_error ()) { face->allocation_failed.set_release (1); return; }
+   s->index = current_stage[table_index];
+   s->pause_func = pause_func;
+ 
+@@ -184,6 +201,7 @@
+ hb_ot_map_builder_t::compile (hb_ot_map_t                  &m,
+ 			      const hb_ot_shape_plan_key_t &key)
+ {
++  if (!allocation_successful ()) return;
+   unsigned int global_bit_shift = 8 * sizeof (hb_mask_t) - 1;
+   unsigned int global_bit_mask = 1u << global_bit_shift;
+ 
+@@ -237,15 +255,21 @@
+ 	f[j].stage[1] = hb_min (f[j].stage[1], f[i].stage[1]);
+       }
+     feature_infos.shrink (j + 1);
++    if (feature_infos.in_error ()) { face->allocation_failed.set_release (1); return; }
+   }
+ 
+   hb_map_t feature_indices[2];
+-  for (unsigned int table_index = 0; table_index < 2; table_index++)
++  for (unsigned int table_index = 0; table_index < 2; table_index++) {
++    if (face->allocator.allocate) feature_indices[table_index].bind_storage_allocator (&face->allocator);
+     hb_ot_layout_collect_features_map (face,
+-				       table_tags[table_index],
+-				       script_index[table_index],
+-				       language_index[table_index],
+-				       &feature_indices[table_index]);
++                                       table_tags[table_index],
++                                       script_index[table_index],
++                                       language_index[table_index],
++                                       &feature_indices[table_index]);
++    if (feature_indices[table_index].in_error () || !allocation_successful ()) {
++      face->allocation_failed.set_release (1); return;
++    }
++  }
+ 
+   /* Allocate bits now */
+   static_assert ((!(HB_GLYPH_FLAG_DEFINED & (HB_GLYPH_FLAG_DEFINED + 1))), "");
+@@ -299,6 +323,7 @@
+ 
+ 
+     hb_ot_map_t::feature_map_t *map = m.features.push ();
++    if (m.features.in_error ()) { face->allocation_failed.set_release (1); return; }
+ 
+     map->tag = info->tag;
+     map->index[0] = feature_index[0];
+@@ -327,7 +352,9 @@
+     m.features.qsort ();
+ 
+   add_gsub_pause (nullptr);
++  if (!allocation_successful ()) return;
+   add_gpos_pause (nullptr);
++  if (!allocation_successful ()) return;
+ 
+   for (unsigned int table_index = 0; table_index < 2; table_index++)
+   {
+@@ -345,6 +372,7 @@
+ 		     key.variations_index[table_index],
+ 		     global_bit_mask);
+ 
++      if (!allocation_successful ()) return;
+       for (auto &feature : m.features)
+       {
+ 	if (feature.stage[table_index] == stage)
+@@ -359,6 +387,7 @@
+ 		       feature.tag);
+       }
+ 
++      if (!allocation_successful ()) return;
+       /* Sort lookups and merge duplicates */
+       if (last_num_lookups + 1 < lookups.length)
+       {
+@@ -375,12 +404,14 @@
+ 	    lookups.arrayZ[j].auto_zwj &= lookups.arrayZ[i].auto_zwj;
+ 	  }
+ 	lookups.shrink (j + 1);
++        if (lookups.in_error ()) { face->allocation_failed.set_release (1); return; }
+       }
+ 
+       last_num_lookups = lookups.length;
+ 
+       if (stage_index < stages[table_index].length && stages[table_index][stage_index].index == stage) {
+-	hb_ot_map_t::stage_map_t *stage_map = m.stages[table_index].push ();
++        hb_ot_map_t::stage_map_t *stage_map = m.stages[table_index].push ();
++        if (m.stages[table_index].in_error ()) { face->allocation_failed.set_release (1); return; }
+ 	stage_map->last_lookup = last_num_lookups;
+ 	stage_map->pause_func = stages[table_index][stage_index].pause_func;
+ 
+--- a/src/hb-ot-layout.cc
++++ b/src/hb-ot-layout.cc
+@@ -1320,7 +1320,7 @@
+   const OT::LangSys &l = g.get_script (script_index).get_lang_sys (language_index);
+ 
+   unsigned int count = l.get_feature_indexes (0, nullptr, nullptr);
+-  feature_map->alloc (count);
++  if (!count || !feature_map->alloc (count)) return;
+ 
+   /* Loop in reverse, such that earlier entries win. That emulates
+    * a linear search, which seems to be what other implementations do.
+@@ -1335,7 +1335,7 @@
+     if (!feature_count)
+       break;
+     hb_tag_t feature_tag = g.get_feature_tag (feature_index);
+-    feature_map->set (feature_tag, feature_index);
++    if (!feature_map->set (feature_tag, feature_index)) return;
+   }
+ }
+ 
+--- a/src/hb-ot-shape.cc
++++ b/src/hb-ot-shape.cc
+@@ -109,6 +109,7 @@
+   plan.props = props;
+   plan.shaper = shaper;
+   map.compile (plan.map, key);
++  if (!map.allocation_successful () || !plan.map.allocation_successful ()) return;
+ #ifndef HB_NO_AAT_SHAPE
+   if (apply_morx)
+     aat_map.compile (plan.aat_map);
+@@ -227,7 +228,7 @@
+ hb_ot_shape_plan_t::init0 (hb_face_t                     *face,
+ 			   const hb_shape_plan_key_t     *key)
+ {
+-  map.init ();
++  map.init (face->allocator.allocate ? &face->allocator : nullptr);
+ 
+   hb_ot_shape_planner_t planner (face,
+ 				 key->props);
+@@ -236,7 +237,11 @@
+ 				key->user_features,
+ 				key->num_user_features);
+ 
++  if (!planner.map.allocation_successful ()) { map.fini (); return false; }
+   planner.compile (*this, key->ot);
++  if (!planner.map.allocation_successful () || !map.allocation_successful ()) {
++    face->allocation_failed.set_release (1); map.fini (); return false;
++  }
+ 
+   if (shaper->data_create)
+   {
+@@ -359,6 +364,7 @@
+   map->enable_feature (HB_TAG ('H','a','r','f')); /* Considered required. */
+   map->enable_feature (HB_TAG ('H','A','R','F')); /* Considered discretionary. */
+ 
++  if (!map->allocation_successful ()) return;
+   if (planner->shaper->collect_features)
+   {
+     map->is_simple = false;
+@@ -391,6 +397,7 @@
+     map->is_simple = false;
+   for (unsigned int i = 0; i < num_user_features; i++)
+   {
++    if (!map->allocation_successful ()) return;
+     const hb_feature_t *feature = &user_features[i];
+     map->add_feature (feature->tag,
+ 		      (feature->start == HB_FEATURE_GLOBAL_START &&
+@@ -398,6 +405,7 @@
+ 		      feature->value);
+   }
+ 
++  if (!map->allocation_successful ()) return;
+   if (planner->shaper->override_features)
+     planner->shaper->override_features (planner);
+ }

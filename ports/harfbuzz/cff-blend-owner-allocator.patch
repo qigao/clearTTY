@@ -1,0 +1,137 @@
+--- a/src/hb-ot-cff2-table.hh
++++ b/src/hb-ot-cff2-table.hh
+@@ -402,6 +402,7 @@
+ 
+     accelerator_templ_t (hb_face_t *face)
+     {
++      creation_face = face;
+       if (!face || face->allocation_failed.get_acquire ()) return;
+       if (face->allocator.allocate) {
+         topDict.bind_storage_allocator (&face->allocator);
+@@ -509,7 +510,7 @@
+       if (scalars && cached_scalars_vector.cmpexch (scalars, nullptr))
+       {
+ 	scalars->fini ();
+-	hb_free (scalars);
++	_hb_face_storage_free (scalars);
+       }
+     }
+ 
+@@ -538,6 +539,8 @@
+     hb_vector_t<cff2_font_dict_values_t>     fontDicts;
+     hb_vector_t<PRIVDICTVAL>  privateDicts;
+ 
++    /* Accelerator lifetime is nested in this Face, never in a querying Font. */
++    hb_face_t *creation_face = nullptr;
+     mutable hb_atomic_t<hb_vector_t<float> *> cached_scalars_vector;
+ 
+     unsigned int	      num_glyphs = 0;
+--- a/src/hb-cff2-interp-cs.hh
++++ b/src/hb-cff2-interp-cs.hh
+@@ -72,7 +72,8 @@
+   cff2_cs_interp_env_t (const hb_ubytes_t &str, ACC &acc, unsigned int fd,
+ 			const int *coords_=nullptr, unsigned int num_coords_=0)
+     : SUPER (str, acc.globalSubrs, acc.privateDicts[fd].localSubrs),
+-      cached_scalars_vector (&acc.cached_scalars_vector)
++      cached_scalars_vector (&acc.cached_scalars_vector),
++      creation_face (acc.creation_face)
+   {
+     coords = coords_;
+     num_coords = num_coords_;
+@@ -88,14 +89,16 @@
+ 
+   hb_vector_t<float> *acquire_scalars_vector () const
+   {
++    if (creation_face->allocation_failed.get_acquire ()) return nullptr;
+     hb_vector_t<float> *scalars = cached_scalars_vector->get_acquire ();
+ 
+     if (!scalars || !cached_scalars_vector->cmpexch (scalars, nullptr))
+     {
+-      scalars = (hb_vector_t<float> *) hb_calloc (1, sizeof (hb_vector_t<float>));
+-      if (unlikely (!scalars))
+-	return nullptr;
++      scalars = (hb_vector_t<float> *) _hb_owner_allocate_storage (creation_face, sizeof (hb_vector_t<float>));
++      if (unlikely (!scalars)) return nullptr;
+       scalars->init ();
++      if (creation_face->allocator.allocate)
++        scalars->bind_storage_allocator (&creation_face->allocator);
+     }
+ 
+     return scalars;
+@@ -106,12 +109,13 @@
+     if (!scalars)
+       return;
+ 
+-    scalars->clear ();
+-
+-    if (!cached_scalars_vector->cmpexch (nullptr, scalars))
++    bool failed = scalars->in_error () || creation_face->allocation_failed.get_acquire ();
++    if (!failed) scalars->clear ();
++
++    if (failed || !cached_scalars_vector->cmpexch (nullptr, scalars))
+     {
+       scalars->fini ();
+-      hb_free (scalars);
++      _hb_face_storage_free (scalars);
+     }
+     scalars = nullptr;
+   }
+@@ -140,6 +144,9 @@
+ 
+   void process_blend ()
+   {
++    if (creation_face->allocation_failed.get_acquire ()) {
++      SUPER::set_error (); return;
++    }
+     if (!seen_blend)
+     {
+       scalars = acquire_scalars_vector ();
+@@ -150,8 +157,10 @@
+ 	region_count = varStore->varStore.get_region_index_count (get_ivs ());
+ 	if (do_blend)
+ 	{
+-	  if (unlikely (!scalars->resize_exact (region_count)))
++	  if (unlikely (!scalars->resize_exact (region_count))) {
++            creation_face->allocation_failed.set_release (1);
+ 	    SUPER::set_error ();
++          }
+ 	  else
+ 	    varStore->varStore.get_region_scalars (get_ivs (), coords, num_coords,
+ 						   &(*scalars)[0], region_count);
+@@ -202,10 +211,11 @@
+   const int     *coords;
+   unsigned int  num_coords;
+   const	 CFF2ItemVariationStore *varStore;
+-  unsigned int  region_count;
++  unsigned int  region_count = 0;
+   unsigned int  ivs;
+   hb_vector_t<float>  *scalars = nullptr;
+   hb_atomic_t<hb_vector_t<float> *> *cached_scalars_vector = nullptr;
++  hb_face_t *creation_face = nullptr;
+   bool	  do_blend;
+   bool	  seen_vsindex_ = false;
+   bool	  seen_blend = false;
+@@ -278,16 +288,19 @@
+     unsigned int n, k;
+ 
+     env.process_blend ();
++    if (unlikely (env.in_error ())) return;
+     k = env.get_region_count ();
+     n = env.argStack.pop_uint ();
+-    /* copy the blend values into blend array of the default values */
+-    unsigned int start = env.argStack.get_count () - ((k+1) * n);
+-    /* let an obvious error case fail, but note CFF2 spec doesn't forbid n==0 */
+-    if (unlikely (start > env.argStack.get_count ()))
++    if (unlikely (env.in_error ())) return;
++    /* k is a sanitized uint16 region-index count. Validate before multiplication;
++     * the argument stack bounds the product, and n==0 remains permitted. */
++    unsigned available = env.argStack.get_count ();
++    if (unlikely (n > available / (k + 1)))
+     {
+       env.set_error ();
+       return;
+     }
++    unsigned int start = available - (k + 1) * n;
+     for (unsigned int i = 0; i < n; i++)
+     {
+       const hb_array_t<const ELEM> blends = env.argStack.sub_array (start + n + (i * k), k);

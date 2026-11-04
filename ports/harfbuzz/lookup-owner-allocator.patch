@@ -1,0 +1,207 @@
+--- a/src/hb-ot-layout-gsubgpos.hh
++++ b/src/hb-ot-layout-gsubgpos.hh
+@@ -4389,20 +4389,24 @@
+ struct hb_ot_layout_lookup_accelerator_t
+ {
+   template <typename TLookup>
+-  static hb_ot_layout_lookup_accelerator_t *create (const TLookup &lookup)
++  static hb_ot_layout_lookup_accelerator_t *create (hb_face_t *face, const TLookup &lookup)
+   {
+     unsigned count = lookup.get_subtable_count ();
+ 
+-    unsigned size = sizeof (hb_ot_layout_lookup_accelerator_t) -
+-		    HB_VAR_ARRAY * sizeof (hb_accelerate_subtables_context_t::hb_applicable_t) +
+-		    count * sizeof (hb_accelerate_subtables_context_t::hb_applicable_t);
++    const size_t base = sizeof (hb_ot_layout_lookup_accelerator_t) -
++                        HB_VAR_ARRAY * sizeof (hb_accelerate_subtables_context_t::hb_applicable_t);
++    const size_t stride = sizeof (hb_accelerate_subtables_context_t::hb_applicable_t);
++    if (count > (SIZE_MAX - base) / stride) {
++      face->allocation_failed.set_release (1); return nullptr;
++    }
++    const size_t size = base + count * stride;
+ 
+     /* The following is a calloc because when we are collecting subtables,
+      * some of them might be invalid and hence not collect; as a result,
+      * we might not fill in all the count entries of the subtables array.
+      * Zeroing it allows the set digest to gatekeep it without having to
+      * initialize it further. */
+-    auto *thiz = (hb_ot_layout_lookup_accelerator_t *) hb_calloc (1, size);
++    auto *thiz = (hb_ot_layout_lookup_accelerator_t *) _hb_owner_allocate_storage (face, size);
+     if (unlikely (!thiz))
+       return nullptr;
+ 
+@@ -4421,9 +4425,11 @@
+ 
+     if (thiz->cache_user_idx != (unsigned) -1)
+     {
+-      thiz->cache = thiz->subtables[thiz->cache_user_idx].cache_func (nullptr, hb_ot_lookup_cache_op_t::CREATE);
+-      if (!thiz->cache)
+-	thiz->cache_user_idx = (unsigned) -1;
++      thiz->cache = thiz->subtables[thiz->cache_user_idx].cache_func (face, hb_ot_lookup_cache_op_t::CREATE);
++      if (!thiz->cache) {
++        face->allocation_failed.set_release (1);
++        _hb_face_storage_free (thiz); return nullptr;
++      }
+     }
+ 
+     for (unsigned i = 0; i < count; i++)
+@@ -4859,7 +4865,7 @@
+   template <typename T>
+   struct accelerator_t
+   {
+-    accelerator_t (hb_face_t *face)
++    accelerator_t (hb_face_t *face) : face (face)
+     {
+       hb_sanitize_context_t sc;
+       sc.lazy_some_gpos = true;
+@@ -4873,12 +4879,11 @@
+ 
+       this->lookup_count = table->get_lookup_count ();
+ 
+-      this->accels = (hb_atomic_t<hb_ot_layout_lookup_accelerator_t *> *) hb_calloc (this->lookup_count, sizeof (*accels));
+-      if (unlikely (!this->accels))
+-      {
+-	this->lookup_count = 0;
+-	this->table.destroy ();
+-	this->table = hb_blob_get_empty ();
++      this->accels = nullptr;
++      if (this->lookup_count) {
++        this->accels = (hb_atomic_t<hb_ot_layout_lookup_accelerator_t *> *)
++          _hb_owner_allocate_array (face, this->lookup_count, sizeof (*accels));
++        if (unlikely (!this->accels)) this->lookup_count = 0;
+       }
+     }
+     ~accelerator_t ()
+@@ -4888,9 +4893,9 @@
+ 	auto *accel = this->accels[i].get_relaxed ();
+ 	if (accel)
+ 	  accel->fini ();
+-	hb_free (accel);
++	_hb_face_storage_free (accel);
+       }
+-      hb_free (this->accels);
++      _hb_face_storage_free (this->accels);
+       this->table.destroy ();
+     }
+ 
+@@ -4898,20 +4903,20 @@
+ 
+     hb_ot_layout_lookup_accelerator_t *get_accel (unsigned lookup_index) const
+     {
+-      if (unlikely (lookup_index >= lookup_count)) return nullptr;
++      if (unlikely (lookup_index >= lookup_count || face->allocation_failed.get_acquire ())) return nullptr;
+ 
+     retry:
+       auto *accel = accels[lookup_index].get_acquire ();
+       if (unlikely (!accel))
+       {
+-	accel = hb_ot_layout_lookup_accelerator_t::create (table->get_lookup (lookup_index));
++	accel = hb_ot_layout_lookup_accelerator_t::create (face, table->get_lookup (lookup_index));
+ 	if (unlikely (!accel))
+ 	  return nullptr;
+ 
+ 	if (unlikely (!accels[lookup_index].cmpexch (nullptr, accel)))
+ 	{
+ 	  accel->fini ();
+-	  hb_free (accel);
++	  _hb_face_storage_free (accel);
+ 	  goto retry;
+ 	}
+       }
+@@ -4919,6 +4924,7 @@
+       return accel;
+     }
+ 
++    hb_face_t *face; /* Borrowed only inside the owning Face lifetime. */
+     hb_blob_ptr_t<T> table;
+     unsigned int lookup_count;
+     hb_atomic_t<hb_ot_layout_lookup_accelerator_t *> *accels;
+--- a/src/OT/Layout/GSUB/LigatureSubstFormat1.hh
++++ b/src/OT/Layout/GSUB/LigatureSubstFormat1.hh
+@@ -88,7 +88,7 @@
+     {
+       case hb_ot_lookup_cache_op_t::CREATE:
+       {
+-	hb_ot_lookup_cache_t *cache = (hb_ot_lookup_cache_t *) hb_malloc (sizeof (hb_ot_lookup_cache_t));
++	hb_ot_lookup_cache_t *cache = (hb_ot_lookup_cache_t *) _hb_owner_allocate_storage ((hb_face_t *) p, sizeof (hb_ot_lookup_cache_t));
+ 	if (likely (cache))
+ 	  cache->clear ();
+ 	return cache;
+@@ -100,7 +100,7 @@
+       case hb_ot_lookup_cache_op_t::DESTROY:
+       {
+ 	hb_ot_lookup_cache_t *cache = (hb_ot_lookup_cache_t *) p;
+-	hb_free (cache);
++	_hb_face_storage_free (cache);
+ 	return nullptr;
+       }
+     }
+--- a/src/OT/Layout/GPOS/PairPosFormat1.hh
++++ b/src/OT/Layout/GPOS/PairPosFormat1.hh
+@@ -113,7 +113,7 @@
+     {
+       case hb_ot_lookup_cache_op_t::CREATE:
+       {
+-	hb_ot_lookup_cache_t *cache = (hb_ot_lookup_cache_t *) hb_malloc (sizeof (hb_ot_lookup_cache_t));
++	hb_ot_lookup_cache_t *cache = (hb_ot_lookup_cache_t *) _hb_owner_allocate_storage ((hb_face_t *) p, sizeof (hb_ot_lookup_cache_t));
+ 	if (likely (cache))
+ 	  cache->clear ();
+ 	return cache;
+@@ -125,7 +125,7 @@
+       case hb_ot_lookup_cache_op_t::DESTROY:
+       {
+ 	hb_ot_lookup_cache_t *cache = (hb_ot_lookup_cache_t *) p;
+-	hb_free (cache);
++	_hb_face_storage_free (cache);
+ 	return nullptr;
+       }
+     }
+--- a/src/OT/Layout/GPOS/PairPosFormat2.hh
++++ b/src/OT/Layout/GPOS/PairPosFormat2.hh
+@@ -140,7 +140,7 @@
+     {
+       case hb_ot_lookup_cache_op_t::CREATE:
+       {
+-	pair_pos_cache_t *cache = (pair_pos_cache_t *) hb_malloc (sizeof (pair_pos_cache_t));
++	pair_pos_cache_t *cache = (pair_pos_cache_t *) _hb_owner_allocate_storage ((hb_face_t *) p, sizeof (pair_pos_cache_t));
+ 	if (likely (cache))
+ 	{
+ 	  cache->coverage.clear ();
+@@ -156,7 +156,7 @@
+       case hb_ot_lookup_cache_op_t::DESTROY:
+ 	{
+ 	  pair_pos_cache_t *cache = (pair_pos_cache_t *) p;
+-	  hb_free (cache);
++	  _hb_face_storage_free (cache);
+ 	  return nullptr;
+ 	}
+     }
+--- a/src/hb-ot-shaper-arabic-fallback.hh
++++ b/src/hb-ot-shaper-arabic-fallback.hh
+@@ -278,7 +278,7 @@
+       fallback_plan->lookup_array[j] = const_cast<OT::SubstLookup*> (&(&manifest+manifest[i].lookupOffset));
+       if (fallback_plan->lookup_array[j])
+       {
+-	fallback_plan->accel_array[j] = OT::hb_ot_layout_lookup_accelerator_t::create (*fallback_plan->lookup_array[j]);
++	fallback_plan->accel_array[j] = OT::hb_ot_layout_lookup_accelerator_t::create (font->face, *fallback_plan->lookup_array[j]);
+ 	j++;
+       }
+     }
+@@ -308,7 +308,7 @@
+       fallback_plan->lookup_array[j] = arabic_fallback_synthesize_lookup (plan, font, i);
+       if (fallback_plan->lookup_array[j])
+       {
+-	fallback_plan->accel_array[j] = OT::hb_ot_layout_lookup_accelerator_t::create (*fallback_plan->lookup_array[j]);
++	fallback_plan->accel_array[j] = OT::hb_ot_layout_lookup_accelerator_t::create (font->face, *fallback_plan->lookup_array[j]);
+ 	j++;
+       }
+     }
+@@ -357,7 +357,7 @@
+     {
+       if (fallback_plan->accel_array[i])
+ 	fallback_plan->accel_array[i]->fini ();
+-      hb_free (fallback_plan->accel_array[i]);
++      _hb_face_storage_free (fallback_plan->accel_array[i]);
+       if (fallback_plan->free_lookups)
+ 	hb_free (fallback_plan->lookup_array[i]);
+     }

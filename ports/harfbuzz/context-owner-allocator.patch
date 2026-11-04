@@ -1,0 +1,206 @@
+--- a/src/hb-buffer.h
++++ b/src/hb-buffer.h
+@@ -253,7 +253,8 @@
+ hb_buffer_create (void);
+ 
+ /* ClearTTY local extension: required copied descriptor for buffer object,
+- * info/position storage and its admitted immutable built-in UCD default carrier.
++ * info/position storage, contextual lookup scratch (including recursive growth),
++ * and its admitted immutable built-in UCD default carrier.
+  * Context/code survives all buffer/Unicode refs and derived Unicode children,
+  * including refs surviving the creating buffer. Reset/NULL provider uses that
+  * retained default without allocating. Similar buffers retain current provider
+--- a/src/hb-buffer.hh
++++ b/src/hb-buffer.hh
+@@ -144,6 +144,7 @@
+   hb_buffer_allocator_t allocator;
+   bool allocator_failed;
+   HB_INTERNAL void *reallocate_storage (void *storage, size_t bytes);
++  HB_INTERNAL void release_storage (void *storage);
+ 
+   /* Methods */
+ 
+--- a/src/hb-buffer.cc
++++ b/src/hb-buffer.cc
+@@ -194,6 +194,13 @@
+     hb_buffer_storage_free (storage);
+   }
+   return candidate;
++}
++
++void
++hb_buffer_t::release_storage (void *storage)
++{
++  if (allocator.allocate) hb_buffer_storage_free (storage);
++  else hb_free (storage);
+ }
+ 
+ bool
+--- a/src/hb-ot-layout-gsubgpos.hh
++++ b/src/hb-ot-layout-gsubgpos.hh
+@@ -1800,17 +1800,21 @@
+         unsigned new_match_positions_count = hb_max (delta + count, hb_max(match_positions_count, 4u) * 1.5);
+         if (match_positions == match_positions_input)
+ 	{
+-	  match_positions = (unsigned int *) hb_malloc (new_match_positions_count * sizeof (match_positions[0]));
+-	  if (unlikely (!match_positions))
+-	    break;
++          if (hb_unsigned_mul_overflows (new_match_positions_count, sizeof (match_positions[0])))
++          { buffer->successful = false; break; }
++          match_positions = (unsigned int *) buffer->reallocate_storage (nullptr, new_match_positions_count * sizeof (match_positions[0]));
++          if (unlikely (!match_positions))
++          { buffer->successful = false; break; }
+ 	  memcpy (match_positions, match_positions_input, count * sizeof (match_positions[0]));
+ 	  match_positions_count = new_match_positions_count;
+ 	}
+ 	else
+ 	{
+-	  unsigned int *new_match_positions = (unsigned int *) hb_realloc (match_positions, new_match_positions_count * sizeof (match_positions[0]));
+-	  if (unlikely (!new_match_positions))
+-	    break;
++          if (hb_unsigned_mul_overflows (new_match_positions_count, sizeof (match_positions[0])))
++          { buffer->successful = false; break; }
++          unsigned int *new_match_positions = (unsigned int *) buffer->reallocate_storage (match_positions, new_match_positions_count * sizeof (match_positions[0]));
++          if (unlikely (!new_match_positions))
++          { buffer->successful = false; break; }
+ 	  match_positions = new_match_positions;
+ 	  match_positions_count = new_match_positions_count;
+ 	}
+@@ -1840,7 +1844,7 @@
+   }
+ 
+   if (match_positions != match_positions_input)
+-    hb_free (match_positions);
++    c->buffer->release_storage (match_positions);
+ 
+   assert (end >= 0);
+   (void) buffer->move_to (end);
+@@ -1943,14 +1947,16 @@
+ 				  const LookupRecord lookupRecord[],
+ 				  const ContextApplyLookupContext &lookup_context)
+ {
+-  if (unlikely (inputCount > HB_MAX_CONTEXT_LENGTH)) return false;
++  if (unlikely (!c->buffer->successful || inputCount > HB_MAX_CONTEXT_LENGTH)) return false;
+   unsigned match_positions_stack[4];
+   unsigned *match_positions = match_positions_stack;
+   if (unlikely (inputCount > ARRAY_LENGTH (match_positions_stack)))
+   {
+-    match_positions = (unsigned *) hb_malloc (hb_max (inputCount, 1u) * sizeof (match_positions[0]));
++    if (hb_unsigned_mul_overflows (inputCount, sizeof (match_positions[0])))
++    { c->buffer->successful = false; return false; }
++    match_positions = (unsigned *) c->buffer->reallocate_storage (nullptr, inputCount * sizeof (match_positions[0]));
+     if (unlikely (!match_positions))
+-      return false;
++    { c->buffer->successful = false; return false; }
+   }
+ 
+   unsigned match_end = 0;
+@@ -1974,7 +1980,7 @@
+   }
+ 
+   if (unlikely (match_positions != match_positions_stack))
+-    hb_free (match_positions);
++    c->buffer->release_storage (match_positions);
+ 
+   return ret;
+ }
+@@ -3066,14 +3072,16 @@
+ 					const LookupRecord lookupRecord[],
+ 					const ChainContextApplyLookupContext &lookup_context)
+ {
+-  if (unlikely (inputCount > HB_MAX_CONTEXT_LENGTH)) return false;
++  if (unlikely (!c->buffer->successful || inputCount > HB_MAX_CONTEXT_LENGTH)) return false;
+   unsigned match_positions_stack[4];
+   unsigned *match_positions = match_positions_stack;
+   if (unlikely (inputCount > ARRAY_LENGTH (match_positions_stack)))
+   {
+-    match_positions = (unsigned *) hb_malloc (hb_max (inputCount, 1u) * sizeof (match_positions[0]));
++    if (hb_unsigned_mul_overflows (inputCount, sizeof (match_positions[0])))
++    { c->buffer->successful = false; return false; }
++    match_positions = (unsigned *) c->buffer->reallocate_storage (nullptr, inputCount * sizeof (match_positions[0]));
+     if (unlikely (!match_positions))
+-      return false;
++    { c->buffer->successful = false; return false; }
+   }
+ 
+   unsigned start_index = c->buffer->out_len;
+@@ -3112,7 +3120,7 @@
+   done:
+ 
+   if (unlikely (match_positions != match_positions_stack))
+-    hb_free (match_positions);
++    c->buffer->release_storage (match_positions);
+ 
+   return ret;
+ }
+--- a/src/hb-ot-layout.cc
++++ b/src/hb-ot-layout.cc
+@@ -2023,10 +2023,10 @@
+   OT::hb_ot_apply_context_t c (table_index, font, buffer, proxy.accel.get_blob (), var_store_cache);
+   c.set_recurse_func (Proxy::Lookup::template dispatch_recurse_func<OT::hb_ot_apply_context_t>);
+ 
+-  for (unsigned int stage_index = 0; stage_index < stages[table_index].length; stage_index++)
++  for (unsigned int stage_index = 0; stage_index < stages[table_index].length && buffer->successful; stage_index++)
+   {
+     const stage_map_t *stage = &stages[table_index][stage_index];
+-    for (; i < stage->last_lookup; i++)
++    for (; i < stage->last_lookup && buffer->successful; i++)
+     {
+       auto &lookup = lookups[table_index][i];
+ 
+@@ -2063,7 +2063,7 @@
+ 	(void) buffer->message (font, "end lookup %u feature '%c%c%c%c'", lookup_index, HB_UNTAG (lookup.feature_tag));
+     }
+ 
+-    if (stage->pause_func)
++    if (buffer->successful && stage->pause_func)
+     {
+       if (stage->pause_func (plan, font, buffer))
+       {
+--- a/src/hb-ot-shape.cc
++++ b/src/hb-ot-shape.cc
+@@ -291,14 +291,14 @@
+ #endif
+ 
+ #ifndef HB_NO_OT_KERN
+-  if (this->apply_kern)
++  if (this->apply_kern && buffer->successful)
+     hb_ot_layout_kern (this, font, buffer);
+ #endif
+-  else if (this->apply_fallback_kern)
++  else if (this->apply_fallback_kern && buffer->successful)
+     _hb_ot_shape_fallback_kern (this, font, buffer);
+ 
+ #ifndef HB_NO_AAT_SHAPE
+-  if (this->apply_trak)
++  if (this->apply_trak && buffer->successful)
+     hb_aat_layout_track (this, font, buffer);
+ #endif
+ }
+@@ -1066,6 +1066,7 @@
+     }
+ 
+   c->plan->position (c->font, c->buffer);
++  if (unlikely (!c->buffer->successful)) return;
+ 
+   if (c->plan->zero_marks)
+     switch (c->plan->shaper->zero_width_marks)
+@@ -1180,11 +1181,18 @@
+   }
+ 
+   hb_ot_substitute_pre (c);
++  if (unlikely (!c->buffer->successful))
++  {
++    _hb_buffer_deallocate_gsubgpos_vars (c->buffer);
++    goto done;
++  }
+   hb_ot_position (c);
++  if (unlikely (!c->buffer->successful)) goto done;
+   hb_ot_substitute_post (c);
+ 
+   hb_propagate_flags (c->buffer);
+ 
++done:
+   _hb_buffer_deallocate_unicode_vars (c->buffer);
+ 
+   c->buffer->props.direction = c->target_direction;

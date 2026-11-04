@@ -1,0 +1,124 @@
+#include "../../common/image_sender.h"
+#include "text_scratch_win32.h"
+#include <fmt.h>
+#include "../../platform/win32/file_win32.h"
+#include <cleartty/image.h>
+#include <tlog.h>
+#include <windows.h>
+#include <wchar.h>
+#include <string.h>
+
+typedef struct icat_output {
+    HANDLE handle;
+    uint32_t reserve;
+    vstr up;
+    bool started;
+} icat_output;
+
+static gty_status icat_write(HANDLE handle, vstr bytes) {
+    size_t offset = 0u;
+    while (offset < bytes.len) {
+        DWORD written = 0u;
+        if (!WriteFile(handle, bytes.data+offset, (DWORD)(bytes.len-offset), &written, NULL) ||
+            written == 0u) return GTY_IO_ERROR;
+        offset += written;
+    }
+    return GTY_OK;
+}
+static gty_status icat_image_write(void *self, vstr bytes) {
+    icat_output *output = self;
+    if (!output->started) {
+        for (uint32_t i = 0u; i < output->reserve; ++i) {
+            gty_status status = icat_write(output->handle, vstr_from_cstr("\r\n"));
+            if (status != GTY_OK) return status;
+        }
+        if (output->up.len!=0u) {
+            gty_status status = icat_write(output->handle, output->up);
+            if (status != GTY_OK) return status;
+        }
+        output->started = true;
+    }
+    return icat_write(output->handle, bytes);
+}
+static bool icat_number(const wchar_t *text, uint32_t *out) {
+    uint32_t number = 0u;
+    if (*text == 0) return false;
+    for (; *text != 0; ++text) {
+        if (*text < L'0' || *text > L'9') return false;
+        number = number*10u+(uint32_t)(*text-L'0');
+        if (number > 4096u) return false;
+    }
+    if (number == 0u) return false;
+    *out = number; return true;
+}
+int wmain(int argc, wchar_t **argv) {
+    const tlog_config_t log_options = {.min_level = SALTS_LOG_LEVEL_ERROR, .buffer_size = 65536u, .pool_size = 32768u};
+    tlog_t *log = tlog_create(&log_options);
+    if (log == NULL) return 1;
+    const cmeta_console_sink_opts_t sink_options = {.output = stderr, .use_colors = 0, .pattern = "{component}: {message}"};
+    cmeta_log_sink_t *sink = cmeta_sink_console_create(&sink_options);
+    if (sink == NULL || tlog_add_sink(log, sink) != 0) {
+        if (sink != NULL) cmeta_sink_destroy(sink);
+        tlog_destroy(log); return 1;
+    }
+    gty_status status = GTY_OK;
+    const char *phase = "arguments";
+    const wchar_t *filename = NULL;
+    uint32_t columns = 0u, rows = 0u;
+    bool no_reserve = false;
+    /* Four UTF8 bytes per native file path unit; read_file enforces its32768
+     * UTF16-unit path contract before opening. Both cursor commands are bounded
+     * uint32 decimal values and borrow these buffers through synchronous send. */
+    enum { ICAT_PATH_BYTES=4*32768 };
+    gty_owned_bytes path={0}; char up_buffer[32],down_buffer[32]; vstr down={0};
+    stl_allocator allocator=gty_heap_allocator();
+    gty_win32_file contents = {0};
+    icat_output output = {.handle = GetStdHandle(STD_OUTPUT_HANDLE)};
+    if (argc == 2 && wcscmp(argv[1], L"--help") == 0) {
+        status = icat_write(output.handle, vstr_from_cstr(
+            "Usage: cleartty-icat [--columns N] [--rows N] [--no-reserve] IMAGE\r\n"
+            "Display a PNG/JPEG using Kitty graphics. Cell extents must be1..4096.\r\n"
+            "Without extents, natural image size is used; the viewport clips excess.\r\n"
+            "--no-reserve emits only the graphics stream, also suitable for redirection.\r\n"));
+        goto done;
+    }
+    for (int i = 1; i < argc; ++i) {
+        if (wcscmp(argv[i], L"--no-reserve") == 0 && !no_reserve) no_reserve = true;
+        else if (wcscmp(argv[i], L"--columns") == 0 && columns == 0u && i+1 < argc) {
+            if (!icat_number(argv[++i], &columns)) { status = GTY_INVALID_ARGUMENT; goto done; }
+        } else if (wcscmp(argv[i], L"--rows") == 0 && rows == 0u && i+1 < argc) {
+            if (!icat_number(argv[++i], &rows)) { status = GTY_INVALID_ARGUMENT; goto done; }
+        } else if (argv[i][0] != L'-' && filename == NULL) filename = argv[i];
+        else { status = GTY_INVALID_ARGUMENT; goto done; }
+    }
+    if (filename == NULL) { status = GTY_INVALID_ARGUMENT; goto done; }
+    phase = "Unicode file path";
+    if (filename[0]==L'\0') { status=GTY_INVALID_DATA; goto done; }
+    status=gty_win32_text_utf8(allocator,filename,ICAT_PATH_BYTES,&path);
+    if (status!=GTY_OK) goto done;
+    phase = "image file read";
+    status=gty_win32_read_file(allocator,path.bytes.data,GTY_IMAGE_MAX_SOURCE_BYTES,&contents);
+    if (status != GTY_OK) goto done;
+    if (!no_reserve) {
+        phase = "console geometry (use --no-reserve for a raw stream)";
+        CONSOLE_SCREEN_BUFFER_INFO info;
+        if (!GetConsoleScreenBufferInfo(output.handle, &info)) { status = GTY_IO_ERROR; goto done; }
+        int height = info.srWindow.Bottom-info.srWindow.Top+1;
+        if (height < 3) { status = GTY_CAPACITY_EXCEEDED; goto done; }
+        output.reserve = (uint32_t)(height-2);
+        int up_length=fmt(up_buffer,sizeof(up_buffer),"\x1b[{}A\r",output.reserve);
+        int down_length=fmt(down_buffer,sizeof(down_buffer),"\x1b[{}B\r\n",output.reserve);
+        if (up_length<=0 || (size_t)up_length>=sizeof(up_buffer) ||
+            down_length<=0 || (size_t)down_length>=sizeof(down_buffer)) { status=GTY_INVALID_STATE; goto done; }
+        output.up=vstr_from_buf(up_buffer,(size_t)up_length); down=vstr_from_buf(down_buffer,(size_t)down_length);
+    }
+    phase = "Kitty image transmission";
+    status = gty_image_send_kitty(allocator, contents.bytes, columns, rows, icat_image_write, &output);
+    if (status == GTY_OK && down.len!=0u) status = icat_write(output.handle, down);
+done:
+    if (status != GTY_OK)
+        SALTS_LOG_ERRORF(log, "cleartty-icat", "{}: {}. Use --help for usage.", phase, gty_status_string(status));
+    gty_win32_file_destroy(&contents); gty_owned_bytes_destroy(&path);
+    tlog_flush(log); tlog_destroy(log);
+    return status == GTY_OK ? 0 : status == GTY_INVALID_ARGUMENT ? 2 : 1;
+}

@@ -1,0 +1,27 @@
+vcpkg_from_github(
+  OUT_SOURCE_PATH SOURCE_PATH
+  REPO libexpat/libexpat
+  REF R_2_9_0
+  SHA512 b4820866070eb2b6ea910ac7737cdc6bdec36462d4cf056dd1d84615a81cbafa88e4060c3c496207e60adc180086125f4aee5be8da5184867a1b40ae4e182d78
+)
+
+string(COMPARE EQUAL "${VCPKG_LIBRARY_LINKAGE}" "dynamic" EXPAT_SHARED)
+string(COMPARE EQUAL "${VCPKG_CRT_LINKAGE}" "static" EXPAT_STATIC_CRT)
+vcpkg_cmake_configure(
+  SOURCE_PATH "${SOURCE_PATH}/expat"
+  OPTIONS
+    -DEXPAT_BUILD_EXAMPLES=OFF
+    -DEXPAT_BUILD_TESTS=OFF
+    -DEXPAT_BUILD_TOOLS=OFF
+    -DEXPAT_BUILD_DOCS=OFF
+    -DEXPAT_SHARED_LIBS=${EXPAT_SHARED}
+    -DEXPAT_MSVC_STATIC_CRT=${EXPAT_STATIC_CRT}
+    -DEXPAT_BUILD_PKGCONFIG=ON
+  MAYBE_UNUSED_VARIABLES EXPAT_MSVC_STATIC_CRT
+)
+vcpkg_cmake_install()
+vcpkg_copy_pdbs()
+vcpkg_cmake_config_fixup(CONFIG_PATH "lib/cmake/expat-${VERSION}")
+vcpkg_fixup_pkgconfig()
+file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/include" "${CURRENT_PACKAGES_DIR}/debug/share" "${CURRENT_PACKAGES_DIR}/share/doc")
+vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/expat/COPYING")

@@ -1,0 +1,59 @@
+--- a/src/OT/Layout/GDEF/GDEF.hh
++++ b/src/OT/Layout/GDEF/GDEF.hh
+@@ -461,7 +461,9 @@
+      for (const auto &offset : coverage)
+      {
+        const auto &cov = this+offset;
+-       cov.collect_coverage (sets.push ());
++       auto *set = sets.push ();
++       if (unlikely (sets.in_error ())) return;
++       cov.collect_coverage (set);
+      }
+   }
+ 
+@@ -969,8 +971,15 @@
+   {
+     accelerator_t (hb_face_t *face)
+     {
++#ifndef HB_NO_GDEF_CACHE
++      if (face->allocator.allocate)
++        mark_glyph_set_digests.bind_storage_allocator (&face->allocator);
++#endif
+       table = hb_sanitize_context_t ().reference_table<GDEF> (face);
+-      if (unlikely (table->is_blocklisted (table.get_blob (), face)))
++      if (face->allocation_failed.get_acquire () || face->data_failed.get_acquire ()) return;
++      bool blocked = table->is_blocklisted (table.get_blob (), face);
++      if (face->allocation_failed.get_acquire () || face->data_failed.get_acquire ()) return;
++      if (unlikely (blocked))
+       {
+ 	hb_blob_destroy (table.get_blob ());
+ 	table = hb_blob_get_empty ();
+@@ -978,9 +987,17 @@
+ 
+ #ifndef HB_NO_GDEF_CACHE
+       table->get_mark_glyph_sets ().collect_coverage (mark_glyph_set_digests);
+-#endif
+-    }
+-    ~accelerator_t () { table.destroy (); }
++      if (unlikely (mark_glyph_set_digests.in_error ()))
++        face->allocation_failed.set_release (1);
++#endif
++    }
++    ~accelerator_t ()
++    {
++#ifndef HB_NO_GDEF_CACHE
++      mark_glyph_set_digests.fini ();
++#endif
++      table.destroy ();
++    }
+ 
+     unsigned int get_glyph_props (hb_codepoint_t glyph) const
+     {
+@@ -1006,6 +1023,7 @@
+     {
+       return
+ #ifndef HB_NO_GDEF_CACHE
++             !mark_glyph_set_digests.in_error () &&
+ 	     mark_glyph_set_digests[set_index].may_have (glyph_id) &&
+ #endif
+ 	     table->mark_set_covers (set_index, glyph_id);

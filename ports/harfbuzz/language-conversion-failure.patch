@@ -1,0 +1,12 @@
+--- a/src/hb-ot-tag.cc
++++ b/src/hb-ot-tag.cc
+@@ -583,5 +583,9 @@
+ 					 nullptr, nullptr);
+     *language = hb_ot_tag_to_language (language_tag);
++    /* The default language and failed intern admission are nullable. Preserve
++     * that result before suffix construction dereferences it or allocates. */
++    if (*language == HB_LANGUAGE_INVALID)
++      return;
+     if (script_count == 0 || primary_script_tag[0] != script_tag)
+     {
+       unsigned char *buf;

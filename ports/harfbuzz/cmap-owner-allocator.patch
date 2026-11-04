@@ -1,0 +1,74 @@
+--- a/src/hb-ot-cmap-table.hh
++++ b/src/hb-ot-cmap-table.hh
+@@ -32,6 +32,7 @@
+ #include "hb-open-type.hh"
+ #include "hb-set.hh"
+ #include "hb-cache.hh"
++#include "hb-face-memory.hh"
+ 
+ /*
+  * cmap -- Character to Glyph Index Mapping
+@@ -2016,6 +2017,7 @@
+     accelerator_t (hb_face_t *face)
+     {
+       this->table = hb_sanitize_context_t ().reference_table<cmap> (face);
++      if (face->allocation_failed.get_acquire () || face->data_failed.get_acquire ()) return;
+       bool symbol, mac, macroman;
+       this->subtable = table->find_best_subtable (&symbol, &mac, &macroman);
+       this->subtable_uvs = &Null (CmapSubtableFormat14);
+@@ -2026,7 +2028,7 @@
+       }
+ 
+ #ifndef HB_NO_OT_FONT_CMAP_CACHE
+-      cache = (cache_t *) hb_malloc (sizeof (cache_t));
++      cache = (cache_t *) _hb_owner_allocate_storage (face, sizeof (cache_t));
+       if (cache)
+ 	new (cache) cache_t ();
+       else
+@@ -2086,7 +2088,7 @@
+     ~accelerator_t ()
+     {
+ #ifndef HB_NO_OT_FONT_CMAP_CACHE
+-      hb_free (cache);
++      _hb_face_storage_free (cache);
+ #endif
+       table.destroy ();
+     }
+--- a/src/hb-ot-font.cc
++++ b/src/hb-ot-font.cc
+@@ -364,7 +364,10 @@
+ {
+   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
+   const hb_ot_face_t *ot_face = ot_font->ot_face;
+-  return ot_face->cmap->get_nominal_glyph (unicode, glyph);
++  if (_hb_ot_font_failed (font)) return false;
++  const auto &cmap = *ot_face->cmap;
++  if (_hb_ot_font_failed (font)) return false;
++  return cmap.get_nominal_glyph (unicode, glyph);
+ }
+ 
+ static unsigned int
+@@ -379,7 +382,10 @@
+ {
+   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
+   const hb_ot_face_t *ot_face = ot_font->ot_face;
+-  return ot_face->cmap->get_nominal_glyphs (count,
++  if (_hb_ot_font_failed (font)) return 0;
++  const auto &cmap = *ot_face->cmap;
++  if (_hb_ot_font_failed (font)) return 0;
++  return cmap.get_nominal_glyphs (count,
+ 					    first_unicode, unicode_stride,
+ 					    first_glyph, glyph_stride);
+ }
+@@ -394,7 +400,10 @@
+ {
+   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
+   const hb_ot_face_t *ot_face = ot_font->ot_face;
+-  return ot_face->cmap->get_variation_glyph (unicode,
++  if (_hb_ot_font_failed (font)) return false;
++  const auto &cmap = *ot_face->cmap;
++  if (_hb_ot_font_failed (font)) return false;
++  return cmap.get_variation_glyph (unicode,
+                                              variation_selector, glyph);
+ }
+ 

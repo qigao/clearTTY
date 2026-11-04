@@ -1,0 +1,227 @@
+--- a/src/hb-common.h
++++ b/src/hb-common.h
+@@ -338,6 +338,43 @@
+ hb_language_matches (hb_language_t language,
+ 		     hb_language_t specific);
+ 
++/* Local process-language storage scope. Open/close require exclusive quiescence
++ * of ALL language/Font/Face/plan/Buffer users. No live handles cross close/reopen.
++ * Reject an existing native-heap list or active scope, without migration.
++ * Descriptor is copied; context/code support concurrent/nested allocation and
++ * last-reference-thread release through close. allocate returns OK/non-NULL on
++ * success, otherwise an exact error/NULL; deallocate receives the exact extent.
++ * Selected refusal is terminal until explicit close; no later allocator/heap
++ * substitution. Already admitted concurrent work may complete. Close consumes
++ * the same descriptor, releases all strings/nodes and revokes further queries
++ * until explicit open. Selected scopes do not register allocator callbacks at
++ * atexit. Independent consumers that never open retain native heap/atexit mode.
++ * Open/close return their admission error without changing ownership on refusal;
++ * successful close returns OK even after an earlier allocation error. Status
++ * queries are concurrent with intern calls, not scope mutation. Example:
++ * open(&a); use languages/fonts; join/destroy ALL users; close(&a). */
++typedef enum hb_language_storage_status_t {
++  HB_LANGUAGE_STORAGE_OK,
++  HB_LANGUAGE_STORAGE_INVALID_ARGUMENT,
++  HB_LANGUAGE_STORAGE_INVALID_STATE,
++  HB_LANGUAGE_STORAGE_OUT_OF_MEMORY,
++  HB_LANGUAGE_STORAGE_CAPACITY_EXCEEDED,
++  HB_LANGUAGE_STORAGE_INVALID_DATA,
++  HB_LANGUAGE_STORAGE_DEPENDENCY_ERROR
++} hb_language_storage_status_t;
++typedef struct hb_language_allocator_t {
++  void *context;
++  hb_language_storage_status_t (*allocate) (void *context, size_t bytes, void **out);
++  void (*deallocate) (void *context, void *storage, size_t bytes);
++} hb_language_allocator_t;
++HB_EXTERN hb_language_storage_status_t
++hb_language_storage_open (const hb_language_allocator_t *allocator);
++HB_EXTERN hb_language_storage_status_t
++hb_language_storage_close (const hb_language_allocator_t *allocator);
++HB_EXTERN hb_language_storage_status_t
++hb_language_storage_status (void);
++
++
+ #include "hb-script-list.h"
+ 
+ /* Script functions */
+--- a/src/hb-common.cc
++++ b/src/hb-common.cc
+@@ -244,6 +244,57 @@
+ #endif
+ 
+ 
++/* Explicit ownership applies only to the existing canonical language pool. */
++enum { LANGUAGE_NATIVE, LANGUAGE_SELECTED, LANGUAGE_CLOSED, LANGUAGE_CLOSING };
++static unsigned language_storage_mode;
++static hb_language_allocator_t language_allocator;
++static hb_atomic_t<hb_language_t> default_language;
++struct language_error_marker_t { const hb_language_storage_status_t status; };
++static language_error_marker_t language_errors[] = {
++  {HB_LANGUAGE_STORAGE_OK}, {HB_LANGUAGE_STORAGE_INVALID_ARGUMENT},
++  {HB_LANGUAGE_STORAGE_INVALID_STATE}, {HB_LANGUAGE_STORAGE_OUT_OF_MEMORY},
++  {HB_LANGUAGE_STORAGE_CAPACITY_EXCEEDED}, {HB_LANGUAGE_STORAGE_INVALID_DATA},
++  {HB_LANGUAGE_STORAGE_DEPENDENCY_ERROR}
++};
++static hb_atomic_t<language_error_marker_t *> language_error;
++static void language_fail (hb_language_storage_status_t status)
++{
++  if (status <= HB_LANGUAGE_STORAGE_OK || status > HB_LANGUAGE_STORAGE_DEPENDENCY_ERROR)
++    status = HB_LANGUAGE_STORAGE_INVALID_DATA;
++  (void) language_error.cmpexch (nullptr, &language_errors[status]);
++}
++hb_language_storage_status_t
++hb_language_storage_status ()
++{
++  if (language_storage_mode == LANGUAGE_CLOSED || language_storage_mode == LANGUAGE_CLOSING)
++    return HB_LANGUAGE_STORAGE_INVALID_STATE;
++  const auto *error = language_error.get_acquire ();
++  return error ? error->status : HB_LANGUAGE_STORAGE_OK;
++}
++union language_storage_prefix_t { long double alignment; size_t bytes; };
++static void *language_allocate (size_t bytes)
++{
++  if (language_storage_mode == LANGUAGE_NATIVE) return hb_malloc (bytes);
++  if (hb_language_storage_status () != HB_LANGUAGE_STORAGE_OK) return nullptr;
++  if (bytes > SIZE_MAX - sizeof (language_storage_prefix_t))
++  { language_fail (HB_LANGUAGE_STORAGE_CAPACITY_EXCEEDED); return nullptr; }
++  size_t extent = sizeof (language_storage_prefix_t) + bytes;
++  void *storage = nullptr;
++  auto status = language_allocator.allocate (language_allocator.context, extent, &storage);
++  if (status != HB_LANGUAGE_STORAGE_OK || !storage)
++  { language_fail (status); return nullptr; }
++  auto *prefix = (language_storage_prefix_t *) storage;
++  prefix->bytes = extent;
++  return prefix + 1;
++}
++static void language_free (void *storage)
++{
++  if (!storage) return;
++  if (language_storage_mode == LANGUAGE_NATIVE) { hb_free (storage); return; }
++  auto *prefix = (language_storage_prefix_t *) storage - 1;
++  language_allocator.deallocate (language_allocator.context, prefix, prefix->bytes);
++}
++
+ struct hb_language_item_t {
+ 
+   struct hb_language_item_t *next;
+@@ -256,7 +307,7 @@
+   {
+     /* We can't call strdup(), because we allow custom allocators. */
+     size_t len = strlen(s) + 1;
+-    lang = (hb_language_t) hb_malloc(len);
++    lang = (hb_language_t) language_allocate (len);
+     if (likely (lang))
+     {
+       hb_memcpy((unsigned char *) lang, s, len);
+@@ -267,7 +318,7 @@
+     return *this;
+   }
+ 
+-  void fini () { hb_free ((void *) lang); }
++  void fini () { language_free ((void *) lang); }
+ };
+ 
+ 
+@@ -286,7 +337,7 @@
+   while (first_lang) {
+     hb_language_item_t *next = first_lang->next;
+     first_lang->fini ();
+-    hb_free (first_lang);
++    language_free (first_lang);
+     first_lang = next;
+   }
+ }
+@@ -295,6 +346,7 @@
+ lang_find_or_insert (const char *key)
+ {
+ retry:
++  if (hb_language_storage_status () != HB_LANGUAGE_STORAGE_OK) return nullptr;
+   hb_language_item_t *first_lang = langs;
+ 
+   for (hb_language_item_t *lang = first_lang; lang; lang = lang->next)
+@@ -302,30 +354,63 @@
+       return lang;
+ 
+   /* Not found; allocate one. */
+-  hb_language_item_t *lang = (hb_language_item_t *) hb_calloc (1, sizeof (hb_language_item_t));
++  hb_language_item_t *lang = language_storage_mode == LANGUAGE_NATIVE ?
++      (hb_language_item_t *) hb_calloc (1, sizeof (hb_language_item_t)) :
++      (hb_language_item_t *) language_allocate (sizeof (hb_language_item_t));
+   if (unlikely (!lang))
+     return nullptr;
++  if (language_storage_mode == LANGUAGE_SELECTED) hb_memset (lang, 0, sizeof (*lang));
+   lang->next = first_lang;
+   *lang = key;
+   if (unlikely (!lang->lang))
+   {
+-    hb_free (lang);
++    language_free (lang);
+     return nullptr;
+   }
+ 
+   if (unlikely (!langs.cmpexch (first_lang, lang)))
+   {
+     lang->fini ();
+-    hb_free (lang);
++    language_free (lang);
+     goto retry;
+   }
+ 
+-  if (!first_lang)
++  if (!first_lang && language_storage_mode == LANGUAGE_NATIVE)
+     hb_atexit (free_langs); /* First person registers atexit() callback. */
+ 
+   return lang;
+ }
+ 
++
++hb_language_storage_status_t
++hb_language_storage_open (const hb_language_allocator_t *allocator)
++{
++  if (!allocator || !allocator->allocate || !allocator->deallocate)
++    return HB_LANGUAGE_STORAGE_INVALID_ARGUMENT;
++  if (language_storage_mode == LANGUAGE_SELECTED || language_storage_mode == LANGUAGE_CLOSING ||
++      langs || default_language)
++    return HB_LANGUAGE_STORAGE_INVALID_STATE;
++  language_allocator = *allocator;
++  language_error.set_relaxed (nullptr);
++  language_storage_mode = LANGUAGE_SELECTED;
++  return HB_LANGUAGE_STORAGE_OK;
++}
++hb_language_storage_status_t
++hb_language_storage_close (const hb_language_allocator_t *allocator)
++{
++  if (!allocator || !allocator->allocate || !allocator->deallocate)
++    return HB_LANGUAGE_STORAGE_INVALID_ARGUMENT;
++  if (language_storage_mode != LANGUAGE_SELECTED || allocator->context != language_allocator.context ||
++      allocator->allocate != language_allocator.allocate || allocator->deallocate != language_allocator.deallocate)
++    return HB_LANGUAGE_STORAGE_INVALID_STATE;
++  language_storage_mode = LANGUAGE_CLOSING;
++  free_langs ();
++  (void) default_language.cmpexch (default_language.get_acquire (), HB_LANGUAGE_INVALID);
++  language_error.set_relaxed (nullptr);
++  language_allocator = {};
++  language_storage_mode = LANGUAGE_CLOSED;
++  return HB_LANGUAGE_STORAGE_OK;
++}
+ 
+ /**
+  * hb_language_from_string:
+@@ -344,6 +429,7 @@
+ hb_language_t
+ hb_language_from_string (const char *str, int len)
+ {
++  if (hb_language_storage_status () != HB_LANGUAGE_STORAGE_OK) return HB_LANGUAGE_INVALID;
+   if (!str || !len || !*str)
+     return HB_LANGUAGE_INVALID;
+ 
+@@ -403,8 +489,7 @@
+ hb_language_t
+ hb_language_get_default ()
+ {
+-  static hb_atomic_t<hb_language_t> default_language;
+-
++  if (hb_language_storage_status () != HB_LANGUAGE_STORAGE_OK) return HB_LANGUAGE_INVALID;
+   hb_language_t language = default_language;
+   if (unlikely (language == HB_LANGUAGE_INVALID))
+   {

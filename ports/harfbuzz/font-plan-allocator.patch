@@ -1,0 +1,596 @@
+--- a/src/hb-face-memory.hh
++++ b/src/hb-face-memory.hh
+@@ -33,13 +33,23 @@
+ }
+ /* hb_face_t is incomplete where lazy loaders are declared. Defer member access
+  * until their actual instantiation; no out-of-line symbol across core/subset. */
+-template <typename Face>
++template <typename Owner>
+ static inline void *
+-_hb_face_allocate_storage (Face *face, size_t bytes)
++_hb_owner_allocate_storage (Owner *face, size_t bytes)
+ {
+   if (face->allocator.allocate && face->allocation_failed.get_acquire ()) return nullptr;
+   void *storage = _hb_face_storage_allocate (face->allocator.allocate ? &face->allocator : nullptr, bytes);
+   if (!storage) face->allocation_failed.set_release (1);
+   return storage;
+ }
++template <typename Owner>
++static inline void *
++_hb_owner_allocate_array (Owner *owner, size_t count, size_t bytes)
++{
++  if (count && bytes > SIZE_MAX / count) {
++    owner->allocation_failed.set_release (1);
++    return nullptr;
++  }
++  return _hb_owner_allocate_storage (owner, count * bytes);
++}
+ #endif
+--- a/src/hb-face.h
++++ b/src/hb-face.h
+@@ -105,7 +105,9 @@
+ /* ClearTTY local extension: selected face object/closure, outer OT accelerators
+  * and face cache nodes. Descriptor is required/copied; callbacks/context survive
+  * all references and support concurrent lazy creation. Other object containers,
+- * provider/blob allocations and shaping plans are separate domains. */
++ * provider/blob allocations remain separate. Plans and copied feature keys
++ * inherit this Face domain; explicit Font/funcs constructors copy their own
++ * descriptors. Context/code outlive retained plans even after Face release. */
+ typedef struct hb_face_allocator_t {
+   void *context;
+   void *(*allocate) (void *context, size_t bytes);
+--- a/src/hb-machinery.hh
++++ b/src/hb-machinery.hh
+@@ -287,7 +287,7 @@
+ {
+   static T *create (hb_face_t *face)
+   {
+-    T *p = (T *) _hb_face_allocate_storage (face, sizeof (T));
++    T *p = (T *) _hb_owner_allocate_storage (face, sizeof (T));
+     if (p) p = new (p) T (face);
+     return p;
+   }
+--- a/src/hb-shape-plan.cc
++++ b/src/hb-shape-plan.cc
+@@ -68,7 +68,7 @@
+ 			   const char * const            *shaper_list)
+ {
+   hb_feature_t *features = nullptr;
+-  if (copy && num_user_features && !(features = (hb_feature_t *) hb_calloc (num_user_features, sizeof (hb_feature_t))))
++  if (copy && num_user_features && !(features = (hb_feature_t *) _hb_owner_allocate_array (face, num_user_features, sizeof (hb_feature_t))))
+     goto bail;
+ 
+   this->props = *props;
+@@ -132,7 +132,8 @@
+ #undef HB_SHAPER_PLAN
+ 
+ bail:
+-  ::hb_free (features);
++  _hb_face_storage_free (features);
++  this->user_features = nullptr;
+   return false;
+ }
+ 
+@@ -233,18 +234,19 @@
+ 		  num_coords,
+ 		  shaper_list);
+ 
+-  if (unlikely (!HB_DIRECTION_IS_VALID (props->direction)))
++  if (unlikely (!props || !HB_DIRECTION_IS_VALID (props->direction) ||
++                (num_user_features && !user_features) || (num_coords && !coords)))
+     return hb_shape_plan_get_empty ();
+ 
+   hb_shape_plan_t *shape_plan;
+ 
+-  if (unlikely (!props))
+-    goto bail;
+-  if (!(shape_plan = hb_object_create<hb_shape_plan_t> ()))
+-    goto bail;
+-
+-  if (unlikely (!face))
+-    face = hb_face_get_empty ();
++  if (unlikely (!face)) face = hb_face_get_empty ();
++  {
++    void *storage = _hb_owner_allocate_storage (face, sizeof (hb_shape_plan_t));
++    if (!storage) goto bail;
++    shape_plan = new (storage) hb_shape_plan_t ();
++    hb_object_init (shape_plan);
++  }
+   hb_face_make_immutable (face);
+   shape_plan->face_unsafe = face;
+ 
+@@ -269,7 +271,7 @@
+ #endif
+   shape_plan->key.fini ();
+ bail2:
+-  hb_free (shape_plan);
++  _hb_face_storage_free (shape_plan);
+ bail:
+   return hb_shape_plan_get_empty ();
+ }
+@@ -320,7 +322,7 @@
+ {
+   if (!hb_object_destroy (shape_plan)) return;
+ 
+-  hb_free (shape_plan);
++  _hb_face_storage_free (shape_plan);
+ }
+ 
+ /**
+@@ -525,6 +527,10 @@
+ 		  num_user_features,
+ 		  shaper_list);
+ 
++  if (unlikely (!face)) face = hb_face_get_empty ();
++  if (unlikely (!props || !HB_DIRECTION_IS_VALID (props->direction) ||
++                (num_user_features && !user_features) || (num_coords && !coords)))
++    return hb_shape_plan_get_empty ();
+ retry:
+   if (face->allocator.allocate && face->allocation_failed.get_acquire ()) return hb_shape_plan_get_empty ();
+   hb_face_t::plan_node_t *cached_plan_nodes = face->shape_plans;
+@@ -557,10 +563,10 @@
+ 						       coords, num_coords,
+ 						       shaper_list);
+ 
+-  if (unlikely (dont_cache))
++  if (unlikely (shape_plan == hb_shape_plan_get_empty () || dont_cache))
+     return shape_plan;
+ 
+-  hb_face_t::plan_node_t *node = (hb_face_t::plan_node_t *) _hb_face_allocate_storage (face, sizeof (hb_face_t::plan_node_t));
++  hb_face_t::plan_node_t *node = (hb_face_t::plan_node_t *) _hb_owner_allocate_storage (face, sizeof (hb_face_t::plan_node_t));
+   if (unlikely (!node)) {
+     if (face->allocator.allocate) {
+       hb_shape_plan_destroy (shape_plan);
+--- a/src/hb-font.h
++++ b/src/hb-font.h
+@@ -59,6 +59,15 @@
+ 
+ HB_EXTERN hb_font_funcs_t *
+ hb_font_funcs_create (void);
++
++/* ClearTTY local extension. Descriptor is required/copied; context/callbacks
++ * outlive all references. NULL on invalid descriptor/refusal, no empty substitute.
++ * Selected callback arrays preserve prior installed callbacks on admission error;
++ * supplied new user-data destroy obligations are consumed exactly once. */
++HB_EXTERN hb_font_funcs_t *
++hb_font_funcs_create_with_allocator (const hb_face_allocator_t *allocator);
++HB_EXTERN hb_bool_t
++hb_font_funcs_allocation_successful (const hb_font_funcs_t *ffuncs);
+ 
+ HB_EXTERN hb_font_funcs_t *
+ hb_font_funcs_get_empty (void);
+@@ -1116,6 +1125,17 @@
+ HB_EXTERN hb_font_t *
+ hb_font_create (hb_face_t *face);
+ 
++/* ClearTTY local extension. Requires a real admitted face and copied allocator.
++ * Selects object/coordinate arrays/native callback payload. NULL on construction
++ * failure. Context/callback code outlives every Font/sub-font reference, even if
++ * hb_font_set_face changes the face. Selected sub-fonts inherit this domain. */
++HB_EXTERN hb_font_t *
++hb_font_create_with_allocator (hb_face_t *face, const hb_face_allocator_t *allocator);
++/* Terminal selected allocation state, including installed funcs/face metadata;
++ * provider/blob errors retain their separate owner state. */
++HB_EXTERN hb_bool_t
++hb_font_allocation_successful (const hb_font_t *font);
++
+ HB_EXTERN hb_font_t *
+ hb_font_create_sub_font (hb_font_t *parent);
+ 
+--- a/src/hb-font.hh
++++ b/src/hb-font.hh
+@@ -96,6 +96,9 @@
+ #undef HB_FONT_FUNC_IMPLEMENT
+ 		]) ();
+   } get;
++
++  hb_face_allocator_t allocator;
++  mutable hb_atomic_t<unsigned> allocation_failed;
+ };
+ DECLARE_NULL_INSTANCE (hb_font_funcs_t);
+ 
+@@ -153,6 +156,9 @@
+   hb_destroy_func_t  destroy;
+ 
+   hb_shaper_object_dataset_t<hb_font_t> data; /* Various shaper data. */
++
++  hb_face_allocator_t allocator;
++  mutable hb_atomic_t<unsigned> allocation_failed;
+ 
+ 
+   /* Convert from font-space to user-space */
+--- a/src/hb-font.cc
++++ b/src/hb-font.cc
+@@ -834,6 +834,26 @@
+   return ffuncs;
+ }
+ 
++hb_font_funcs_t *
++hb_font_funcs_create_with_allocator (const hb_face_allocator_t *allocator)
++{
++  if (!allocator || !allocator->allocate || !allocator->deallocate) return nullptr;
++  void *storage = _hb_face_storage_allocate (allocator, sizeof (hb_font_funcs_t));
++  if (!storage) return nullptr;
++  auto *ffuncs = new (storage) hb_font_funcs_t ();
++  hb_object_init (ffuncs);
++  ffuncs->allocator = *allocator;
++  ffuncs->allocation_failed.set_relaxed (0);
++  ffuncs->get = _hb_font_funcs_default.get;
++  return ffuncs;
++}
++
++hb_bool_t
++hb_font_funcs_allocation_successful (const hb_font_funcs_t *ffuncs)
++{
++  return ffuncs && ffuncs != hb_font_funcs_get_empty () && !ffuncs->allocation_failed.get_acquire ();
++}
++
+ /**
+  * hb_font_funcs_get_empty:
+  *
+@@ -878,6 +898,7 @@
+ void
+ hb_font_funcs_destroy (hb_font_funcs_t *ffuncs)
+ {
++  bool selected = ffuncs && ffuncs->allocator.allocate;
+   if (!hb_object_destroy (ffuncs)) return;
+ 
+   if (ffuncs->destroy)
+@@ -888,10 +909,11 @@
+ #undef HB_FONT_FUNC_IMPLEMENT
+   }
+ 
+-  hb_free (ffuncs->destroy);
+-  hb_free (ffuncs->user_data);
+-
+-  hb_free (ffuncs);
++  _hb_face_storage_free (ffuncs->destroy);
++  _hb_face_storage_free (ffuncs->user_data);
++
++  if (selected) _hb_face_storage_free (ffuncs);
++  else hb_free (ffuncs);
+ }
+ 
+ /**
+@@ -978,7 +1000,8 @@
+ 			     void              **user_data,
+ 			     hb_destroy_func_t  *destroy)
+ {
+-  if (hb_object_is_immutable (ffuncs))
++  if (hb_object_is_immutable (ffuncs) ||
++      (ffuncs->allocator.allocate && ffuncs->allocation_failed.get_acquire ()))
+   {
+     if (*destroy)
+       (*destroy) (*user_data);
+@@ -1003,13 +1026,13 @@
+ {
+   if (user_data && !ffuncs->user_data)
+   {
+-    ffuncs->user_data = (decltype (ffuncs->user_data)) hb_calloc (1, sizeof (*ffuncs->user_data));
++    ffuncs->user_data = (decltype (ffuncs->user_data)) _hb_owner_allocate_storage (ffuncs, sizeof (*ffuncs->user_data));
+     if (unlikely (!ffuncs->user_data))
+       goto fail;
+   }
+   if (destroy && !ffuncs->destroy)
+   {
+-    ffuncs->destroy = (decltype (ffuncs->destroy)) hb_calloc (1, sizeof (*ffuncs->destroy));
++    ffuncs->destroy = (decltype (ffuncs->destroy)) _hb_owner_allocate_storage (ffuncs, sizeof (*ffuncs->destroy));
+     if (unlikely (!ffuncs->destroy))
+       goto fail;
+   }
+@@ -1033,12 +1056,12 @@
+   if (!_hb_font_funcs_set_preamble (ffuncs, !func, &user_data, &destroy))\
+       return;                                                            \
+ 									 \
++  if (!_hb_font_funcs_set_middle (ffuncs, user_data, destroy))           \
++      return;                                                            \
++									 \
+   if (ffuncs->destroy && ffuncs->destroy->name)                          \
+     ffuncs->destroy->name (!ffuncs->user_data ? nullptr : ffuncs->user_data->name); \
+                                                                          \
+-  if (!_hb_font_funcs_set_middle (ffuncs, user_data, destroy))           \
+-      return;                                                            \
+-									 \
+   if (func)                                                              \
+     ffuncs->get.f.name = func;                                           \
+   else                                                                   \
+@@ -2074,15 +2097,23 @@
+ 
+ 
+ static hb_font_t *
+-_hb_font_create (hb_face_t *face)
++_hb_font_create (hb_face_t *face, const hb_face_allocator_t *allocator)
+ {
+   hb_font_t *font;
+ 
+   if (unlikely (!face))
+     face = hb_face_get_empty ();
+ 
+-  if (!(font = hb_object_create<hb_font_t> ()))
+-    return hb_font_get_empty ();
++  if (allocator) {
++    void *storage = _hb_face_storage_allocate (allocator, sizeof (hb_font_t));
++    if (!storage) return hb_font_get_empty ();
++    font = new (storage) hb_font_t ();
++    hb_object_init (font);
++    font->allocator = *allocator;
++    font->allocation_failed.set_relaxed (0);
++  } else {
++    if (!(font = hb_object_create<hb_font_t> ())) return hb_font_get_empty ();
++  }
+ 
+   hb_face_make_immutable (face);
+   font->parent = hb_font_get_empty ();
+@@ -2098,6 +2129,36 @@
+   return font;
+ }
+ 
++static hb_font_t *
++_hb_font_create_full (hb_face_t *face, const hb_face_allocator_t *allocator)
++{
++  hb_font_t *font = _hb_font_create (face, allocator);
++  if (font == hb_font_get_empty () || (allocator && !hb_font_allocation_successful (font))) return font;
++
++  if (allocator) {
++    /* Explicit native OT selection: do not consult HB_FONT_FUNCS or attempt
++     * another backend after refusal. Global OT funcs must also be installed. */
++#ifndef HB_NO_OT_FONT
++    hb_ot_font_set_funcs (font);
++#endif
++    if (font->klass == hb_font_funcs_get_empty ()) font->allocation_failed.set_release (1);
++    if (!hb_font_allocation_successful (font)) return font;
++  } else hb_font_set_funcs_using (font, nullptr);
++
++#ifndef HB_NO_VAR
++  // Initialize variations.
++  if (likely (face))
++  {
++    if (face->index >> 16)
++      hb_font_set_var_named_instance (font, (face->index >> 16) - 1);
++    else
++      hb_font_set_variations (font, nullptr, 0);
++  }
++#endif
++
++  return font;
++}
++
+ /**
+  * hb_font_create:
+  * @face: a face.
+@@ -2118,22 +2179,25 @@
+ hb_font_t *
+ hb_font_create (hb_face_t *face)
+ {
+-  hb_font_t *font = _hb_font_create (face);
+-
+-  hb_font_set_funcs_using (font, nullptr);
+-
+-#ifndef HB_NO_VAR
+-  // Initialize variations.
+-  if (likely (face))
+-  {
+-    if (face->index >> 16)
+-      hb_font_set_var_named_instance (font, (face->index >> 16) - 1);
+-    else
+-      hb_font_set_variations (font, nullptr, 0);
+-  }
+-#endif
+-
++  return _hb_font_create_full (face, nullptr);
++}
++
++hb_font_t *
++hb_font_create_with_allocator (hb_face_t *face, const hb_face_allocator_t *allocator)
++{
++  if (!hb_face_allocation_successful (face) || !allocator || !allocator->allocate || !allocator->deallocate)
++    return nullptr;
++  hb_font_t *font = _hb_font_create_full (face, allocator);
++  if (!hb_font_allocation_successful (font)) { hb_font_destroy (font); return nullptr; }
+   return font;
++}
++
++hb_bool_t
++hb_font_allocation_successful (const hb_font_t *font)
++{
++  return font && font != hb_font_get_empty () &&
++    !font->allocation_failed.get_acquire () && !font->face->allocation_failed.get_acquire () &&
++    (font->klass == hb_font_funcs_get_empty () || hb_font_funcs_allocation_successful (font->klass));
+ }
+ 
+ static void
+@@ -2142,8 +2206,8 @@
+ 			   float *design_coords,
+ 			   unsigned int coords_length)
+ {
+-  hb_free (font->coords);
+-  hb_free (font->design_coords);
++  _hb_face_storage_free (font->coords);
++  _hb_face_storage_free (font->design_coords);
+ 
+   font->coords = coords;
+   font->design_coords = design_coords;
+@@ -2171,7 +2235,8 @@
+   if (unlikely (!parent))
+     parent = hb_font_get_empty ();
+ 
+-  hb_font_t *font = _hb_font_create (parent->face);
++  if (parent->allocator.allocate && !hb_font_allocation_successful (parent)) return hb_font_get_empty ();
++  hb_font_t *font = _hb_font_create (parent->face, parent->allocator.allocate ? &parent->allocator : nullptr);
+ 
+   if (unlikely (hb_object_is_immutable (font)))
+     return font;
+@@ -2191,8 +2256,8 @@
+   unsigned int num_coords = parent->num_coords;
+   if (num_coords)
+   {
+-    int *coords = (int *) hb_calloc (num_coords, sizeof (parent->coords[0]));
+-    float *design_coords = (float *) hb_calloc (num_coords, sizeof (parent->design_coords[0]));
++    int *coords = (int *) _hb_owner_allocate_array (font, num_coords, sizeof (parent->coords[0]));
++    float *design_coords = (float *) _hb_owner_allocate_array (font, num_coords, sizeof (parent->design_coords[0]));
+     if (likely (coords && design_coords))
+     {
+       hb_memcpy (coords, parent->coords, num_coords * sizeof (parent->coords[0]));
+@@ -2201,8 +2266,9 @@
+     }
+     else
+     {
+-      hb_free (coords);
+-      hb_free (design_coords);
++      _hb_face_storage_free (coords);
++      _hb_face_storage_free (design_coords);
++      if (font->allocator.allocate) { hb_font_destroy (font); return hb_font_get_empty (); }
+     }
+   }
+ 
+@@ -2256,6 +2322,7 @@
+ void
+ hb_font_destroy (hb_font_t *font)
+ {
++  bool selected = font && font->allocator.allocate;
+   if (!hb_object_destroy (font)) return;
+ 
+   font->data.fini ();
+@@ -2267,10 +2334,11 @@
+   hb_face_destroy (font->face);
+   hb_font_funcs_destroy (font->klass);
+ 
+-  hb_free (font->coords);
+-  hb_free (font->design_coords);
+-
+-  hb_free (font);
++  _hb_face_storage_free (font->coords);
++  _hb_face_storage_free (font->design_coords);
++
++  if (selected) _hb_face_storage_free (font);
++  else hb_free (font);
+ }
+ 
+ /**
+@@ -3035,13 +3103,13 @@
+   auto axes = fvar.get_axes ();
+   const unsigned coords_length = axes.length;
+ 
+-  int *normalized = coords_length ? (int *) hb_calloc (coords_length, sizeof (int)) : nullptr;
+-  float *design_coords = coords_length ? (float *) hb_calloc (coords_length, sizeof (float)) : nullptr;
++  int *normalized = coords_length ? (int *) _hb_owner_allocate_array (font, coords_length, sizeof (int)) : nullptr;
++  float *design_coords = coords_length ? (float *) _hb_owner_allocate_array (font, coords_length, sizeof (float)) : nullptr;
+ 
+   if (unlikely (coords_length && !(normalized && design_coords)))
+   {
+-    hb_free (normalized);
+-    hb_free (design_coords);
++    _hb_face_storage_free (normalized);
++    _hb_face_storage_free (design_coords);
+     return;
+   }
+ 
+@@ -3099,13 +3167,13 @@
+   auto axes = fvar.get_axes ();
+   const unsigned coords_length = axes.length;
+ 
+-  int *normalized = coords_length ? (int *) hb_calloc (coords_length, sizeof (int)) : nullptr;
+-  float *design_coords = coords_length ? (float *) hb_calloc (coords_length, sizeof (float)) : nullptr;
++  int *normalized = coords_length ? (int *) _hb_owner_allocate_array (font, coords_length, sizeof (int)) : nullptr;
++  float *design_coords = coords_length ? (float *) _hb_owner_allocate_array (font, coords_length, sizeof (float)) : nullptr;
+ 
+   if (unlikely (coords_length && !(normalized && design_coords)))
+   {
+-    hb_free (normalized);
+-    hb_free (design_coords);
++    _hb_face_storage_free (normalized);
++    _hb_face_storage_free (design_coords);
+     return;
+   }
+ 
+@@ -3167,13 +3235,13 @@
+   const unsigned coords_length = axes.length;
+ 
+   input_coords_length = hb_min (input_coords_length, coords_length);
+-  int *normalized = coords_length ? (int *) hb_calloc (coords_length, sizeof (int)) : nullptr;
+-  float *design_coords = coords_length ? (float *) hb_calloc (coords_length, sizeof (float)) : nullptr;
++  int *normalized = coords_length ? (int *) _hb_owner_allocate_array (font, coords_length, sizeof (int)) : nullptr;
++  float *design_coords = coords_length ? (float *) _hb_owner_allocate_array (font, coords_length, sizeof (float)) : nullptr;
+ 
+   if (unlikely (coords_length && !(normalized && design_coords)))
+   {
+-    hb_free (normalized);
+-    hb_free (design_coords);
++    _hb_face_storage_free (normalized);
++    _hb_face_storage_free (design_coords);
+     return;
+   }
+ 
+@@ -3206,8 +3274,11 @@
+   if (font->instance_index == instance_index)
+     return;
+ 
++  unsigned int old_index = font->instance_index;
+   font->instance_index = instance_index;
+   hb_font_set_variations (font, nullptr, 0);
++  if (font->allocator.allocate && !hb_font_allocation_successful (font))
++    font->instance_index = old_index;
+ }
+ 
+ /**
+@@ -3256,13 +3327,13 @@
+   unsigned coords_length = axes.length;
+ 
+   input_coords_length = hb_min (input_coords_length, coords_length);
+-  int *copy = coords_length ? (int *) hb_calloc (coords_length, sizeof (coords[0])) : nullptr;
+-  float *design_coords = coords_length ? (float *) hb_calloc (coords_length, sizeof (design_coords[0])) : nullptr;
++  int *copy = coords_length ? (int *) _hb_owner_allocate_array (font, coords_length, sizeof (coords[0])) : nullptr;
++  float *design_coords = coords_length ? (float *) _hb_owner_allocate_array (font, coords_length, sizeof (design_coords[0])) : nullptr;
+ 
+   if (unlikely (coords_length && !(copy && design_coords)))
+   {
+-    hb_free (copy);
+-    hb_free (design_coords);
++    _hb_face_storage_free (copy);
++    _hb_face_storage_free (design_coords);
+     return;
+   }
+ 
+--- a/src/hb-ot-font.cc
++++ b/src/hb-ot-font.cc
+@@ -316,10 +316,11 @@
+ static hb_ot_font_t *
+ _hb_ot_font_create (hb_font_t *font)
+ {
+-  hb_ot_font_t *ot_font = (hb_ot_font_t *) hb_calloc (1, sizeof (hb_ot_font_t));
++  hb_ot_font_t *ot_font = (hb_ot_font_t *) _hb_owner_allocate_storage (font, sizeof (hb_ot_font_t));
+   if (unlikely (!ot_font))
+     return nullptr;
+ 
++  new (ot_font) hb_ot_font_t ();
+   ot_font->ot_face = &font->face->table;
+ 
+   return ot_font;
+@@ -332,7 +333,7 @@
+ 
+   ot_font->~hb_ot_font_t ();
+ 
+-  hb_free (ot_font);
++  _hb_face_storage_free (ot_font);
+ }
+ 
+ static hb_bool_t
+--- a/src/hb-shape-plan.hh
++++ b/src/hb-shape-plan.hh
+@@ -28,6 +28,7 @@
+ #define HB_SHAPE_PLAN_HH
+ 
+ #include "hb.hh"
++#include "hb-face-memory.hh"
+ #include "hb-shaper.hh"
+ #include "hb-ot-shape.hh"
+ 
+@@ -55,7 +56,7 @@
+ 			 unsigned int                   num_coords,
+ 			 const char * const            *shaper_list);
+ 
+-  HB_INTERNAL void fini () { hb_free ((void *) user_features); user_features = nullptr; }
++  HB_INTERNAL void fini () { _hb_face_storage_free ((void *) user_features); user_features = nullptr; }
+ 
+   HB_INTERNAL bool user_features_match (const hb_shape_plan_key_t *other);
+ 

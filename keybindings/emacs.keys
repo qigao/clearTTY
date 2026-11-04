@@ -1,0 +1,41 @@
+# Emacs window-command style. Ctrl+X then a command; Escape cancels.
+Ctrl+Shift+Space=toggle_vi
+# Ctrl+X Ctrl+X sends one literal Ctrl+X to the child.
+Ctrl+X=prefix
+Prefix+Ctrl+X=send_prefix
+Prefix+2=split_horizontal
+Prefix+3=split_vertical
+Prefix+0=close_pane
+Prefix+O=next_pane
+Prefix+Shift+O=previous_pane
+# ClearTTY extensions: zoom retains panes; Ctrl+S saves the workspace.
+Prefix+1=toggle_pane_zoom
+Prefix+Ctrl+S=save_session
+Prefix+Left=focus_pane_left
+Prefix+Right=focus_pane_right
+Prefix+Up=focus_pane_up
+Prefix+Down=focus_pane_down
+Prefix+Ctrl+Left=resize_pane_left
+Prefix+Ctrl+Right=resize_pane_right
+Prefix+Ctrl+Up=resize_pane_up
+Prefix+Ctrl+Down=resize_pane_down
+Prefix+Equals=equalize_panes
+Prefix+T=new_tab
+Prefix+N=next_tab
+Prefix+P=previous_tab
+Prefix+R=rename_tab
+Ctrl+Shift+C=copy
+Ctrl+Shift+V=paste
+Ctrl+Shift+T=new_tab
+Ctrl+Shift+N=new_tab_profile
+Ctrl+Shift+W=close_tab
+Ctrl+Tab=next_tab
+Ctrl+Shift+Tab=previous_tab
+Ctrl+Shift+F=search
+Ctrl+Shift+L=links
+Ctrl+Shift+P=command_palette
+Ctrl+Shift+R=reload_config
+Ctrl+Shift+S=save_session
+Ctrl+Shift+Alt+S=save_session_as
+Shift+Up=scroll_line_up
+Shift+Down=scroll_line_down

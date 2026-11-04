@@ -1,0 +1,389 @@
+--- a/src/hb-pool.hh
++++ b/src/hb-pool.hh
+@@ -28,6 +28,7 @@
+ #define HB_POOL_HH
+ 
+ #include "hb.hh"
++#include "hb-face-memory.hh"
+ 
+ /* Memory pool for persistent allocation of small objects.
+  *
+@@ -48,18 +49,31 @@
+   {
+     next = nullptr;
+ 
+-    + hb_iter (chunks)
+-    | hb_apply (hb_free)
+-    ;
++    for (auto *chunk : chunks)
++      if (storage_allocator) _hb_face_storage_free (chunk);
++      else hb_free (chunk);
++  }
++
++  /* Exclusive empty-pool binding; descriptor outlives all local chunks. */
++  void bind_storage_allocator (const hb_face_allocator_t *allocator)
++  {
++    assert (!next && !chunks.length && !chunks.allocated);
++    assert (allocator && allocator->allocate && allocator->deallocate);
++    storage_allocator = allocator;
++    chunks.bind_storage_allocator (allocator);
+   }
+ 
+   T* alloc ()
+   {
++    if (allocation_failed || chunks.in_error ()) return nullptr;
+     if (unlikely (!next))
+     {
+-      if (unlikely (!chunks.alloc (chunks.length + 1))) return nullptr;
+-      chunk_t *chunk = (chunk_t *) hb_malloc (sizeof (chunk_t));
+-      if (unlikely (!chunk)) return nullptr;
++      if (chunks.length == UINT_MAX || !chunks.alloc (chunks.length + 1)) {
++        allocation_failed = true; return nullptr;
++      }
++      chunk_t *chunk = (chunk_t *) (storage_allocator ?
++          _hb_face_storage_allocate (storage_allocator, sizeof (chunk_t)) : hb_malloc (sizeof (chunk_t)));
++      if (unlikely (!chunk)) { allocation_failed = true; return nullptr; }
+       chunks.push (chunk);
+       next = chunk->thread ();
+     }
+@@ -101,6 +115,8 @@
+ 
+   T* next;
+   hb_vector_t<chunk_t *> chunks;
++  const hb_face_allocator_t *storage_allocator = nullptr;
++  bool allocation_failed = false;
+ };
+ 
+ 
+--- a/src/hb-serialize.hh
++++ b/src/hb-serialize.hh
+@@ -195,11 +195,19 @@
+      };
+   }
+ 
+-  hb_serialize_context_t (void *start_, unsigned int size) :
++  hb_serialize_context_t (void *start_, unsigned int size,
++                          const hb_face_allocator_t *allocator = nullptr) :
+     start ((char *) start_),
+     end (start + size),
+-    current (nullptr)
+-  { reset (); }
++    current (nullptr),
++    storage_allocator (allocator)
++  {
++    if (allocator) {
++      object_pool.bind_storage_allocator (allocator);
++      packed.bind_storage_allocator (allocator);
++    }
++    reset ();
++  }
+   ~hb_serialize_context_t () { fini (); }
+ 
+   void fini ()
+@@ -248,7 +256,9 @@
+ 
+     fini ();
+     this->packed.push (nullptr);
++    propagate_error (packed);
+     this->packed_map.init ();
++    if (storage_allocator) this->packed_map.bind_storage_allocator (storage_allocator);
+   }
+ 
+   bool check_success (bool success,
+@@ -334,6 +344,10 @@
+       check_success (false);
+     else
+     {
++      if (storage_allocator) {
++        obj->real_links.bind_storage_allocator (storage_allocator);
++        obj->virtual_links.bind_storage_allocator (storage_allocator);
++      }
+       obj->head = head;
+       obj->tail = tail;
+       obj->next = current;
+@@ -435,7 +449,9 @@
+     if (current)
+     {
+       current->real_links.shrink (snap.num_real_links);
++      if (!propagate_error (current->real_links)) return;
+       current->virtual_links.shrink (snap.num_virtual_links);
++      if (!propagate_error (current->virtual_links)) return;
+     }
+     errors = snap.errors;
+     revert (snap.head, snap.tail);
+@@ -536,8 +552,9 @@
+     assert (current->head <= (const char *) &ofs);
+ 
+     auto& link = *current->real_links.push ();
+-    if (current->real_links.in_error ())
+-      err (HB_SERIALIZE_ERROR_OTHER);
++    if (current->real_links.in_error ()) {
++      err (HB_SERIALIZE_ERROR_OTHER); return;
++    }
+ 
+     link.width = sizeof (T);
+     link.objidx = objidx;
+@@ -776,6 +793,21 @@
+     hb_memcpy (p + (this->head - this->start), this->tail, this->end - this->tail);
+     return hb_bytes_t (p, len);
+   }
++  /* Explicit prefix-owned output, distinct from ordinary copy()/copy_blob().
++   * Caller releases with _hb_face_storage_free; standard output ABI unchanged. */
++  template <typename Type>
++  Type *copy_owned () const
++  {
++    assert (successful ());
++    size_t front = this->head - this->start, back = this->end - this->tail;
++    if (back > SIZE_MAX - front || !(front + back)) return nullptr;
++    char *p = (char *) _hb_face_storage_allocate (storage_allocator, front + back);
++    if (!p) return nullptr;
++    hb_memcpy (p, this->start, front);
++    hb_memcpy (p + front, this->tail, back);
++    return reinterpret_cast<Type *> (p);
++  }
++
+   template <typename Type>
+   Type *copy () const
+   { return reinterpret_cast<Type *> ((char *) copy_bytes ().arrayZ); }
+@@ -811,6 +843,7 @@
+     object_t* to = packed[to_idx];
+     for (const auto& l : from->virtual_links) {
+       to->virtual_links.push (l);
++      if (!propagate_error (to->virtual_links)) return;
+     }
+   }
+ 
+@@ -825,6 +858,7 @@
+ 
+   /* Map view of packed objects. */
+   hb_hashmap_t<const object_t *, objidx_t> packed_map;
++  const hb_face_allocator_t *storage_allocator; /* Construction-call borrow. */
+ };
+ 
+ #endif /* HB_SERIALIZE_HH */
+--- a/src/hb-ot-shaper-arabic-fallback.hh
++++ b/src/hb-ot-shaper-arabic-fallback.hh
+@@ -51,6 +51,15 @@
+ };
+ 
+ static OT::SubstLookup *
++arabic_fallback_copy_lookup (hb_serialize_context_t &c, hb_font_t *font, bool serialized)
++{
++  if (!serialized || c.in_error ()) { font->face->allocation_failed.set_release (1); return nullptr; }
++  auto *lookup = c.copy_owned<OT::SubstLookup> ();
++  if (!lookup) font->face->allocation_failed.set_release (1);
++  return lookup;
++}
++
++static OT::SubstLookup *
+ arabic_fallback_synthesize_lookup_single (const hb_ot_shape_plan_t *plan HB_UNUSED,
+ 					  hb_font_t *font,
+ 					  unsigned int feature_index)
+@@ -62,6 +71,7 @@
+   /* Populate arrays */
+   for (hb_codepoint_t u = SHAPING_TABLE_FIRST; u < SHAPING_TABLE_LAST + 1; u++)
+   {
++    if (!hb_font_allocation_successful (font)) return nullptr;
+     hb_codepoint_t s = shaping_table[u - SHAPING_TABLE_FIRST][feature_index];
+     hb_codepoint_t u_glyph, s_glyph;
+ 
+@@ -90,7 +100,9 @@
+ 
+   /* Each glyph takes four bytes max, and there's some overhead. */
+   char buf[(SHAPING_TABLE_LAST - SHAPING_TABLE_FIRST + 1) * 4 + 128];
+-  hb_serialize_context_t c (buf, sizeof (buf));
++  if (!hb_font_allocation_successful (font)) return nullptr;
++  hb_serialize_context_t c (buf, sizeof (buf), plan->map.storage_allocator_ptr ());
++  if (c.in_error ()) { font->face->allocation_failed.set_release (1); return nullptr; }
+   OT::SubstLookup *lookup = c.start_serialize<OT::SubstLookup> ();
+   bool ret = lookup->serialize_single (&c,
+ 				       OT::LookupFlag::IgnoreMarks,
+@@ -98,7 +110,7 @@
+ 				       hb_array (substitutes, num_glyphs));
+   c.end_serialize ();
+ 
+-  return ret && !c.in_error () ? c.copy<OT::SubstLookup> () : nullptr;
++  return arabic_fallback_copy_lookup (c, font, ret);
+ }
+ 
+ template <typename T>
+@@ -126,6 +138,7 @@
+   /* Sort out the first-glyphs */
+   for (unsigned int first_glyph_idx = 0; first_glyph_idx < ARRAY_LENGTH (first_glyphs); first_glyph_idx++)
+   {
++    if (!hb_font_allocation_successful (font)) return nullptr;
+     hb_codepoint_t first_u = ligature_table[first_glyph_idx].first;
+     hb_codepoint_t first_glyph;
+     if (!hb_font_get_glyph (font, first_u, 0, &first_glyph))
+@@ -146,6 +159,7 @@
+ 
+     for (unsigned int ligature_idx = 0; ligature_idx < ARRAY_LENGTH (ligature_table[0].ligatures); ligature_idx++)
+     {
++      if (!hb_font_allocation_successful (font)) return nullptr;
+       hb_codepoint_t ligature_u = ligature_table[first_glyph_idx].ligatures[ligature_idx].ligature;
+       hb_codepoint_t ligature_glyph;
+       if (!hb_font_get_glyph (font, ligature_u, 0, &ligature_glyph))
+@@ -186,7 +200,9 @@
+ 
+   /* 16 bytes per ligature ought to be enough... */
+   char buf[ARRAY_LENGTH_CONST (ligature_list) * 16 + 128];
+-  hb_serialize_context_t c (buf, sizeof (buf));
++  if (!hb_font_allocation_successful (font)) return nullptr;
++  hb_serialize_context_t c (buf, sizeof (buf), plan->map.storage_allocator_ptr ());
++  if (c.in_error ()) { font->face->allocation_failed.set_release (1); return nullptr; }
+   OT::SubstLookup *lookup = c.start_serialize<OT::SubstLookup> ();
+   bool ret = lookup->serialize_ligature (&c,
+ 					 lookup_flags,
+@@ -197,7 +213,7 @@
+ 					 hb_array (component_list, num_components));
+   c.end_serialize ();
+ 
+-  return ret && !c.in_error () ? c.copy<OT::SubstLookup> () : nullptr;
++  return arabic_fallback_copy_lookup (c, font, ret);
+ }
+ 
+ static OT::SubstLookup *
+@@ -264,6 +280,7 @@
+ 	hb_font_get_glyph (font, 0x0652u, 0, &g) && g == 250 /* SUKUN */))
+     return false;
+ 
++  fallback_plan->free_lookups = false;
+   const Manifest &manifest = reinterpret_cast<const Manifest&> (arabic_win1256_gsub_lookups.manifest);
+   static_assert (sizeof (arabic_win1256_gsub_lookups.manifestData) <=
+ 		 ARABIC_FALLBACK_MAX_LOOKUPS * sizeof (ManifestLookup), "");
+@@ -278,8 +295,11 @@
+       fallback_plan->lookup_array[j] = const_cast<OT::SubstLookup*> (&(&manifest+manifest[i].lookupOffset));
+       if (fallback_plan->lookup_array[j])
+       {
+-	fallback_plan->accel_array[j] = OT::hb_ot_layout_lookup_accelerator_t::create (font->face, *fallback_plan->lookup_array[j]);
+-	j++;
++        fallback_plan->num_lookups = j + 1;
++        if (!hb_font_allocation_successful (font)) return false;
++        fallback_plan->accel_array[j] = OT::hb_ot_layout_lookup_accelerator_t::create (font->face, *fallback_plan->lookup_array[j]);
++        if (!fallback_plan->accel_array[j] || !hb_font_allocation_successful (font)) return false;
++        j++;
+       }
+     }
+   }
+@@ -299,17 +319,26 @@
+ 				   hb_font_t *font)
+ {
+   static_assert ((ARRAY_LENGTH_CONST (arabic_fallback_features) <= ARABIC_FALLBACK_MAX_LOOKUPS), "");
++  fallback_plan->free_lookups = true;
+   unsigned int j = 0;
+   for (unsigned int i = 0; i < ARRAY_LENGTH(arabic_fallback_features) ; i++)
+   {
+     fallback_plan->mask_array[j] = plan->map.get_1_mask (arabic_fallback_features[i]);
+     if (fallback_plan->mask_array[j])
+     {
++      if (!hb_font_allocation_successful (font)) return false;
+       fallback_plan->lookup_array[j] = arabic_fallback_synthesize_lookup (plan, font, i);
++      if (!hb_font_allocation_successful (font)) {
++        if (fallback_plan->lookup_array[j]) fallback_plan->num_lookups = j + 1;
++        return false;
++      }
+       if (fallback_plan->lookup_array[j])
+       {
+-	fallback_plan->accel_array[j] = OT::hb_ot_layout_lookup_accelerator_t::create (font->face, *fallback_plan->lookup_array[j]);
+-	j++;
++        fallback_plan->num_lookups = j + 1;
++        if (!hb_font_allocation_successful (font)) return false;
++        fallback_plan->accel_array[j] = OT::hb_ot_layout_lookup_accelerator_t::create (font->face, *fallback_plan->lookup_array[j]);
++        if (!fallback_plan->accel_array[j] || !hb_font_allocation_successful (font)) return false;
++        j++;
+       }
+     }
+   }
+@@ -320,49 +349,33 @@
+   return j > 0;
+ }
+ 
+-static arabic_fallback_plan_t *
+-arabic_fallback_plan_create (const hb_ot_shape_plan_t *plan,
+-			     hb_font_t *font)
+-{
+-  arabic_fallback_plan_t *fallback_plan = (arabic_fallback_plan_t *) hb_calloc (1, sizeof (arabic_fallback_plan_t));
+-  if (unlikely (!fallback_plan))
+-    return const_cast<arabic_fallback_plan_t *> (&Null (arabic_fallback_plan_t));
+-
+-  fallback_plan->num_lookups = 0;
+-  fallback_plan->free_lookups = false;
+-
+-  /* Try synthesizing GSUB table using Unicode Arabic Presentation Forms,
+-   * in case the font has cmap entries for the presentation-forms characters. */
+-  if (arabic_fallback_plan_init_unicode (fallback_plan, plan, font))
+-    return fallback_plan;
+-
+-  /* See if this looks like a Windows-1256-encoded font.  If it does, use a
+-   * hand-coded GSUB table. */
+-  if (arabic_fallback_plan_init_win1256 (fallback_plan, plan, font))
+-    return fallback_plan;
+-
+-  assert (fallback_plan->num_lookups == 0);
+-  hb_free (fallback_plan);
+-  return const_cast<arabic_fallback_plan_t *> (&Null (arabic_fallback_plan_t));
+-}
+-
+ static void
+ arabic_fallback_plan_destroy (arabic_fallback_plan_t *fallback_plan)
+ {
+-  if (!fallback_plan || fallback_plan->num_lookups == 0)
+-    return;
+-
+-  for (unsigned int i = 0; i < fallback_plan->num_lookups; i++)
+-    if (fallback_plan->lookup_array[i])
+-    {
+-      if (fallback_plan->accel_array[i])
+-	fallback_plan->accel_array[i]->fini ();
+-      _hb_face_storage_free (fallback_plan->accel_array[i]);
+-      if (fallback_plan->free_lookups)
+-	hb_free (fallback_plan->lookup_array[i]);
+-    }
+-
+-  hb_free (fallback_plan);
++  if (!fallback_plan || fallback_plan == &Null (arabic_fallback_plan_t)) return;
++  for (unsigned i = 0; i < fallback_plan->num_lookups; ++i) {
++    if (fallback_plan->accel_array[i]) fallback_plan->accel_array[i]->fini ();
++    _hb_face_storage_free (fallback_plan->accel_array[i]);
++    if (fallback_plan->free_lookups) _hb_face_storage_free (fallback_plan->lookup_array[i]);
++  }
++  _hb_face_storage_free (fallback_plan);
++}
++
++static arabic_fallback_plan_t *
++arabic_fallback_plan_create (const hb_ot_shape_plan_t *plan, hb_font_t *font)
++{
++  if (!hb_font_allocation_successful (font)) return nullptr;
++  auto *fallback_plan = (arabic_fallback_plan_t *) plan->map.allocate_storage (sizeof (arabic_fallback_plan_t));
++  if (!fallback_plan) { font->face->allocation_failed.set_release (1); return nullptr; }
++
++  if (arabic_fallback_plan_init_unicode (fallback_plan, plan, font)) return fallback_plan;
++  if (!hb_font_allocation_successful (font)) { arabic_fallback_plan_destroy (fallback_plan); return nullptr; }
++
++  /* Healthy font-data classification only; never entered after resource refusal. */
++  if (arabic_fallback_plan_init_win1256 (fallback_plan, plan, font)) return fallback_plan;
++  bool successful = hb_font_allocation_successful (font);
++  arabic_fallback_plan_destroy (fallback_plan);
++  return successful ? const_cast<arabic_fallback_plan_t *> (&Null (arabic_fallback_plan_t)) : nullptr;
+ }
+ 
+ static void
+--- a/src/hb-ot-shaper-arabic.cc
++++ b/src/hb-ot-shaper-arabic.cc
+@@ -421,7 +421,7 @@
+ 
+   const arabic_shape_plan_t *arabic_plan = (const arabic_shape_plan_t *) plan->data;
+ 
+-  if (!arabic_plan->do_fallback)
++  if (!arabic_plan->do_fallback || !hb_font_allocation_successful (font))
+     return false;
+ 
+ retry:
+@@ -430,6 +430,7 @@
+   {
+     /* This sucks.  We need a font to build the fallback plan... */
+     fallback_plan = arabic_fallback_plan_create (plan, font);
++    if (!fallback_plan) return false;
+     if (unlikely (!arabic_plan->fallback_plan.cmpexch (nullptr, fallback_plan)))
+     {
+       arabic_fallback_plan_destroy (fallback_plan);

@@ -1,0 +1,44 @@
+# Vim window-command style. Ctrl+W then a command; Escape cancels.
+Ctrl+Shift+Space=toggle_vi
+# Ctrl+W Ctrl+W sends one literal Ctrl+W to the child.
+Ctrl+W=prefix
+Prefix+Ctrl+W=send_prefix
+Prefix+V=split_vertical
+Prefix+S=split_horizontal
+Prefix+H=focus_pane_left
+Prefix+J=focus_pane_down
+Prefix+K=focus_pane_up
+Prefix+L=focus_pane_right
+Prefix+Left=focus_pane_left
+Prefix+Down=focus_pane_down
+Prefix+Up=focus_pane_up
+Prefix+Right=focus_pane_right
+Prefix+W=next_pane
+Prefix+Shift+W=previous_pane
+Prefix+C=close_pane
+Prefix+Equals=equalize_panes
+Prefix+Shift+Z=toggle_pane_zoom
+Prefix+Shift+H=resize_pane_left
+Prefix+Shift+J=resize_pane_down
+Prefix+Shift+K=resize_pane_up
+Prefix+Shift+L=resize_pane_right
+# ClearTTY tab/workspace extensions; these do not edit Vim buffers.
+Prefix+T=new_tab
+Prefix+N=next_tab
+Prefix+P=previous_tab
+Prefix+R=rename_tab
+Ctrl+Shift+C=copy
+Ctrl+Shift+V=paste
+Ctrl+Shift+T=new_tab
+Ctrl+Shift+N=new_tab_profile
+Ctrl+Shift+W=close_tab
+Ctrl+Tab=next_tab
+Ctrl+Shift+Tab=previous_tab
+Ctrl+Shift+F=search
+Ctrl+Shift+L=links
+Ctrl+Shift+P=command_palette
+Ctrl+Shift+R=reload_config
+Ctrl+Shift+S=save_session
+Ctrl+Shift+Alt+S=save_session_as
+Shift+Up=scroll_line_up
+Shift+Down=scroll_line_down

@@ -1,0 +1,167 @@
+--- a/src/hb-buffer.h
++++ b/src/hb-buffer.h
+@@ -252,6 +252,20 @@
+ HB_EXTERN hb_buffer_t *
+ hb_buffer_create (void);
+ 
++/* ClearTTY local extension: required copied descriptor for the buffer object
++ * and info/position storage only. Callback context/code survives all references.
++ * NULL on invalid descriptor/refusal; no empty-buffer/default heap substitution.
++ * Refusal is terminal until destroy, including reset/clear. Optional user-data,
++ * Unicode/face/shape-plan caches and other shaper scratch are separate owners. */
++typedef struct hb_buffer_allocator_t {
++  void *context;
++  void *(*allocate) (void *context, size_t bytes);
++  void (*deallocate) (void *context, void *storage, size_t bytes);
++} hb_buffer_allocator_t;
++HB_EXTERN hb_buffer_t *
++hb_buffer_create_with_allocator (const hb_buffer_allocator_t *allocator);
++
++
+ HB_EXTERN hb_buffer_t *
+ hb_buffer_create_similar (const hb_buffer_t *src);
+ 
+--- a/src/hb-buffer.hh
++++ b/src/hb-buffer.hh
+@@ -139,6 +139,11 @@
+ 
+ 
+ 
++  /* Local per-buffer storage owner; appended after existing aggregate fields. */
++  hb_buffer_allocator_t allocator;
++  bool allocator_failed;
++  HB_INTERNAL void *reallocate_storage (void *storage, size_t bytes);
++
+   /* Methods */
+ 
+   HB_NODISCARD bool in_error () const { return !successful; }
+--- a/src/hb-buffer.cc
++++ b/src/hb-buffer.cc
+@@ -155,6 +155,47 @@
+ 
+ /* Internal API */
+ 
++/* Local extension: each prefixed allocation carries its own exact release
++ * contract, even when info/pos pointers swap or only one growth succeeds. */
++union hb_buffer_storage_t {
++  long double alignment;
++  struct { hb_buffer_allocator_t allocator; size_t bytes; } owned;
++};
++static void *
++hb_buffer_storage_allocate (const hb_buffer_allocator_t &allocator, size_t bytes)
++{
++  if (bytes > SIZE_MAX - sizeof (hb_buffer_storage_t)) return nullptr;
++  auto *block = (hb_buffer_storage_t *) allocator.allocate (
++      allocator.context, sizeof (hb_buffer_storage_t) + bytes);
++  if (!block) return nullptr;
++  block->owned.allocator = allocator;
++  block->owned.bytes = bytes;
++  return block + 1;
++}
++static void
++hb_buffer_storage_free (void *storage)
++{
++  if (!storage) return;
++  auto *block = (hb_buffer_storage_t *) storage - 1;
++  auto allocator = block->owned.allocator;
++  allocator.deallocate (allocator.context, block,
++                       sizeof (*block) + block->owned.bytes);
++}
++void *
++hb_buffer_t::reallocate_storage (void *storage, size_t bytes)
++{
++  if (!allocator.allocate) return hb_realloc (storage, bytes);
++  if (allocator_failed) return nullptr;
++  void *candidate = hb_buffer_storage_allocate (allocator, bytes);
++  if (!candidate) { allocator_failed = true; return nullptr; }
++  if (storage) {
++    auto *block = (hb_buffer_storage_t *) storage - 1;
++    hb_memcpy (candidate, storage, hb_min (bytes, block->owned.bytes));
++    hb_buffer_storage_free (storage);
++  }
++  return candidate;
++}
++
+ bool
+ hb_buffer_t::enlarge (unsigned int size)
+ {
+@@ -182,8 +223,8 @@
+     goto done;
+ 
+   static_assert (sizeof (info[0]) == sizeof (pos[0]), "");
+-  new_pos = (hb_glyph_position_t *) hb_realloc (pos, new_bytes);
+-  new_info = (hb_glyph_info_t *) hb_realloc (info, new_bytes);
++  new_pos = (hb_glyph_position_t *) reallocate_storage (pos, new_bytes);
++  new_info = (hb_glyph_info_t *) reallocate_storage (info, new_bytes);
+ 
+ done:
+   if (unlikely (!new_pos || !new_info))
+@@ -296,7 +337,7 @@
+   hb_segment_properties_t default_props = HB_SEGMENT_PROPERTIES_DEFAULT;
+   props = default_props;
+ 
+-  successful = true;
++  successful = !allocator_failed;
+   shaping_failed = false;
+   have_output = false;
+   have_positions = false;
+@@ -764,6 +805,24 @@
+   return buffer;
+ }
+ 
++/* Required descriptor construction does not use hb_object_create's standard
++ * allocation domain or its empty-object error carrier. */
++hb_buffer_t *
++hb_buffer_create_with_allocator (const hb_buffer_allocator_t *allocator)
++{
++  if (!allocator || !allocator->allocate || !allocator->deallocate) return nullptr;
++  void *storage = hb_buffer_storage_allocate (*allocator, sizeof (hb_buffer_t));
++  if (!storage) return nullptr;
++  hb_memset (storage, 0, sizeof (hb_buffer_t));
++  auto *buffer = new (storage) hb_buffer_t ();
++  hb_object_init (buffer);
++  buffer->allocator = *allocator;
++  buffer->max_len = HB_BUFFER_MAX_LEN_DEFAULT;
++  buffer->max_ops = HB_BUFFER_MAX_OPS_DEFAULT;
++  buffer->reset ();
++  return buffer;
++}
++
+ /**
+  * hb_buffer_create_similar:
+  * @src: An #hb_buffer_t
+@@ -779,7 +838,9 @@
+ hb_buffer_t *
+ hb_buffer_create_similar (const hb_buffer_t *src)
+ {
+-  hb_buffer_t *buffer = hb_buffer_create ();
++  hb_buffer_t *buffer = src->allocator.allocate ?
++      hb_buffer_create_with_allocator (&src->allocator) : hb_buffer_create ();
++  if (!buffer) return nullptr;
+ 
+   buffer->similar (*src);
+ 
+@@ -854,14 +915,20 @@
+ 
+   hb_unicode_funcs_destroy (buffer->unicode);
+ 
+-  hb_free (buffer->info);
+-  hb_free (buffer->pos);
++  if (buffer->allocator.allocate) {
++    hb_buffer_storage_free (buffer->info);
++    hb_buffer_storage_free (buffer->pos);
++  } else {
++    hb_free (buffer->info);
++    hb_free (buffer->pos);
++  }
+ #ifndef HB_NO_BUFFER_MESSAGE
+   if (buffer->message_destroy)
+     buffer->message_destroy (buffer->message_data);
+ #endif
+ 
+-  hb_free (buffer);
++  if (buffer->allocator.allocate) hb_buffer_storage_free (buffer);
++  else hb_free (buffer);
+ }
+ 
+ /**

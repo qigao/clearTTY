@@ -1,0 +1,41 @@
+# Tmux management style. Ctrl+B then a command; Escape cancels.
+Ctrl+Shift+Space=toggle_vi
+# Ctrl+B Ctrl+B sends one literal Ctrl+B to the child.
+Ctrl+B=prefix
+Prefix+Ctrl+B=send_prefix
+Prefix+C=new_tab
+Prefix+N=next_tab
+Prefix+P=previous_tab
+Prefix+Comma=rename_tab
+# US keyboard: Shift+5 is %, Shift+Quote is double quote.
+Prefix+Shift+5=split_vertical
+Prefix+Shift+Quote=split_horizontal
+Prefix+Left=focus_pane_left
+Prefix+Right=focus_pane_right
+Prefix+Up=focus_pane_up
+Prefix+Down=focus_pane_down
+Prefix+Ctrl+Left=resize_pane_left
+Prefix+Ctrl+Right=resize_pane_right
+Prefix+Ctrl+Up=resize_pane_up
+Prefix+Ctrl+Down=resize_pane_down
+Prefix+O=next_pane
+Prefix+X=close_pane
+Prefix+Z=toggle_pane_zoom
+# ClearTTY extensions: equalize ratios; move a tab to a new native window.
+Prefix+Space=equalize_panes
+Prefix+D=detach_tab
+Ctrl+Shift+C=copy
+Ctrl+Shift+V=paste
+Ctrl+Shift+T=new_tab
+Ctrl+Shift+N=new_tab_profile
+Ctrl+Shift+W=close_tab
+Ctrl+Tab=next_tab
+Ctrl+Shift+Tab=previous_tab
+Ctrl+Shift+F=search
+Ctrl+Shift+L=links
+Ctrl+Shift+P=command_palette
+Ctrl+Shift+R=reload_config
+Ctrl+Shift+S=save_session
+Ctrl+Shift+Alt+S=save_session_as
+Shift+Up=scroll_line_up
+Shift+Down=scroll_line_down

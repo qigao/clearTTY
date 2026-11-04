@@ -1,0 +1,199 @@
+--- a/src/iniparser.c
++++ b/src/iniparser.c
+@@ -29,7 +29,8 @@
+     LINE_EMPTY,
+     LINE_COMMENT,
+     LINE_SECTION,
+-    LINE_VALUE
++    LINE_VALUE,
++    LINE_MEMORY
+ } line_status;
+ 
+ /*-------------------------------------------------------------------------*/
+@@ -465,45 +466,24 @@
+     dictionary_unset(ini, strlwc(entry, tmp_str, sizeof(tmp_str)));
+ }
+ 
+-static void parse_quoted_value(char *value, char quote)
+-{
+-    char c;
+-    char *quoted;
+-    int q = 0, v = 0;
+-    int esc = 0;
+-
+-    if (!value)
+-        return;
+-
+-    quoted = strdup(value);
+-
+-    if (!quoted) {
+-        iniparser_error_callback("iniparser: memory allocation failure\n");
+-        goto end_of_value;
+-    }
+-
+-    while ((c = quoted[q]) != '\0') {
+-        if (!esc) {
+-            if (c == '\\') {
+-                esc = 1;
+-                q++;
+-                continue;
+-            }
+-
+-            if (c == quote) {
+-                goto end_of_value;
+-            }
+-        }
+-
+-        esc = 0;
+-        value[v] = c;
+-        v++;
+-        q++;
+-    }
+-
+-end_of_value:
+-    value[v] = '\0';
+-    free(quoted);
++static int parse_quoted_value(char *value, char quote)
++{
++    size_t read = 0, write = 0;
++    while (value[read]) {
++        char c = value[read++];
++        if (c == quote) {
++            while (isspace((unsigned char)value[read])) ++read;
++            if (value[read] && value[read] != ';' && value[read] != '#') return -1;
++            value[write] = '\0';
++            return 0;
++        }
++        if (c == '\\') {
++            c = value[read++];
++            if (c != quote && c != '\\') return -1;
++        }
++        value[write++] = c;
++    }
++    return -1;
+ }
+ 
+ /*-------------------------------------------------------------------------*/
+@@ -528,6 +508,7 @@
+     int d_quote;
+ 
+     line = strdup(input_line);
++    if (!line) return LINE_MEMORY;
+     len = strstrip(line);
+ 
+     sta = LINE_UNPROCESSED;
+@@ -538,18 +519,17 @@
+     } else if (line[0] == '#' || line[0] == ';') {
+         /* Comment line */
+         sta = LINE_COMMENT;
+-    } else if (line[0] == '[' && line[len - 1] == ']') {
+-        /* Section name without opening square bracket */
+-        sscanf(line, "[%[^\n]", section);
+-        len = strlen(section);
+-
+-        /* Section name without closing square bracket */
+-        if (section[len - 1] == ']') {
+-            section[len - 1] = '\0';
+-        }
+-
+-        strstrip(section);
+-        strlwc(section, section, len);
++    } else if (line[0] == '[') {
++        char *close = strchr(line + 1, ']');
++        if (!close) { free(line); return LINE_ERROR; }
++        char *tail = close + 1;
++        while (isspace((unsigned char)*tail)) ++tail;
++        if (*tail && *tail != ';' && *tail != '#') { free(line); return LINE_ERROR; }
++        *close = '\0';
++        strcpy(section, line + 1);
++        len = strstrip(section);
++        if (!len) { free(line); return LINE_ERROR; }
++        strlwc(section, section, (unsigned)len + 1);
+         sta = LINE_SECTION;
+     } else if ((d_quote = sscanf(line, "%[^=] = \"%[^\n]\"", key, value)) == 2
+                ||  sscanf(line, "%[^=] = '%[^\n]'",   key, value) == 2) {
+@@ -557,10 +537,9 @@
+         strstrip(key);
+         strlwc(key, key, len);
+ 
+-        if (d_quote == 2)
+-            parse_quoted_value(value, '"');
+-        else
+-            parse_quoted_value(value, '\'');
++        if (parse_quoted_value(value, d_quote == 2 ? '"' : '\'') != 0) {
++            free(line); return LINE_ERROR;
++        }
+ 
+         /* Don't strip spaces from values surrounded with quotes */
+         sta = LINE_VALUE;
+@@ -569,6 +548,7 @@
+         strstrip(key);
+         strlwc(key, key, len);
+         strstrip(value);
++        if (value[0] == '\'' || value[0] == '"') { free(line); return LINE_ERROR; }
+ 
+         /*
+          * sscanf cannot handle '' or "" as empty values
+@@ -600,6 +580,27 @@
+     return sta;
+ }
+ 
++/* ClearTTY extension: reuse the same lexer without a dictionary, FILE or global
++ * diagnostics. All output buffers have capacity bytes, including their NUL. */
++iniparser_line_result iniparser_parse_line(const char *line, size_t length,
++        char *section, char *key, char *value, size_t capacity)
++{
++    if (!line || !section || !key || !value || !capacity)
++        return INIPARSER_LINE_INVALID_ARGUMENT;
++    if (length >= capacity) return INIPARSER_LINE_TOO_LONG;
++    if (line[length] != '\0' || memchr(line, '\0', length))
++        return INIPARSER_LINE_SYNTAX_ERROR;
++    key[0] = value[0] = '\0';
++    switch (iniparser_line(line, section, key, value)) {
++    case LINE_EMPTY: return INIPARSER_LINE_EMPTY;
++    case LINE_COMMENT: return INIPARSER_LINE_COMMENT;
++    case LINE_SECTION: return INIPARSER_LINE_SECTION;
++    case LINE_VALUE: return INIPARSER_LINE_VALUE;
++    case LINE_MEMORY: return INIPARSER_LINE_OUT_OF_MEMORY;
++    default: return INIPARSER_LINE_SYNTAX_ERROR;
++    }
++}
++
+ dictionary *iniparser_load_file(FILE *in, const char *ininame)
+ {
+     char line    [ASCIILINESZ + 1];
+@@ -679,6 +680,10 @@
+             mem_err = dictionary_set(dict, tmp, val);
+             break;
+ 
++        case LINE_MEMORY:
++            dictionary_del(dict);
++            return NULL;
++
+         case LINE_ERROR:
+             iniparser_error_callback(
+                 "iniparser: syntax error in %s (%d):\n-> %s\n",
+--- a/src/iniparser.h
++++ b/src/iniparser.h
+@@ -42,6 +42,21 @@
+   as errback the error callback will be switched back to default.
+  */
+ /*--------------------------------------------------------------------------*/
++/* ClearTTY bounded line-lexer extension, pinned by the local vcpkg overlay.
++ * Input is NUL-terminated with exactly length bytes before NUL. Each distinct
++ * output buffer has capacity bytes; capacity must exceed length. Section is
++ * kept across value lines. Successful output borrows those caller buffers;
++ * failure may modify them. No global error callback is invoked. */
++#define INIPARSER_HAVE_LINE_PARSER 1
++typedef enum iniparser_line_result {
++    INIPARSER_LINE_EMPTY, INIPARSER_LINE_COMMENT, INIPARSER_LINE_SECTION,
++    INIPARSER_LINE_VALUE, INIPARSER_LINE_SYNTAX_ERROR,
++    INIPARSER_LINE_OUT_OF_MEMORY, INIPARSER_LINE_INVALID_ARGUMENT,
++    INIPARSER_LINE_TOO_LONG
++} iniparser_line_result;
++iniparser_line_result iniparser_parse_line(const char *line, size_t length,
++    char *section, char *key, char *value, size_t capacity);
++
+ void iniparser_set_error_callback(int (*errback)(const char *, ...));
+ 
+ /*-------------------------------------------------------------------------*/

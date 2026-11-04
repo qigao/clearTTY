@@ -1,0 +1,227 @@
+--- a/src/hb-ot-layout-common.hh
++++ b/src/hb-ot-layout-common.hh
+@@ -2589,7 +2589,6 @@
+   template <typename Owner>
+   static hb_scalar_cache_t *create_with_owner (unsigned count, Owner *owner)
+   {
+-    if (!owner->allocator.allocate) return create (count);
+     if (owner->allocation_failed.get_acquire ()) return nullptr;
+     if (!count) return (hb_scalar_cache_t *) &Null(hb_scalar_cache_t);
+     constexpr size_t fixed = sizeof (hb_scalar_cache_t) - sizeof (values);
+--- a/src/hb-ot-shape.cc
++++ b/src/hb-ot-shape.cc
+@@ -432,8 +432,10 @@
+ hb_ot_font_data_t *
+ _hb_ot_shaper_font_data_create (hb_font_t *font)
+ {
++  if (!hb_font_allocation_successful (font) || !hb_face_data_successful (font->face)) return nullptr;
+   const OT::ItemVariationStore &var_store = font->face->table.GDEF->table->get_var_store ();
+-  return (hb_ot_font_data_t *) var_store.create_cache ();
++  if (!hb_font_allocation_successful (font)) return nullptr;
++  return (hb_ot_font_data_t *) var_store.create_cache_with_owner (font);
+ }
+ 
+ void
+--- a/src/hb-ot-var-avar-table.hh
++++ b/src/hb-ot-var-avar-table.hh
+@@ -363,7 +363,8 @@
+     return_trace (true);
+   }
+ 
+-  void map_coords_16_16 (int *coords, unsigned int coords_length) const
++  template <typename Owner>
++  bool map_coords_16_16 (int *coords, unsigned int coords_length, Owner *owner) const
+   {
+     unsigned int count = hb_min (coords_length, axisCount);
+ 
+@@ -376,7 +377,7 @@
+ 
+ #ifndef HB_NO_AVAR2
+     if (version.major < 2)
+-      return;
++      return true;
+     hb_barrier ();
+ 
+     for (; count < axisCount; count++)
+@@ -386,24 +387,35 @@
+ 
+     const auto &varidx_map = this+v2.varIdxMap;
+     const auto &var_store = this+v2.varStore;
+-    auto *var_store_cache = var_store.create_cache ();
+-
+-    hb_vector_t<int> out;
+-    out.alloc (coords_length);
++    auto *var_store_cache = var_store.create_cache_with_owner (owner);
++    if (!var_store_cache) return false;
++
++    hb_face_allocator_t storage = {owner,
++      [] (void *context, size_t bytes) -> void * { return _hb_owner_allocate_storage ((Owner *) context, bytes); },
++      [] (void *context, void *data, size_t bytes) { (void) context; (void) bytes; _hb_face_storage_free (data); }};
++    hb_vector_t<int> normalized, out;
++    normalized.bind_storage_allocator (&storage); out.bind_storage_allocator (&storage);
++    if (!normalized.alloc (coords_length) || !out.alloc (coords_length)) {
++      owner->allocation_failed.set_release (1);
++      OT::ItemVariationStore::destroy_cache (var_store_cache); return false;
++    }
+     for (unsigned i = 0; i < coords_length; i++)
+-    {
+-      int v = coords[i];
++      normalized.push ((int) roundf (coords[i] / 4.f)); // 16.16 -> 2.14 before region evaluation.
++    for (unsigned i = 0; i < coords_length; i++)
++    {
+       uint32_t varidx = varidx_map.map (i);
+-      float delta = var_store.get_delta (varidx, coords, coords_length, var_store_cache);
+-      v += roundf (delta * 4); // 2.14 -> 16.16
+-      v = hb_clamp (v, -(1<<16), +(1<<16));
+-      out.push (v);
++      float delta = var_store.get_delta (varidx, normalized.arrayZ, normalized.length, var_store_cache);
++      float adjusted = coords[i] + roundf (delta * 4.f); // 2.14 -> 16.16
++      /* Normalized coordinates have the defined [-1,+1] range. Clamp before
++       * converting to int so large valid store deltas cannot overflow it. */
++      out.push ((int) hb_clamp (adjusted, -(float) (1<<16), +(float) (1<<16)));
+     }
+     for (unsigned i = 0; i < coords_length; i++)
+       coords[i] = out[i];
+ 
+     OT::ItemVariationStore::destroy_cache (var_store_cache);
+ #endif
++    return true;
+   }
+ 
+   bool subset (hb_subset_context_t *c) const
+--- a/src/hb-ot-var.cc
++++ b/src/hb-ot-var.cc
+@@ -281,6 +281,7 @@
+     coords[i] = 0;
+ 
+   const OT::fvar &fvar = *face->table.fvar;
++  if (!hb_face_allocation_successful (face) || !hb_face_data_successful (face)) return;
+   for (unsigned int i = 0; i < variations_length; i++)
+   {
+     hb_ot_var_axis_info_t info;
+@@ -289,7 +290,11 @@
+       coords[info.axis_index] = roundf (fvar.normalize_axis_value (info.axis_index, variations[i].value) * 65536.0f);
+   }
+ 
+-  face->table.avar->map_coords_16_16 (coords, coords_length);
++  if (!face->table.avar->map_coords_16_16 (coords, coords_length, face) ||
++      !hb_face_allocation_successful (face) || !hb_face_data_successful (face)) {
++    for (unsigned i = 0; i < coords_length; i++) coords[i] = 0;
++    return;
++  }
+ 
+   // Round to 2.14
+   for (unsigned i = 0; i < coords_length; i++)
+@@ -326,10 +331,18 @@
+ 			    int *normalized_coords /* OUT */)
+ {
+   const OT::fvar &fvar = *face->table.fvar;
++  if (!hb_face_allocation_successful (face) || !hb_face_data_successful (face)) {
++    for (unsigned i = 0; i < coords_length; i++) normalized_coords[i] = 0;
++    return;
++  }
+   for (unsigned int i = 0; i < coords_length; i++)
+     normalized_coords[i] = roundf (fvar.normalize_axis_value (i, design_coords[i]) * 65536.0f);
+ 
+-  face->table.avar->map_coords_16_16 (normalized_coords, coords_length);
++  if (!face->table.avar->map_coords_16_16 (normalized_coords, coords_length, face) ||
++      !hb_face_allocation_successful (face) || !hb_face_data_successful (face)) {
++    for (unsigned i = 0; i < coords_length; i++) normalized_coords[i] = 0;
++    return;
++  }
+ 
+   // Round to 2.14
+   for (unsigned i = 0; i < coords_length; i++)
+--- a/src/hb-font.cc
++++ b/src/hb-font.cc
+@@ -2206,6 +2206,9 @@
+ 			   float *design_coords,
+ 			   unsigned int coords_length)
+ {
++  if (!hb_font_allocation_successful (font) || !hb_face_data_successful (font->face)) {
++    _hb_face_storage_free (coords); _hb_face_storage_free (design_coords); return;
++  }
+   _hb_face_storage_free (font->coords);
+   _hb_face_storage_free (font->design_coords);
+ 
+@@ -3098,6 +3101,7 @@
+ {
+   if (hb_object_is_immutable (font))
+     return;
++  if (!hb_font_allocation_successful (font) || !hb_face_data_successful (font->face)) return;
+ 
+   const OT::fvar &fvar = *font->face->table.fvar;
+   auto axes = fvar.get_axes ();
+@@ -3160,6 +3164,7 @@
+ {
+   if (hb_object_is_immutable (font))
+     return;
++  if (!hb_font_allocation_successful (font) || !hb_face_data_successful (font->face)) return;
+ 
+   // TODO Share some of this code with set_variations()
+ 
+@@ -3229,6 +3234,7 @@
+ {
+   if (hb_object_is_immutable (font))
+     return;
++  if (!hb_font_allocation_successful (font) || !hb_face_data_successful (font->face)) return;
+ 
+   const OT::fvar &fvar = *font->face->table.fvar;
+   auto axes = fvar.get_axes ();
+@@ -3251,7 +3257,7 @@
+   for (unsigned int i = input_coords_length; i < coords_length; i++)
+     design_coords[i] = axes[i].get_default ();
+ 
+-  hb_ot_var_normalize_coords (font->face, coords_length, coords, normalized);
++  hb_ot_var_normalize_coords (font->face, coords_length, design_coords, normalized);
+   _hb_font_adopt_var_coords (font, normalized, design_coords, coords_length);
+ }
+ 
+@@ -3270,6 +3276,7 @@
+ {
+   if (hb_object_is_immutable (font))
+     return;
++  if (!hb_font_allocation_successful (font) || !hb_face_data_successful (font->face)) return;
+ 
+   if (font->instance_index == instance_index)
+     return;
+@@ -3277,7 +3284,7 @@
+   unsigned int old_index = font->instance_index;
+   font->instance_index = instance_index;
+   hb_font_set_variations (font, nullptr, 0);
+-  if (font->allocator.allocate && !hb_font_allocation_successful (font))
++  if (!hb_font_allocation_successful (font) || !hb_face_data_successful (font->face))
+     font->instance_index = old_index;
+ }
+ 
+@@ -3321,6 +3328,7 @@
+ {
+   if (hb_object_is_immutable (font))
+     return;
++  if (!hb_font_allocation_successful (font) || !hb_face_data_successful (font->face)) return;
+ 
+   const OT::fvar &fvar = *font->face->table.fvar;
+   auto axes = fvar.get_axes ();
+--- a/src/hb-shape-plan.cc
++++ b/src/hb-shape-plan.cc
+@@ -451,8 +451,10 @@
+ 		       const hb_feature_t *features,
+ 		       unsigned int        num_features)
+ {
++  if (!hb_font_allocation_successful (font) || !hb_face_data_successful (font->face)) return false;
+   bool ret = _hb_shape_plan_execute_internal (shape_plan, font, buffer,
+ 					      features, num_features);
++  ret = ret && hb_font_allocation_successful (font) && hb_face_data_successful (font->face);
+ 
+   if (ret && buffer->content_type == HB_BUFFER_CONTENT_TYPE_UNICODE)
+     buffer->content_type = HB_BUFFER_CONTENT_TYPE_GLYPHS;
+--- a/src/hb-shape.cc
++++ b/src/hb-shape.cc
+@@ -130,6 +130,7 @@
+ 	       unsigned int        num_features,
+ 	       const char * const *shaper_list)
+ {
++  if (!hb_font_allocation_successful (font) || !hb_face_data_successful (font->face)) return false;
+   if (unlikely (!buffer->len))
+     return true;
+ 

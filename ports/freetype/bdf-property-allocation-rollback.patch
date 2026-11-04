@@ -1,0 +1,13 @@
+--- a/src/bdf/bdflib.c
++++ b/src/bdf/bdflib.c
+@@ -875,7 +875,10 @@
+ 
+     error = ft_hash_str_insert( p->name, n, &(font->proptbl), memory );
+     if ( error )
++    {
++      FT_FREE( p->name );
+       goto Exit;
++    }
+ 
+     font->nuser_props++;
+ 

@@ -1,0 +1,673 @@
+--- a/include/tre/tre.h
++++ b/include/tre/tre.h
+@@ -124,6 +124,7 @@
+   REG_ESPACE,		/* Out of memory.  */
+   REG_BADRPT,		/* Invalid use of repetition operators. */
+   REG_BADMAX,		/* Maximum repetition in {} too large */
++  REG_EINVAL,            /* Invalid explicit-allocator request. */
+ } reg_errcode_t;
+ 
+ /* POSIX tre_regcomp() flags. */
+@@ -223,6 +224,19 @@
+ #ifdef TRE_WCHAR
+ extern int
+ tre_regwncomp(regex_t *preg, const wchar_t *regex, size_t len, int cflags);
++
++/* ClearTTY local extension. Empty regex_t output required. The copied allocator
++   and context survive matching and regfree; one operation per instance at a time.
++   Failure publishes no compiled object. Allocation refusal is terminal until
++   regfree; no alternate allocator or matching strategy is tried. */
++typedef struct tre_allocator {
++  void *context;
++  void *(*allocate)(void *context, size_t bytes);
++  void (*deallocate)(void *context, void *storage, size_t bytes);
++} tre_allocator_t;
++extern int tre_regwncomp_with_allocator(regex_t *preg,const wchar_t *regex,
++  size_t len,int cflags,const tre_allocator_t *allocator);
++
+ 
+ extern int
+ tre_regwnexec(const regex_t *preg, const wchar_t *string, size_t len,
+--- a/lib/tre-internal.h
++++ b/lib/tre-internal.h
+@@ -28,6 +28,7 @@
+ #include <ctype.h>
+ 
+ #include "tre/tre.h"
++#include "tre-alloc.h"
+ 
+ #define TRE_MAX_RE	65536
+ #define TRE_MAX_STRING	INT_MAX
+@@ -246,6 +247,7 @@
+ typedef struct tnfa tre_tnfa_t;
+ 
+ struct tnfa {
++  tre_alloc_scope_t *memory; /* copied, instance-owned allocation domain */
+   tre_tnfa_transition_t *transitions;
+   unsigned int num_transitions;
+   tre_tnfa_transition_t *initial;
+@@ -268,6 +270,8 @@
+ 
+ int
+ tre_compile(regex_t *preg, const tre_char_t *regex, size_t n, int cflags);
++int tre_compile_with_memory(regex_t *preg,const tre_char_t *regex,size_t n,
++  int cflags,tre_alloc_scope_t *memory);
+ 
+ void
+ tre_free(regex_t *preg);
+--- a/lib/xmalloc.h
++++ b/lib/xmalloc.h
+@@ -63,10 +63,11 @@
+ 
+ #include <stdlib.h>
+ 
+-#define xmalloc(size) malloc(size)
+-#define xcalloc(nmemb, size) calloc(nmemb, size)
+-#define xfree(ptr) free(ptr)
+-#define xrealloc(ptr, new_size) realloc(ptr, new_size)
++#include "tre-alloc.h"
++#define xmalloc(size) tre_alloc_malloc(NULL, (size))
++#define xcalloc(nmemb, size) tre_alloc_calloc(NULL, (nmemb), (size))
++#define xfree(ptr) tre_alloc_free(ptr)
++#define xrealloc(ptr, new_size) tre_alloc_realloc(NULL, (ptr), (new_size))
+ 
+ #endif /* !MALLOC_DEBUGGING */
+ #endif /* !XMALLOC_INTERNAL */
+--- a/lib/tre-mem.h
++++ b/lib/tre-mem.h
+@@ -9,6 +9,7 @@
+ #define TRE_MEM_H
+ 
+ #include <stdlib.h>
++#include "tre-alloc.h"
+ 
+ #define TRE_MEM_BLOCK_SIZE 1024
+ 
+@@ -24,9 +25,11 @@
+   size_t n;
+   int failed;
+   void **provided;
++  tre_alloc_scope_t *memory;
+ } *tre_mem_t;
+ 
+ tre_mem_t tre_mem_new_impl(int provided, void *provided_block);
++tre_mem_t tre_mem_new_with_memory(tre_alloc_scope_t *memory);
+ void *tre_mem_alloc_impl(tre_mem_t mem, int provided, void *provided_block,
+ 			 int zero, size_t size);
+ 
+--- a/lib/tre-mem.c
++++ b/lib/tre-mem.c
+@@ -42,6 +42,14 @@
+ }
+ 
+ 
++/* Explicit instance path; descriptor ownership remains with compiled scope. */
++tre_mem_t tre_mem_new_with_memory(tre_alloc_scope_t *memory)
++{
++  tre_mem_t mem=tre_alloc_calloc(memory,1,sizeof(*mem));
++  if (mem!=NULL) mem->memory=memory;
++  return mem;
++}
++
+ /* Frees the memory allocator and all memory allocated with it. */
+ void
+ tre_mem_destroy(tre_mem_t mem)
+@@ -76,7 +84,7 @@
+ #ifdef MALLOC_DEBUGGING
+   if (!provided)
+     {
+-      ptr = xmalloc(1);
++      ptr = tre_alloc_malloc(mem->memory, 1);
+       if (ptr == NULL)
+ 	{
+ 	  DPRINT(("tre_mem_alloc: xmalloc forced failure\n"));
+@@ -107,19 +115,20 @@
+       else
+ 	{
+ 	  size_t block_size;
++	  if (size > SIZE_MAX / 8) { mem->failed=1; tre_alloc_mark_failed(mem->memory); return NULL; }
+ 	  if (size * 8 > TRE_MEM_BLOCK_SIZE)
+ 	    block_size = size * 8;
+ 	  else
+ 	    block_size = TRE_MEM_BLOCK_SIZE;
+ 	  DPRINT(("tre_mem_alloc: allocating new %zu byte block\n",
+ 		  block_size));
+-	  l = xmalloc(sizeof(*l));
++	  l = tre_alloc_malloc(mem->memory, sizeof(*l));
+ 	  if (l == NULL)
+ 	    {
+ 	      mem->failed = 1;
+ 	      return NULL;
+ 	    }
+-	  l->data = xmalloc(block_size);
++	  l->data = tre_alloc_malloc(mem->memory, block_size);
+ 	  if (l->data == NULL)
+ 	    {
+ 	      xfree(l);
+--- a/lib/tre-stack.h
++++ b/lib/tre-stack.h
+@@ -17,6 +17,7 @@
+    the stack object or NULL if out of memory. */
+ tre_stack_t *
+ tre_stack_new(size_t size, size_t max_size);
++tre_stack_t *tre_stack_new_with_memory(size_t size,size_t max_size,tre_alloc_scope_t *memory);
+ 
+ /* Frees the stack object. */
+ void
+--- a/lib/tre-stack.c
++++ b/lib/tre-stack.c
+@@ -22,6 +22,7 @@
+ };
+ 
+ struct tre_stack_rec {
++  tre_alloc_scope_t *memory;
+   size_t size;
+   size_t max_size;
+   size_t ptr;
+@@ -30,14 +31,15 @@
+ 
+ 
+ tre_stack_t *
+-tre_stack_new(size_t size, size_t max_size)
++tre_stack_new_with_memory(size_t size, size_t max_size, tre_alloc_scope_t *memory)
+ {
+   tre_stack_t *s;
+ 
+-  s = xmalloc(sizeof(*s));
++  s = tre_alloc_malloc(memory,sizeof(*s));
+   if (s != NULL)
+     {
+-      s->stack = xmalloc(sizeof(*s->stack) * size);
++      s->memory=memory;
++      s->stack = tre_alloc_malloc(memory,sizeof(*s->stack) * size);
+       if (s->stack == NULL)
+ 	{
+ 	  xfree(s);
+@@ -49,6 +51,9 @@
+     }
+   return s;
+ }
++
++tre_stack_t *tre_stack_new(size_t size,size_t max_size)
++{ return tre_stack_new_with_memory(size,max_size,NULL); }
+ 
+ void
+ tre_stack_destroy(tre_stack_t *s)
+@@ -86,7 +91,7 @@
+ 	  new_size = s->size + s->size;
+ 	  if (new_size > s->max_size)
+ 	    new_size = s->max_size;
+-	  new_buffer = xrealloc(s->stack, sizeof(*new_buffer) * new_size);
++	  new_buffer = tre_alloc_realloc(s->memory, s->stack, sizeof(*new_buffer) * new_size);
+ 	  if (new_buffer == NULL)
+ 	    {
+ 	      DPRINT(("tre_stack_push: realloc failed.\n"));
+--- a/lib/tre-parse.c
++++ b/lib/tre-parse.c
+@@ -108,7 +108,7 @@
+       if (*max_i > 1024)
+ 	return REG_ESPACE;
+       *max_i *= 2;
+-      new_items = xrealloc(array, sizeof(*items) * *max_i);
++      new_items = tre_alloc_realloc(mem->memory, array, sizeof(*items) * *max_i);
+       if (new_items == NULL)
+ 	return REG_ESPACE;
+       *items = array = new_items;
+@@ -432,7 +432,7 @@
+   int num_neg_classes = 0;
+ 
+   /* Start off with an array of `max_i' elements. */
+-  items = xmalloc(sizeof(*items) * max_i);
++  items = tre_alloc_malloc(ctx->mem->memory, sizeof(*items) * max_i);
+   if (items == NULL)
+     return REG_ESPACE;
+ 
+--- a/lib/tre-compile.c
++++ b/lib/tre-compile.c
+@@ -166,13 +166,13 @@
+       tnfa->minimal_tags[0] = -1;
+     }
+ 
+-  regset = xmalloc(sizeof(*regset) * ((tnfa->num_submatches + 1) * 2));
++  regset = tre_alloc_malloc(tnfa->memory, sizeof(*regset) * ((tnfa->num_submatches + 1) * 2));
+   if (regset == NULL)
+     return REG_ESPACE;
+   regset[0] = -1;
+   orig_regset = regset;
+ 
+-  parents = xmalloc(sizeof(*parents) * (tnfa->num_submatches + 1));
++  parents = tre_alloc_malloc(tnfa->memory, sizeof(*parents) * (tnfa->num_submatches + 1));
+   if (parents == NULL)
+     {
+       xfree(regset);
+@@ -180,7 +180,7 @@
+     }
+   parents[0] = -1;
+ 
+-  saved_states = xmalloc(sizeof(*saved_states) * (tnfa->num_submatches + 1));
++  saved_states = tre_alloc_malloc(tnfa->memory, sizeof(*saved_states) * (tnfa->num_submatches + 1));
+   if (saved_states == NULL)
+     {
+       xfree(regset);
+@@ -239,7 +239,7 @@
+ 		  tnfa->submatch_data[id].parents = NULL;
+ 		  if (i > 0)
+ 		    {
+-		      int *p = xmalloc(sizeof(*p) * (i + 1));
++		      int *p = tre_alloc_malloc(tnfa->memory, sizeof(*p) * (i + 1));
+ 		      if (p == NULL)
+ 			{
+ 			  status = REG_ESPACE;
+@@ -1461,7 +1461,7 @@
+ 		if (status != REG_OK)
+ 		  return status;
+ 		/* Allocate arrays for the tags and parameters. */
+-		tags = xmalloc(sizeof(*tags) * (num_tags + 1));
++		tags = tre_alloc_malloc(mem->memory, sizeof(*tags) * (num_tags + 1));
+ 		if (!tags)
+ 		  return REG_ESPACE;
+ 		tags[0] = -1;
+@@ -1510,7 +1510,7 @@
+ 		if (status != REG_OK)
+ 		  return status;
+ 		/* Allocate arrays for the tags and parameters. */
+-		tags = xmalloc(sizeof(*tags) * (num_tags + 1));
++		tags = tre_alloc_malloc(mem->memory, sizeof(*tags) * (num_tags + 1));
+ 		if (!tags)
+ 		  return REG_ESPACE;
+ 		tags[0] = -1;
+@@ -1563,7 +1563,7 @@
+ static reg_errcode_t
+ tre_make_trans(tre_pos_and_tags_t *p1, tre_pos_and_tags_t *p2,
+ 	       tre_tnfa_transition_t *transitions,
+-	       int *counts, int *offs)
++	       int *counts, int *offs, tre_alloc_scope_t *memory)
+ {
+   tre_pos_and_tags_t *orig_p2 = p2;
+   tre_tnfa_transition_t *trans;
+@@ -1633,7 +1633,7 @@
+ 	      {
+ 		for (i = 0; p1->neg_classes[i] != (tre_ctype_t)0; i++);
+ 		trans->neg_classes =
+-		  xmalloc(sizeof(*trans->neg_classes) * (i + 1));
++		  tre_alloc_malloc(memory, sizeof(*trans->neg_classes) * (i + 1));
+ 		if (trans->neg_classes == NULL)
+ 		  return REG_ESPACE;
+ 		for (i = 0; p1->neg_classes[i] != (tre_ctype_t)0; i++)
+@@ -1661,7 +1661,7 @@
+ 	    /* If there were any tags, allocate an array and fill it. */
+ 	    if (i + j > 0)
+ 	      {
+-		trans->tags = xmalloc(sizeof(*trans->tags) * (i + j + 1));
++		trans->tags = tre_alloc_malloc(memory, sizeof(*trans->tags) * (i + j + 1));
+ 		if (!trans->tags)
+ 		  return REG_ESPACE;
+ 		i = 0;
+@@ -1696,7 +1696,7 @@
+ 	    if (p1->params || p2->params)
+ 	      {
+ 		if (!trans->params)
+-		  trans->params = xmalloc(sizeof(*trans->params)
++		  trans->params = tre_alloc_malloc(memory, sizeof(*trans->params)
+ 					  * TRE_PARAM_LAST);
+ 		if (!trans->params)
+ 		  return REG_ESPACE;
+@@ -1780,7 +1780,7 @@
+    the regexp. */
+ static reg_errcode_t
+ tre_ast_to_tnfa(tre_ast_node_t *node, tre_tnfa_transition_t *transitions,
+-		int *counts, int *offs)
++		int *counts, int *offs, tre_alloc_scope_t *memory)
+ {
+   tre_union_t *uni;
+   tre_catenation_t *cat;
+@@ -1794,10 +1794,10 @@
+       break;
+     case UNION:
+       uni = (tre_union_t *)node->obj;
+-      errcode = tre_ast_to_tnfa(uni->left, transitions, counts, offs);
++      errcode = tre_ast_to_tnfa(uni->left, transitions, counts, offs, memory);
+       if (errcode != REG_OK)
+ 	return errcode;
+-      errcode = tre_ast_to_tnfa(uni->right, transitions, counts, offs);
++      errcode = tre_ast_to_tnfa(uni->right, transitions, counts, offs, memory);
+       break;
+ 
+     case CATENATION:
+@@ -1805,13 +1805,13 @@
+       /* Add a transition from each position in cat->left->lastpos
+ 	 to each position in cat->right->firstpos. */
+       errcode = tre_make_trans(cat->left->lastpos, cat->right->firstpos,
+-			       transitions, counts, offs);
++			       transitions, counts, offs, memory);
+       if (errcode != REG_OK)
+ 	return errcode;
+-      errcode = tre_ast_to_tnfa(cat->left, transitions, counts, offs);
++      errcode = tre_ast_to_tnfa(cat->left, transitions, counts, offs, memory);
+       if (errcode != REG_OK)
+ 	return errcode;
+-      errcode = tre_ast_to_tnfa(cat->right, transitions, counts, offs);
++      errcode = tre_ast_to_tnfa(cat->right, transitions, counts, offs, memory);
+       break;
+ 
+     case ITERATION:
+@@ -1824,11 +1824,11 @@
+ 	  /* Add a transition from each last position in the iterated
+ 	     expression to each first position. */
+ 	  errcode = tre_make_trans(iter->arg->lastpos, iter->arg->firstpos,
+-				   transitions, counts, offs);
++				   transitions, counts, offs, memory);
+ 	  if (errcode != REG_OK)
+ 	    return errcode;
+ 	}
+-      errcode = tre_ast_to_tnfa(iter->arg, transitions, counts, offs);
++      errcode = tre_ast_to_tnfa(iter->arg, transitions, counts, offs, memory);
+       break;
+     }
+   return errcode;
+@@ -1845,7 +1845,7 @@
+ 
+ 
+ int
+-tre_compile(regex_t *preg, const tre_char_t *regex, size_t n, int cflags)
++tre_compile_with_memory(regex_t *preg, const tre_char_t *regex, size_t n, int cflags, tre_alloc_scope_t *memory)
+ {
+   tre_stack_t *stack;
+   tre_ast_node_t *tree, *tmp_ast_l, *tmp_ast_r;
+@@ -1865,11 +1865,11 @@
+ 
+   /* Allocate a stack used throughout the compilation process for various
+      purposes. */
+-  stack = tre_stack_new(512, TRE_MAX_STACK);
++  stack = tre_stack_new_with_memory(512, TRE_MAX_STACK, memory);
+   if (!stack)
+     return REG_ESPACE;
+   /* Allocate a fast memory allocator. */
+-  mem = tre_mem_new();
++  mem = tre_mem_new_with_memory(memory);
+   if (!mem)
+     {
+       tre_stack_destroy(stack);
+@@ -1907,9 +1907,10 @@
+     ERROR_EXIT(REG_ESUBREG);
+ 
+   /* Allocate the TNFA struct. */
+-  tnfa = xcalloc(1, sizeof(tre_tnfa_t));
++  tnfa = tre_alloc_calloc(memory, 1, sizeof(tre_tnfa_t));
+   if (tnfa == NULL)
+     ERROR_EXIT(REG_ESPACE);
++  tnfa->memory=memory;
+   tnfa->have_backrefs = parse_ctx.max_backref >= 0;
+   tnfa->have_approx = parse_ctx.have_approx;
+   tnfa->num_submatches = parse_ctx.submatch_id;
+@@ -1930,7 +1931,7 @@
+ 
+       if (tnfa->num_tags > 0)
+ 	{
+-	  tag_directions = xmalloc(sizeof(*tag_directions)
++	  tag_directions = tre_alloc_malloc(memory, sizeof(*tag_directions)
+ 				   * (tnfa->num_tags + 1));
+ 	  if (tag_directions == NULL)
+ 	    ERROR_EXIT(REG_ESPACE);
+@@ -1938,12 +1939,12 @@
+ 	  memset(tag_directions, -1,
+ 		 sizeof(*tag_directions) * (tnfa->num_tags + 1));
+ 	}
+-      tnfa->minimal_tags = xcalloc(tnfa->num_tags * 2 + 1,
++      tnfa->minimal_tags = tre_alloc_calloc(memory, tnfa->num_tags * 2 + 1,
+ 				   sizeof(*tnfa->minimal_tags));
+       if (tnfa->minimal_tags == NULL)
+ 	ERROR_EXIT(REG_ESPACE);
+ 
+-      submatch_data = xcalloc((unsigned)parse_ctx.submatch_id,
++      submatch_data = tre_alloc_calloc(memory, (unsigned)parse_ctx.submatch_id,
+ 			      sizeof(*submatch_data));
+       if (submatch_data == NULL)
+ 	ERROR_EXIT(REG_ESPACE);
+@@ -1992,17 +1993,17 @@
+   DPRINT(("Number of states: %d\n", numpos));
+ #endif /* TRE_DEBUG */
+ 
+-  counts = xmalloc(sizeof(int) * numpos);
++  counts = tre_alloc_malloc(memory, sizeof(int) * numpos);
+   if (counts == NULL)
+     ERROR_EXIT(REG_ESPACE);
+ 
+-  offs = xmalloc(sizeof(int) * numpos);
++  offs = tre_alloc_malloc(memory, sizeof(int) * numpos);
+   if (offs == NULL)
+     ERROR_EXIT(REG_ESPACE);
+ 
+   for (i = 0; i < numpos; i++)
+     counts[i] = 0;
+-  tre_ast_to_tnfa(tree, NULL, counts, NULL);
++  tre_ast_to_tnfa(tree, NULL, counts, NULL, memory);
+ 
+   add = 0;
+   for (i = 0; i < numpos; i++)
+@@ -2011,14 +2012,14 @@
+       add += counts[i] + 1;
+       counts[i] = 0;
+     }
+-  transitions = xcalloc((unsigned)add + 1, sizeof(*transitions));
++  transitions = tre_alloc_calloc(memory, (unsigned)add + 1, sizeof(*transitions));
+   if (transitions == NULL)
+     ERROR_EXIT(REG_ESPACE);
+   tnfa->transitions = transitions;
+   tnfa->num_transitions = add;
+ 
+   DPRINT(("Converting to TNFA:\n"));
+-  errcode = tre_ast_to_tnfa(tree, transitions, counts, offs);
++  errcode = tre_ast_to_tnfa(tree, transitions, counts, offs, memory);
+   if (errcode != REG_OK)
+     ERROR_EXIT(errcode);
+ 
+@@ -2030,7 +2031,7 @@
+       int count = 0;
+       tre_cint_t k;
+       DPRINT(("Characters that can start a match:"));
+-      tnfa->firstpos_chars = xcalloc(256, sizeof(char));
++      tnfa->firstpos_chars = tre_alloc_calloc(memory, 256, sizeof(char));
+       if (tnfa->firstpos_chars == NULL)
+ 	ERROR_EXIT(REG_ESPACE);
+       for (p = tree->firstpos; p->position >= 0; p++)
+@@ -2105,7 +2106,7 @@
+       p++;
+     }
+ 
+-  initial = xcalloc((unsigned)i + 1, sizeof(tre_tnfa_transition_t));
++  initial = tre_alloc_calloc(memory, (unsigned)i + 1, sizeof(tre_tnfa_transition_t));
+   if (initial == NULL)
+     ERROR_EXIT(REG_ESPACE);
+   tnfa->initial = initial;
+@@ -2122,7 +2123,7 @@
+ 	{
+ 	  int j;
+ 	  for (j = 0; p->tags[j] >= 0; j++);
+-	  initial[i].tags = xmalloc(sizeof(*p->tags) * (j + 1));
++	  initial[i].tags = tre_alloc_malloc(memory, sizeof(*p->tags) * (j + 1));
+ 	  if (!initial[i].tags)
+ 	    ERROR_EXIT(REG_ESPACE);
+ 	  memcpy(initial[i].tags, p->tags, sizeof(*p->tags) * (j + 1));
+@@ -2130,7 +2131,7 @@
+       initial[i].params = NULL;
+       if (p->params)
+ 	{
+-	  initial[i].params = xmalloc(sizeof(*p->params) * TRE_PARAM_LAST);
++	  initial[i].params = tre_alloc_malloc(memory, sizeof(*p->params) * TRE_PARAM_LAST);
+ 	  if (!initial[i].params)
+ 	    ERROR_EXIT(REG_ESPACE);
+ 	  memcpy(initial[i].params, p->params,
+@@ -2173,6 +2174,10 @@
+ 
+ 
+ 
++int
++tre_compile(regex_t *preg,const tre_char_t *regex,size_t n,int cflags)
++{ return tre_compile_with_memory(preg,regex,n,cflags,NULL); }
++
+ void
+ tre_free(regex_t *preg)
+ {
+--- a/lib/tre-match-parallel.c
++++ b/lib/tre-match-parallel.c
+@@ -177,7 +177,7 @@
+ #ifdef TRE_USE_ALLOCA
+     buf = alloca(total_bytes);
+ #else /* !TRE_USE_ALLOCA */
+-    buf = xmalloc(total_bytes);
++    buf = tre_alloc_malloc(tnfa->memory, total_bytes);
+ #endif /* !TRE_USE_ALLOCA */
+     if (buf == NULL)
+       return REG_ESPACE;
+--- a/lib/tre-match-approx.c
++++ b/lib/tre-match-approx.c
+@@ -286,7 +286,7 @@
+ #ifdef TRE_USE_ALLOCA
+     buf = alloca(total_bytes);
+ #else /* !TRE_USE_ALLOCA */
+-    buf = xmalloc((unsigned)total_bytes);
++    buf = tre_alloc_malloc(tnfa->memory, (unsigned)total_bytes);
+ #endif /* !TRE_USE_ALLOCA */
+     if (!buf)
+       return REG_ESPACE;
+--- a/lib/tre-match-backtrack.c
++++ b/lib/tre-match-backtrack.c
+@@ -240,7 +240,7 @@
+   int *states_seen = NULL;
+ 
+   /* Memory allocator to for allocating the backtracking stack. */
+-  tre_mem_t mem = tre_bt_mem_new();
++  tre_mem_t mem = tre_mem_new_with_memory(tnfa->memory);
+ 
+   /* The backtracking stack. */
+   tre_backtrack_t stack;
+@@ -282,7 +282,7 @@
+ #else /* !TRE_USE_ALLOCA */
+   if (tnfa->num_tags)
+     {
+-      tags = xmalloc(sizeof(*tags) * tnfa->num_tags);
++      tags = tre_alloc_malloc(tnfa->memory, sizeof(*tags) * tnfa->num_tags);
+       if (!tags)
+ 	{
+ 	  ret = REG_ESPACE;
+@@ -291,7 +291,7 @@
+     }
+   if (tnfa->num_submatches)
+     {
+-      pmatch = xmalloc(sizeof(*pmatch) * tnfa->num_submatches);
++      pmatch = tre_alloc_malloc(tnfa->memory, sizeof(*pmatch) * tnfa->num_submatches);
+       if (!pmatch)
+ 	{
+ 	  ret = REG_ESPACE;
+@@ -300,7 +300,7 @@
+     }
+   if (tnfa->num_states)
+     {
+-      states_seen = xmalloc(sizeof(*states_seen) * tnfa->num_states);
++      states_seen = tre_alloc_malloc(tnfa->memory, sizeof(*states_seen) * tnfa->num_states);
+       if (!states_seen)
+ 	{
+ 	  ret = REG_ESPACE;
+--- a/lib/regexec.c
++++ b/lib/regexec.c
+@@ -142,12 +142,13 @@
+ {
+   reg_errcode_t status;
+   int *tags = NULL, eo;
++  if (tre_alloc_failed(tnfa->memory)) return REG_ESPACE;
+   if (tnfa->num_tags > 0 && nmatch > 0)
+     {
+ #ifdef TRE_USE_ALLOCA
+       tags = alloca(sizeof(*tags) * tnfa->num_tags);
+ #else /* !TRE_USE_ALLOCA */
+-      tags = xmalloc(sizeof(*tags) * tnfa->num_tags);
++      tags = tre_alloc_malloc(tnfa->memory, sizeof(*tags) * tnfa->num_tags);
+ #endif /* !TRE_USE_ALLOCA */
+       if (tags == NULL)
+ 	return REG_ESPACE;
+@@ -194,6 +195,7 @@
+ 				     tags, eflags, &eo);
+     }
+ 
++  if (tre_alloc_failed(tnfa->memory)) status=REG_ESPACE;
+   if (status == REG_OK)
+     /* A match was found, so fill the submatch registers. */
+     tre_fill_pmatch(nmatch, pmatch, tnfa->cflags, tnfa, tags, eo);
+@@ -288,6 +290,7 @@
+ {
+   reg_errcode_t status;
+   int *tags = NULL, eo;
++  if (tre_alloc_failed(tnfa->memory)) return REG_ESPACE;
+ 
+   /* If the regexp does not use approximate matching features, the
+      maximum cost is zero, and the approximate matcher isn't forced,
+@@ -306,13 +309,14 @@
+ #if TRE_USE_ALLOCA
+       tags = alloca(sizeof(*tags) * tnfa->num_tags);
+ #else /* !TRE_USE_ALLOCA */
+-      tags = xmalloc(sizeof(*tags) * tnfa->num_tags);
++      tags = tre_alloc_malloc(tnfa->memory, sizeof(*tags) * tnfa->num_tags);
+ #endif /* !TRE_USE_ALLOCA */
+       if (tags == NULL)
+ 	return REG_ESPACE;
+     }
+   status = tre_tnfa_run_approx(tnfa, string, len, type, tags,
+ 			       match, params, eflags, &eo);
++  if (tre_alloc_failed(tnfa->memory)) status=REG_ESPACE;
+   if (status == REG_OK)
+     tre_fill_pmatch(match->nmatch, match->pmatch, tnfa->cflags, tnfa, tags, eo);
+ #ifndef TRE_USE_ALLOCA
+--- a/lib/regcomp.c
++++ b/lib/regcomp.c
+@@ -170,6 +170,28 @@
+ }
+ 
+ int
++tre_regwncomp_with_allocator(regex_t *preg,const wchar_t *regex,size_t n,
++  int cflags,const tre_allocator_t *allocator)
++{
++  regex_t candidate;
++  tre_alloc_scope_t *memory;
++  int result;
++  if (preg==NULL || preg->TRE_REGEX_T_FIELD!=NULL || (regex==NULL && n!=0) ||
++      allocator==NULL || allocator->allocate==NULL || allocator->deallocate==NULL)
++    return REG_EINVAL;
++  if (n>TRE_MAX_RE) return REG_ESPACE;
++  memory=tre_alloc_scope_new(allocator);
++  if (memory==NULL) return REG_ESPACE;
++  memset(&candidate,0,sizeof(candidate));
++  result=tre_compile_with_memory(&candidate,regex,n,cflags,memory);
++  if (tre_alloc_failed(memory)) {
++    if (result==REG_OK) { tre_free(&candidate); } result=REG_ESPACE;
++  }
++  if (result!=REG_OK) { tre_alloc_scope_destroy(memory); return result; }
++  *preg=candidate; return REG_OK;
++}
++
++int
+ tre_regwcomp(regex_t *preg, const wchar_t *regex, int cflags)
+ {
+   size_t n = regex ? wcslen(regex) : 0;
+@@ -182,7 +204,11 @@
+ void
+ tre_regfree(regex_t *preg)
+ {
++  tre_tnfa_t *tnfa=preg->TRE_REGEX_T_FIELD;
++  tre_alloc_scope_t *memory=tnfa!=NULL?tnfa->memory:NULL;
+   tre_free(preg);
++  preg->TRE_REGEX_T_FIELD=NULL; preg->re_nsub=0;
++  tre_alloc_scope_destroy(memory);
+ }
+ 
+ /* EOF */
+--- a/lib/regerror.c
++++ b/lib/regerror.c
+@@ -51,6 +51,7 @@
+     gettext_noop("Out of memory"),						/* REG_ESPACE */
+     gettext_noop("Invalid use of repetition operators"),			/* REG_BADRPT */
+     gettext_noop("Maximum repetition in {} larger than " xstr(RE_DUP_MAX)),	/* REG_BADMAX */
++    gettext_noop("Invalid explicit allocator request"), /* REG_EINVAL */
+   };
+ 
+ size_t

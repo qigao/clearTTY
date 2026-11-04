@@ -1,0 +1,598 @@
+--- a/src/hb-vector.hh
++++ b/src/hb-vector.hh
+@@ -155,6 +155,17 @@
+     storage_allocator = allocator;
+   }
+ 
++  /* Owning nested vectors already admit HB's explicit realloc_move contract.
++   * Their descriptor borrows must point outside the relocated element array. */
++  template <typename T = Type>
++  void bind_relocatable_storage_allocator (const hb_face_allocator_t *allocator)
++  {
++    static_assert (T::realloc_move, "Bound owning elements require explicit HB relocation");
++    assert (!allocated && !length && !arrayZ);
++    assert (allocator && allocator->allocate && allocator->deallocate);
++    storage_allocator = allocator;
++  }
++
+   /* End a borrowed binding only after all its storage has been released. */
+   void unbind_storage_allocator ()
+   {
+--- a/src/hb-ot-map.hh
++++ b/src/hb-ot-map.hh
+@@ -115,6 +115,8 @@
+       }
+     }
+   }
++  const hb_face_allocator_t *storage_allocator_ptr () const
++  { return storage_allocator.allocate ? &storage_allocator : nullptr; }
+   /* Script payloads copy this descriptor into their exact release prefixes. */
+   void *allocate_storage (size_t bytes) const
+   {
+--- a/src/hb-aat-map.hh
++++ b/src/hb-aat-map.hh
+@@ -42,6 +42,29 @@
+     unsigned cluster_last; // end - 1
+   };
+ 
++  void init (const hb_face_allocator_t *allocator)
++  {
++    storage_allocator = allocator;
++    if (allocator) chain_flags.bind_relocatable_storage_allocator (allocator);
++  }
++  void fini () { chain_flags.fini (); }
++  bool allocation_successful () const
++  {
++    if (chain_flags.in_error ()) return false;
++    for (const auto &flags : chain_flags) if (flags.in_error ()) return false;
++    return true;
++  }
++  bool resize_chains (unsigned count)
++  {
++    unsigned previous = chain_flags.length;
++    if (!chain_flags.resize (count)) return false;
++    if (storage_allocator)
++      for (unsigned i = previous; i < count; ++i)
++        chain_flags[i].bind_storage_allocator (storage_allocator);
++    return true;
++  }
++  private:
++  const hb_face_allocator_t *storage_allocator; /* Stable OT plan-map borrow. */
+   public:
+   hb_vector_t<hb_sorted_vector_t<range_flags_t>> chain_flags;
+ };
+@@ -51,9 +74,8 @@
+   public:
+ 
+   HB_INTERNAL hb_aat_map_builder_t (hb_face_t *face_,
+-				    const hb_segment_properties_t props_) :
+-				      face (face_),
+-				      props (props_) {}
++                                    const hb_segment_properties_t props_);
++  HB_INTERNAL bool allocation_successful () const;
+ 
+   HB_INTERNAL void add_feature (const hb_feature_t &feature);
+ 
+--- a/src/hb-aat-map.cc
++++ b/src/hb-aat-map.cc
+@@ -36,15 +36,28 @@
+ #include "hb-aat-layout-feat-table.hh"
+ 
+ 
++hb_aat_map_builder_t::hb_aat_map_builder_t (hb_face_t *face_, const hb_segment_properties_t props_) : face (face_), props (props_)
++{
++  if (face->allocator.allocate) {
++    features.bind_storage_allocator (&face->allocator);
++    current_features.bind_storage_allocator (&face->allocator);
++  }
++}
++bool hb_aat_map_builder_t::allocation_successful () const
++{
++  return !face->allocation_failed.get_acquire () && !features.in_error () && !current_features.in_error ();
++}
++
+ void hb_aat_map_builder_t::add_feature (const hb_feature_t &feature)
+ {
+-  if (!face->table.feat->has_data ()) return;
++  if (!allocation_successful () || !face->table.feat->has_data ()) return;
+ 
+   if (feature.tag == HB_TAG ('a','a','l','t'))
+   {
+     if (!face->table.feat->exposes_feature (HB_AAT_LAYOUT_FEATURE_TYPE_CHARACTER_ALTERNATIVES))
+       return;
+     feature_range_t *range = features.push();
++    if (features.in_error ()) { face->allocation_failed.set_release (1); return; }
+     range->start = feature.start;
+     range->end = feature.end;
+     range->info.type = HB_AAT_LAYOUT_FEATURE_TYPE_CHARACTER_ALTERNATIVES;
+@@ -73,6 +86,7 @@
+   }
+ 
+   feature_range_t *range = features.push();
++  if (features.in_error ()) { face->allocation_failed.set_release (1); return; }
+   range->start = feature.start;
+   range->end = feature.end;
+   range->info.type = mapping->aatFeatureType;
+@@ -84,6 +98,7 @@
+ void
+ hb_aat_map_builder_t::compile (hb_aat_map_t  &m)
+ {
++  if (!allocation_successful ()) return;
+   /* Compute active features per range, and compile each. */
+   if (!features.length)
+   {
+@@ -93,7 +108,10 @@
+ 
+   /* Sort features by start/end events. */
+   hb_vector_t<feature_event_t> feature_events;
+-  feature_events.alloc_exact (features.length * 2 + 1);
++  if (face->allocator.allocate) feature_events.bind_storage_allocator (&face->allocator);
++  if (features.length > (UINT_MAX - 1u) / 2u || !feature_events.alloc_exact (features.length * 2u + 1u)) {
++    face->allocation_failed.set_release (1); return;
++  }
+   for (unsigned int i = 0; i < features.length; i++)
+   {
+     auto &feature = features.arrayZ[i];
+@@ -104,11 +122,13 @@
+     feature_event_t *event;
+ 
+     event = feature_events.push ();
++    if (feature_events.in_error ()) { face->allocation_failed.set_release (1); return; }
+     event->index = feature.start;
+     event->start = true;
+     event->feature = feature.info;
+ 
+     event = feature_events.push ();
++    if (feature_events.in_error ()) { face->allocation_failed.set_release (1); return; }
+     event->index = feature.end;
+     event->start = false;
+     event->feature = feature.info;
+@@ -120,6 +140,7 @@
+     feature.seq = features.length + 1;
+ 
+     feature_event_t *event = feature_events.push ();
++    if (feature_events.in_error ()) { face->allocation_failed.set_release (1); return; }
+     event->index = -1; /* This value does magic. */
+     event->start = false;
+     event->feature = feature;
+@@ -127,6 +148,7 @@
+ 
+   /* Scan events and save features for each range. */
+   hb_sorted_vector_t<feature_info_t> active_features;
++  if (face->allocator.allocate) active_features.bind_storage_allocator (&face->allocator);
+   unsigned int last_index = 0;
+   for (unsigned int i = 0; i < feature_events.length; i++)
+   {
+@@ -138,6 +160,7 @@
+ 
+       /* Sort features and merge duplicates */
+       current_features = active_features;
++      if (current_features.in_error ()) { face->allocation_failed.set_release (1); return; }
+       range_first = last_index;
+       range_last = event->index - 1;
+       if (current_features.length)
+@@ -152,9 +175,11 @@
+ 	      (!current_features.arrayZ[i].is_exclusive && ((current_features.arrayZ[i].setting & ~1) != (current_features.arrayZ[j].setting & ~1))))
+ 	    current_features.arrayZ[++j] = current_features.arrayZ[i];
+ 	current_features.shrink (j + 1);
++        if (current_features.in_error ()) { face->allocation_failed.set_release (1); return; }
+       }
+ 
+       hb_aat_layout_compile_map (this, &m);
++      if (!allocation_successful () || !m.allocation_successful ()) return;
+ 
+       last_index = event->index;
+     }
+@@ -162,6 +187,7 @@
+     if (event->start)
+     {
+       active_features.push (event->feature);
++      if (active_features.in_error ()) { face->allocation_failed.set_release (1); return; }
+     } else {
+       feature_info_t *feature = active_features.lsearch (event->feature);
+       if (feature)
+--- a/src/hb-ot-shape.cc
++++ b/src/hb-ot-shape.cc
+@@ -113,6 +113,7 @@
+ #ifndef HB_NO_AAT_SHAPE
+   if (apply_morx)
+     aat_map.compile (plan.aat_map);
++  if (!aat_map.allocation_successful () || !plan.aat_map.allocation_successful ()) return;
+ #endif
+ 
+ #ifndef HB_NO_OT_SHAPE_FRACTIONS
+@@ -229,6 +230,7 @@
+ 			   const hb_shape_plan_key_t     *key)
+ {
+   map.init (face->allocator.allocate ? &face->allocator : nullptr);
++  aat_map.init (map.storage_allocator_ptr ());
+ 
+   hb_ot_shape_planner_t planner (face,
+ 				 key->props);
+@@ -237,10 +239,14 @@
+ 				key->user_features,
+ 				key->num_user_features);
+ 
+-  if (!planner.map.allocation_successful ()) { map.fini (); return false; }
++  if (!planner.map.allocation_successful ()) { aat_map.fini (); map.fini (); return false; }
+   planner.compile (*this, key->ot);
+-  if (!planner.map.allocation_successful () || !map.allocation_successful ()) {
+-    face->allocation_failed.set_release (1); map.fini (); return false;
++  if (!planner.map.allocation_successful () || !map.allocation_successful ()
++#ifndef HB_NO_AAT_SHAPE
++      || !planner.aat_map.allocation_successful () || !aat_map.allocation_successful ()
++#endif
++      ) {
++    face->allocation_failed.set_release (1); aat_map.fini (); map.fini (); return false;
+   }
+ 
+   if (shaper->data_create)
+@@ -249,7 +255,7 @@
+     if (unlikely (!data))
+     {
+       face->allocation_failed.set_release (1);
+-      map.fini ();
++      aat_map.fini (); map.fini ();
+       return false;
+     }
+   }
+@@ -263,7 +269,7 @@
+   if (shaper->data_destroy)
+     shaper->data_destroy (const_cast<void *> (data));
+ 
+-  map.fini ();
++  aat_map.fini (); map.fini ();
+ }
+ 
+ void
+--- a/src/hb-aat-layout-common.hh
++++ b/src/hb-aat-layout-common.hh
+@@ -62,29 +62,36 @@
+   }
+   hb_aat_scratch_t & operator = (hb_aat_scratch_t &&o)
+   {
++    if (this == &o) return *this;
++    release_set (buffer_glyph_set.get_relaxed ());
+     buffer_glyph_set.set_relaxed (o.buffer_glyph_set.get_relaxed ());
+     o.buffer_glyph_set.set_relaxed (nullptr);
+     return *this;
+   }
+   ~hb_aat_scratch_t ()
+   {
+-    auto *s = buffer_glyph_set.get_relaxed ();
+-    if (unlikely (!s))
+-      return;
+-    s->fini ();
+-    hb_free (s);
+-  }
+-
+-  hb_bit_set_t *create_buffer_glyph_set () const
+-  {
++    release_set (buffer_glyph_set.get_relaxed ());
++  }
++
++  static void release_set (hb_bit_set_t *s)
++  {
++    if (!s) return;
++    s->~hb_bit_set_t (); _hb_face_storage_free (s);
++  }
++  template <typename Face>
++  hb_bit_set_t *create_buffer_glyph_set (Face *face) const
++  {
++    if (face->allocation_failed.get_acquire ()) return nullptr;
+     hb_bit_set_t *s = buffer_glyph_set.get_acquire ();
+     if (s && buffer_glyph_set.cmpexch (s, nullptr))
+       return s;
+ 
+-    s = (hb_bit_set_t *) hb_calloc (1, sizeof (hb_bit_set_t));
+-    if (unlikely (!s))
+-      return nullptr;
+-    s->init ();
++    void *storage = _hb_owner_allocate_storage (face, sizeof (hb_bit_set_t));
++    if (!storage) return nullptr;
++    s = new (storage) hb_bit_set_t ();
++    if (face->allocator.allocate && !s->bind_storage_allocator (face->allocator)) {
++      face->allocation_failed.set_release (1); release_set (s); return nullptr;
++    }
+ 
+     return s;
+   }
+@@ -92,10 +99,8 @@
+   {
+     if (unlikely (!s))
+       return;
+-    if (buffer_glyph_set.cmpexch (nullptr, s))
+-      return;
+-    s->fini ();
+-    hb_free (s);
++    if (!s->in_error () && buffer_glyph_set.cmpexch (nullptr, s)) return;
++    release_set (s);
+   }
+ 
+   mutable hb_atomic_t<hb_bit_set_t *> buffer_glyph_set;
+@@ -146,12 +151,15 @@
+ 
+   void set_lookup_index (unsigned int i) { lookup_index = i; }
+ 
+-  void setup_buffer_glyph_set ()
++  bool setup_buffer_glyph_set ()
+   {
+     using_buffer_glyph_set = buffer->len >= 4 && buffer_glyph_set;
+ 
+-    if (likely (using_buffer_glyph_set))
++    if (likely (using_buffer_glyph_set)) {
+       buffer->collect_codepoints (*buffer_glyph_set);
++      if (buffer_glyph_set->in_error ()) return false;
++    }
++    return true;
+   }
+   bool buffer_intersects_machine () const
+   {
+--- a/src/hb-aat-layout-morx-table.hh
++++ b/src/hb-aat-layout-morx-table.hh
+@@ -943,11 +943,14 @@
+     }
+ 
+     template <typename T>
+-    void init (const T &obj_, unsigned num_glyphs)
++    bool init (const T &obj_, unsigned num_glyphs, hb_face_t *face)
+     {
+       glyph_set.init ();
++      if (face->allocator.allocate && !glyph_set.bind_storage_allocator (face->allocator)) return false;
+       init_ (obj_, num_glyphs, hb_prioritize);
++      if (glyph_set.in_error ()) return false;
+       class_cache.clear ();
++      return true;
+     }
+ 
+     void
+@@ -961,50 +964,56 @@
+   template <typename T>
+   return_t dispatch (const T &obj)
+   {
++    if (!successful) return hb_empty_t ();
+     hb_applicable_t *entry = &array[i++];
+-
+-    entry->init (obj, num_glyphs);
++    if (!entry->init (obj, num_glyphs, face)) {
++      successful = false; face->allocation_failed.set_release (1);
++    }
+ 
+     return hb_empty_t ();
+   }
+   static return_t default_return_value () { return hb_empty_t (); }
+ 
+-  bool stop_sublookup_iteration (return_t r) const { return false; }
+-
+-  hb_accelerate_subtables_context_t (hb_applicable_t *array_, unsigned num_glyphs_) :
+-				     hb_dispatch_context_t<hb_accelerate_subtables_context_t> (),
+-				     array (array_), num_glyphs (num_glyphs_) {}
++  bool stop_sublookup_iteration (return_t r) const { return !successful; }
++
++  hb_accelerate_subtables_context_t (hb_applicable_t *array_, unsigned num_glyphs_, hb_face_t *face_) :
++                                     hb_dispatch_context_t<hb_accelerate_subtables_context_t> (),
++                                     array (array_), num_glyphs (num_glyphs_), face (face_) {}
+ 
+   hb_applicable_t *array;
+   unsigned num_glyphs;
++  hb_face_t *face;
++  bool successful = true;
+   unsigned i = 0;
+ };
+ 
+ struct hb_aat_layout_chain_accelerator_t
+ {
+   template <typename TChain>
+-  static hb_aat_layout_chain_accelerator_t *create (const TChain &chain, unsigned num_glyphs)
++  static hb_aat_layout_chain_accelerator_t *create (hb_face_t *face, const TChain &chain, unsigned num_glyphs)
+   {
+     unsigned count = chain.get_subtable_count ();
+ 
+-    unsigned size = sizeof (hb_aat_layout_chain_accelerator_t) -
+-		    HB_VAR_ARRAY * sizeof (hb_accelerate_subtables_context_t::hb_applicable_t) +
+-		    count * sizeof (hb_accelerate_subtables_context_t::hb_applicable_t);
++    const size_t base = sizeof (hb_aat_layout_chain_accelerator_t) -
++                        HB_VAR_ARRAY * sizeof (hb_accelerate_subtables_context_t::hb_applicable_t);
++    const size_t stride = sizeof (hb_accelerate_subtables_context_t::hb_applicable_t);
++    if (count > (SIZE_MAX - base) / stride) { face->allocation_failed.set_release (1); return nullptr; }
++    const size_t size = base + count * stride;
+ 
+     /* The following is a calloc because when we are collecting subtables,
+      * some of them might be invalid and hence not collect; as a result,
+      * we might not fill in all the count entries of the subtables array.
+      * Zeroing it allows the set digest to gatekeep it without having to
+      * initialize it further. */
+-    auto *thiz = (hb_aat_layout_chain_accelerator_t *) hb_calloc (1, size);
++    auto *thiz = (hb_aat_layout_chain_accelerator_t *) _hb_owner_allocate_storage (face, size);
+     if (unlikely (!thiz))
+       return nullptr;
+ 
+     thiz->count = count;
+ 
+-    hb_accelerate_subtables_context_t c_accelerate_subtables (thiz->subtables, num_glyphs);
++    hb_accelerate_subtables_context_t c_accelerate_subtables (thiz->subtables, num_glyphs, face);
+     chain.dispatch (&c_accelerate_subtables);
+-
++    if (!c_accelerate_subtables.successful) { thiz->destroy (); _hb_face_storage_free (thiz); return nullptr; }
+     return thiz;
+   }
+ 
+@@ -1170,8 +1179,8 @@
+ 	goto skip;
+ 
+       c->subtable_flags = subtable_flags;
+-      c->machine_glyph_set = accel ? &accel->subtables[i].glyph_set : &Null(hb_bit_set_t);
+-      c->machine_class_cache = accel ? &accel->subtables[i].class_cache : nullptr;
++      c->machine_glyph_set = &accel->subtables[i].glyph_set;
++      c->machine_class_cache = &accel->subtables[i].class_cache;
+ 
+       if (!(coverage & ChainSubtable<Types>::AllDirections) &&
+ 	  HB_DIRECTION_IS_VERTICAL (c->buffer->props.direction) !=
+@@ -1314,7 +1323,7 @@
+ 
+   struct accelerator_t
+   {
+-    accelerator_t (hb_face_t *face)
++    accelerator_t (hb_face_t *face) : face (face)
+     {
+       hb_sanitize_context_t sc;
+       this->table = sc.reference_table<T> (face);
+@@ -1327,23 +1336,21 @@
+ 
+       this->chain_count = table->get_chain_count ();
+ 
+-      this->accels = (hb_atomic_t<hb_aat_layout_chain_accelerator_t *> *) hb_calloc (this->chain_count, sizeof (*accels));
+-      if (unlikely (!this->accels))
+-      {
+-	this->chain_count = 0;
+-	this->table.destroy ();
+-	this->table = hb_blob_get_empty ();
++      this->accels = nullptr;
++      if (this->chain_count) {
++        this->accels = (hb_atomic_t<hb_aat_layout_chain_accelerator_t *> *) _hb_owner_allocate_array (face, this->chain_count, sizeof (*accels));
++        if (!this->accels) this->chain_count = 0;
+       }
+     }
+     ~accelerator_t ()
+     {
+       for (unsigned int i = 0; i < this->chain_count; i++)
+       {
+-	if (this->accels[i])
+-	  this->accels[i]->destroy ();
+-	hb_free (this->accels[i]);
+-      }
+-      hb_free (this->accels);
++        auto *accel = this->accels[i].get_relaxed ();
++        if (accel) accel->destroy ();
++        _hb_face_storage_free (accel);
++      }
++      _hb_face_storage_free (this->accels);
+       this->table.destroy ();
+     }
+ 
+@@ -1352,19 +1359,19 @@
+     template <typename Chain>
+     hb_aat_layout_chain_accelerator_t *get_accel (unsigned chain_index, const Chain &chain, unsigned num_glyphs) const
+     {
+-      if (unlikely (chain_index >= chain_count)) return nullptr;
++      if (unlikely (chain_index >= chain_count || face->allocation_failed.get_acquire ())) return nullptr;
+ 
+     retry:
+       auto *accel = accels[chain_index].get_acquire ();
+       if (unlikely (!accel))
+       {
+-	accel = hb_aat_layout_chain_accelerator_t::create (chain, num_glyphs);
++	accel = hb_aat_layout_chain_accelerator_t::create (face, chain, num_glyphs);
+ 	if (unlikely (!accel))
+ 	  return nullptr;
+ 
+ 	if (unlikely (!accels[chain_index].cmpexch (nullptr, accel)))
+ 	{
+-	  hb_free (accel);
++	  accel->destroy (); _hb_face_storage_free (accel);
+ 	  goto retry;
+ 	}
+       }
+@@ -1372,6 +1379,7 @@
+       return accel;
+     }
+ 
++    hb_face_t *face; /* Borrowed within the owning Face lifetime. */
+     hb_blob_ptr_t<T> table;
+     unsigned int chain_count;
+     hb_atomic_t<hb_aat_layout_chain_accelerator_t *> *accels;
+@@ -1384,13 +1392,15 @@
+   {
+     const Chain<Types> *chain = &firstChain;
+     unsigned int count = chainCount;
+-    if (unlikely (!map->chain_flags.resize (count)))
+-      return;
++    if (unlikely (!map->resize_chains (count))) {
++      mapper->face->allocation_failed.set_release (1); return;
++    }
+     for (unsigned int i = 0; i < count; i++)
+     {
+       map->chain_flags[i].push (hb_aat_map_t::range_flags_t {chain->compile_flags (mapper),
+ 							     mapper->range_first,
+ 							     mapper->range_last});
++      if (map->chain_flags[i].in_error ()) { mapper->face->allocation_failed.set_release (1); return; }
+       chain = &StructAfter<Chain<Types>> (*chain);
+     }
+   }
+@@ -1407,7 +1417,7 @@
+ 
+     c->buffer->unsafe_to_concat ();
+ 
+-    c->setup_buffer_glyph_set ();
++    if (!c->setup_buffer_glyph_set ()) { c->face->allocation_failed.set_release (1); return; }
+ 
+     c->set_lookup_index (0);
+     const Chain<Types> *chain = &firstChain;
+@@ -1415,6 +1425,7 @@
+     for (unsigned int i = 0; i < count; i++)
+     {
+       auto *chain_accel = accel.get_accel (i, *chain, c->face->get_num_glyphs ());
++      if (!chain_accel) return;
+       c->range_flags = &map.chain_flags[i];
+       chain->apply (c, chain_accel);
+       if (unlikely (!c->buffer->successful)) return;
+--- a/src/hb-aat-layout-kerx-table.hh
++++ b/src/hb-aat-layout-kerx-table.hh
+@@ -996,7 +996,7 @@
+   {
+     c->buffer->unsafe_to_concat ();
+ 
+-    c->setup_buffer_glyph_set ();
++    if (!c->setup_buffer_glyph_set ()) { c->face->allocation_failed.set_release (1); return false; }
+ 
+     typedef typename T::SubTable SubTable;
+ 
+--- a/src/hb-aat-layout.cc
++++ b/src/hb-aat-layout.cc
+@@ -289,12 +289,14 @@
+ 			  unsigned num_features)
+ {
+   hb_aat_map_t map;
++  map.init (plan->map.storage_allocator_ptr ());
+   if (num_features)
+   {
+     hb_aat_map_builder_t builder (font->face, plan->props);
+     for (unsigned i = 0; i < num_features; i++)
+       builder.add_feature (features[i]);
+     builder.compile (map);
++    if (!builder.allocation_successful () || !map.allocation_successful ()) return;
+   }
+ 
+   {
+@@ -304,7 +306,8 @@
+     {
+       AAT::hb_aat_apply_context_t c (plan, font, buffer, accel.get_blob ());
+       if (!buffer->message (font, "start table morx")) return;
+-      c.buffer_glyph_set = accel.scratch.create_buffer_glyph_set ();
++      c.buffer_glyph_set = accel.scratch.create_buffer_glyph_set (font->face);
++      if (!c.buffer_glyph_set) return;
+       morx.apply (&c, num_features ? map : plan->aat_map, accel);
+       accel.scratch.destroy_buffer_glyph_set (c.buffer_glyph_set);
+       c.buffer_glyph_set = nullptr;
+@@ -368,7 +371,8 @@
+ 
+   AAT::hb_aat_apply_context_t c (plan, font, buffer, accel.get_blob ());
+   if (!buffer->message (font, "start table kerx")) return;
+-  c.buffer_glyph_set = accel.scratch.create_buffer_glyph_set ();
++  c.buffer_glyph_set = accel.scratch.create_buffer_glyph_set (font->face);
++      if (!c.buffer_glyph_set) return;
+   c.set_ankr_table (font->face->table.ankr.get ());
+   accel.apply (&c);
+   accel.scratch.destroy_buffer_glyph_set (c.buffer_glyph_set);
+--- a/src/hb-ot-layout.cc
++++ b/src/hb-ot-layout.cc
+@@ -137,7 +137,8 @@
+   AAT::hb_aat_apply_context_t c (plan, font, buffer, blob);
+ 
+   if (!buffer->message (font, "start table kern")) return;
+-  c.buffer_glyph_set = accel.scratch.create_buffer_glyph_set ();
++  c.buffer_glyph_set = accel.scratch.create_buffer_glyph_set (font->face);
++  if (!c.buffer_glyph_set) return;
+   accel.apply (&c);
+   accel.scratch.destroy_buffer_glyph_set (c.buffer_glyph_set);
+   (void) buffer->message (font, "end table kern");

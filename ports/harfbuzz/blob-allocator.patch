@@ -1,0 +1,193 @@
+--- a/src/hb-blob.h
++++ b/src/hb-blob.h
+@@ -109,6 +109,23 @@
+  * modify the parent data as that data may be
+  * shared among multiple sub-blobs.
+  */
++/* ClearTTY local extension. Required descriptor is copied. Supports READONLY,
++ * WRITABLE and DUPLICATE; invalid descriptor/span/mode or refusal returns NULL.
++ * The data destroy obligation is consumed once even on failure. Context/code
++ * survive all derived objects/references; callbacks support concurrent children.
++ * Sub-blobs and writable copies inherit this storage domain, not a default heap.
++ * Optional object user-data and face/font/plan caches are separate owners. */
++typedef struct hb_blob_allocator_t {
++  void *context;
++  void *(*allocate) (void *context, size_t bytes);
++  void (*deallocate) (void *context, void *storage, size_t bytes);
++} hb_blob_allocator_t;
++HB_EXTERN hb_blob_t *
++hb_blob_create_with_allocator (const char *data, unsigned int length,
++                              hb_memory_mode_t mode, void *user_data,
++                              hb_destroy_func_t destroy,
++                              const hb_blob_allocator_t *allocator);
++
+ HB_EXTERN hb_blob_t *
+ hb_blob_create_sub_blob (hb_blob_t    *parent,
+ 			 unsigned int  offset,
+--- a/src/hb-blob.hh
++++ b/src/hb-blob.hh
+@@ -67,6 +67,11 @@
+ 
+   void *user_data = nullptr;
+   hb_destroy_func_t destroy = nullptr;
++
++  /* Opaque local extension; callback context is retained by the external owner. */
++  hb_blob_allocator_t allocator = {};
++  hb_atomic_t<unsigned> allocation_failed;
++
+ };
+ 
+ 
+--- a/src/hb-blob.cc
++++ b/src/hb-blob.cc
+@@ -48,6 +48,32 @@
+  * pass around other binary data.
+  **/
+ 
++
++/* Each object/payload prefix preserves its exact descriptor and extent, even
++ * after hb_object_destroy has ended the blob object's C++ lifetime. */
++union hb_blob_storage_t {
++  long double alignment;
++  struct { hb_blob_allocator_t allocator; size_t bytes; } owned;
++};
++static void *
++hb_blob_storage_allocate (const hb_blob_allocator_t &allocator, size_t bytes)
++{
++  if (bytes > SIZE_MAX - sizeof (hb_blob_storage_t)) return nullptr;
++  auto *block = (hb_blob_storage_t *) allocator.allocate (
++      allocator.context, sizeof (hb_blob_storage_t) + bytes);
++  if (!block) return nullptr;
++  block->owned.allocator = allocator;
++  block->owned.bytes = bytes;
++  return block + 1;
++}
++static void
++hb_blob_storage_free (void *storage)
++{
++  if (!storage) return;
++  auto *block = (hb_blob_storage_t *) storage - 1;
++  auto allocator = block->owned.allocator;
++  allocator.deallocate (allocator.context, block, sizeof (*block) + block->owned.bytes);
++}
+ 
+ /**
+  * hb_blob_create: (skip)
+@@ -139,6 +165,35 @@
+   return blob;
+ }
+ 
++hb_blob_t *
++hb_blob_create_with_allocator (const char *data, unsigned int length,
++                              hb_memory_mode_t mode, void *user_data,
++                              hb_destroy_func_t destroy,
++                              const hb_blob_allocator_t *allocator)
++{
++  if (!allocator || !allocator->allocate || !allocator->deallocate ||
++      (!data && length) || length >= 1u << 31 ||
++      (mode != HB_MEMORY_MODE_READONLY && mode != HB_MEMORY_MODE_WRITABLE &&
++       mode != HB_MEMORY_MODE_DUPLICATE)) {
++    if (destroy) destroy (user_data);
++    return nullptr;
++  }
++  void *storage = hb_blob_storage_allocate (*allocator, sizeof (hb_blob_t));
++  if (!storage) { if (destroy) destroy (user_data); return nullptr; }
++  hb_memset (storage, 0, sizeof (hb_blob_t));
++  auto *blob = new (storage) hb_blob_t ();
++  hb_object_init (blob);
++  blob->allocator = *allocator;
++  blob->allocation_failed.set_relaxed (0);
++  blob->data = data; blob->length = length; blob->mode = mode;
++  blob->user_data = user_data; blob->destroy = destroy;
++  if (mode == HB_MEMORY_MODE_DUPLICATE) {
++    blob->mode = HB_MEMORY_MODE_READONLY;
++    if (!blob->try_make_writable ()) { hb_blob_destroy (blob); return nullptr; }
++  }
++  return blob;
++}
++
+ static void
+ _hb_blob_destroy (void *data)
+ {
+@@ -177,11 +232,22 @@
+ 
+   hb_blob_make_immutable (parent);
+ 
++  if (parent->allocator.allocate) {
++    if (parent->allocation_failed.get_acquire ()) return hb_blob_get_empty ();
++    blob = hb_blob_create_with_allocator (parent->data + offset,
++        hb_min (length, parent->length - offset), HB_MEMORY_MODE_READONLY,
++        hb_blob_reference (parent), _hb_blob_destroy, &parent->allocator);
++    if (!blob) {
++      parent->allocation_failed.set_release (1);
++      return hb_blob_get_empty (); /* Existing internal error carrier. */
++    }
++  } else {
+   blob = hb_blob_create (parent->data + offset,
+ 			 hb_min (length, parent->length - offset),
+ 			 HB_MEMORY_MODE_READONLY,
+ 			 hb_blob_reference (parent),
+ 			 _hb_blob_destroy);
++  }
+ 
+   return blob;
+ }
+@@ -199,6 +265,13 @@
+ hb_blob_t *
+ hb_blob_copy_writable_or_fail (hb_blob_t *blob)
+ {
++  if (blob->allocator.allocate) {
++    if (blob->allocation_failed.get_acquire ()) return nullptr;
++    hb_blob_t *copy = hb_blob_create_with_allocator (blob->data, blob->length,
++        HB_MEMORY_MODE_DUPLICATE, nullptr, nullptr, &blob->allocator);
++    if (!copy) blob->allocation_failed.set_release (1);
++    return copy;
++  }
+   blob = hb_blob_create (blob->data,
+ 			 blob->length,
+ 			 HB_MEMORY_MODE_DUPLICATE,
+@@ -261,9 +334,11 @@
+ void
+ hb_blob_destroy (hb_blob_t *blob)
+ {
++  bool selected = blob && blob->allocator.allocate;
+   if (!hb_object_destroy (blob)) return;
+ 
+-  hb_free (blob);
++  if (selected) hb_blob_storage_free (blob);
++  else hb_free (blob);
+ }
+ 
+ /**
+@@ -472,6 +547,7 @@
+ bool
+ hb_blob_t::try_make_writable ()
+ {
++  if (allocator.allocate && allocation_failed.get_acquire ()) return false;
+   if (unlikely (!length))
+     mode = HB_MEMORY_MODE_WRITABLE;
+ 
+@@ -489,9 +565,12 @@
+ 
+   char *new_data;
+ 
+-  new_data = (char *) hb_malloc (this->length);
+-  if (unlikely (!new_data))
++  new_data = (char *) (allocator.allocate ?
++      hb_blob_storage_allocate (allocator, this->length) : hb_malloc (this->length));
++  if (unlikely (!new_data)) {
++    if (allocator.allocate) allocation_failed.set_release (1);
+     return false;
++  }
+ 
+   DEBUG_MSG_FUNC (BLOB, this, "dupped successfully -> %p\n", this->data);
+ 
+@@ -500,7 +579,7 @@
+   this->mode = HB_MEMORY_MODE_WRITABLE;
+   this->data = new_data;
+   this->user_data = new_data;
+-  this->destroy = hb_free;
++  this->destroy = allocator.allocate ? hb_blob_storage_free : hb_free;
+ 
+   return true;
+ }

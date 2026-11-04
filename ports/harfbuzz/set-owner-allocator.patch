@@ -1,0 +1,212 @@
+--- a/src/hb-vector.hh
++++ b/src/hb-vector.hh
+@@ -155,6 +155,13 @@
+     storage_allocator = allocator;
+   }
+ 
++  /* End a borrowed binding only after all its storage has been released. */
++  void unbind_storage_allocator ()
++  {
++    assert (!allocated && !length && !arrayZ);
++    storage_allocator = nullptr;
++  }
++
+   void init ()
+   {
+     allocated = length = 0;
+--- a/src/hb-bit-set.hh
++++ b/src/hb-bit-set.hh
+@@ -30,12 +30,13 @@
+ 
+ #include "hb.hh"
+ #include "hb-bit-page.hh"
++#include "hb-face-memory.hh"
+ 
+ 
+ struct hb_bit_set_t
+ {
+   hb_bit_set_t () = default;
+-  ~hb_bit_set_t () = default;
++  ~hb_bit_set_t () { fini (); }
+ 
+   hb_bit_set_t (const hb_bit_set_t& other) : hb_bit_set_t () { set (other, true); }
+   hb_bit_set_t ( hb_bit_set_t&& other)  noexcept : hb_bit_set_t () { hb_swap (*this, other); }
+@@ -49,6 +50,7 @@
+     hb_swap (a.last_page_lookup, b.last_page_lookup);
+     hb_swap (a.page_map, b.page_map);
+     hb_swap (a.pages, b.pages);
++    hb_swap (a.storage_allocator, b.storage_allocator);
+   }
+ 
+   void init ()
+@@ -63,6 +65,10 @@
+   {
+     page_map.fini ();
+     pages.fini ();
++    if (storage_allocator) {
++      page_map.unbind_storage_allocator (); pages.unbind_storage_allocator ();
++      _hb_face_storage_free (storage_allocator); storage_allocator = nullptr;
++    }
+   }
+ 
+   using page_t = hb_bit_page_t;
+@@ -78,6 +84,17 @@
+   bool successful = true; /* Allocations successful */
+   mutable unsigned int population = 0;
+   mutable hb_atomic_t<unsigned> last_page_lookup = 0;
++  /* Stable copy: vectors may move/relocate without pointing into an old set. */
++  hb_face_allocator_t *storage_allocator = nullptr;
++  bool bind_storage_allocator (const hb_face_allocator_t &allocator)
++  {
++    assert (!storage_allocator && !pages.length && !page_map.length);
++    storage_allocator = (hb_face_allocator_t *) _hb_face_storage_allocate (&allocator, sizeof (hb_face_allocator_t));
++    if (!storage_allocator) { successful = false; return false; }
++    *storage_allocator = allocator;
++    pages.bind_storage_allocator (storage_allocator); page_map.bind_storage_allocator (storage_allocator);
++    return true;
++  }
+   hb_sorted_vector_t<page_map_t> page_map;
+   hb_vector_t<page_t> pages;
+ 
+@@ -94,7 +111,6 @@
+     if (unlikely (!pages.resize (count, clear, exact_size) ||
+ 	!page_map.resize (count, clear)))
+     {
+-      pages.resize (page_map.length, clear, exact_size);
+       successful = false;
+       return false;
+     }
+@@ -103,13 +119,14 @@
+ 
+   void alloc (unsigned sz)
+   {
++    if (unlikely (!successful)) return;
+     sz >>= (page_t::PAGE_BITS_LOG_2 - 1);
+-    pages.alloc (sz);
+-    page_map.alloc (sz);
++    if (!pages.alloc (sz) || !page_map.alloc (sz)) successful = false;
+   }
+ 
+   void reset ()
+   {
++    if (storage_allocator && !successful) return;
+     successful = true;
+     clear ();
+   }
+@@ -392,6 +409,7 @@
+   }
+   void set (const hb_bit_set_t &other, bool exact_size = false)
+   {
++    if (other.storage_allocator && other.in_error ()) { err (); return; }
+     if (unlikely (!successful)) return;
+     unsigned int count = other.pages.length;
+     if (unlikely (!resize (count, false, exact_size)))
+@@ -399,7 +417,9 @@
+     population = other.population;
+ 
+     page_map = other.page_map;
++    if (page_map.in_error ()) { err (); return; }
+     pages = other.pages;
++    if (pages.in_error ()) err ();
+   }
+ 
+   bool is_equal (const hb_bit_set_t &other) const
+@@ -466,6 +486,7 @@
+   private:
+   bool allocate_compact_workspace (hb_vector_t<unsigned>& workspace)
+   {
++    if (storage_allocator) workspace.bind_storage_allocator (storage_allocator);
+     if (unlikely (!workspace.resize_exact (pages.length)))
+     {
+       successful = false;
+@@ -511,6 +532,7 @@
+ 		 bool passthru_left, bool passthru_right,
+ 		 const hb_bit_set_t &other)
+   {
++    if (other.storage_allocator && other.in_error ()) { err (); return; }
+     if (unlikely (!successful)) return;
+ 
+     dirty ();
+--- a/src/hb-set.h
++++ b/src/hb-set.h
+@@ -59,6 +59,21 @@
+ 
+ HB_EXTERN hb_set_t *
+ hb_set_create (void);
++
++/* ClearTTY required copied allocator: object, stable descriptor, page/map and
++ * compaction storage. NULL on invalid descriptor/refusal; no empty/heap recovery.
++ * Context/code outlives retained refs/copies. Mutation/destruction exclusive;
++ * last release can run on another thread. Refusal remains terminal through clear.
++ * Copy inherits this selected owner; set/algebra keep destination owner. Check
++ * allocation_successful before consuming data; failed data queries are unspecified.
++ * Optional generic user-data/internal temporary sets remain separate domains. */
++typedef struct hb_set_allocator_t {
++  void *context;
++  void *(*allocate) (void *context, size_t bytes);
++  void (*deallocate) (void *context, void *storage, size_t bytes);
++} hb_set_allocator_t;
++HB_EXTERN hb_set_t *
++hb_set_create_with_allocator (const hb_set_allocator_t *allocator);
+ 
+ HB_EXTERN hb_set_t *
+ hb_set_get_empty (void);
+--- a/src/hb-set.cc
++++ b/src/hb-set.cc
+@@ -51,11 +51,23 @@
+ hb_set_t *
+ hb_set_create ()
+ {
+-  hb_set_t *set;
+-
+-  if (!(set = hb_object_create<hb_set_t> ()))
+-    return hb_set_get_empty ();
+-
++  void *storage = _hb_face_storage_allocate (nullptr, sizeof (hb_set_t));
++  if (!storage) return hb_set_get_empty ();
++  auto *set = new (storage) hb_set_t ();
++  hb_object_trace (set, HB_FUNC);
++  return set;
++}
++
++hb_set_t *
++hb_set_create_with_allocator (const hb_set_allocator_t *allocator)
++{
++  if (!allocator || !allocator->allocate || !allocator->deallocate) return nullptr;
++  const hb_face_allocator_t storage = {allocator->context, allocator->allocate, allocator->deallocate};
++  void *block = _hb_face_storage_allocate (&storage, sizeof (hb_set_t));
++  if (!block) return nullptr;
++  auto *set = new (block) hb_set_t ();
++  if (!set->s.s.bind_storage_allocator (storage)) { hb_set_destroy (set); return nullptr; }
++  hb_object_trace (set, HB_FUNC);
+   return set;
+ }
+ 
+@@ -105,7 +117,7 @@
+ {
+   if (!hb_object_destroy (set)) return;
+ 
+-  hb_free (set);
++  _hb_face_storage_free (set);
+ }
+ 
+ /**
+@@ -181,11 +193,14 @@
+ hb_set_t *
+ hb_set_copy (const hb_set_t *set)
+ {
+-  hb_set_t *copy = hb_set_create ();
+-  if (unlikely (copy->in_error ()))
+-    return hb_set_get_empty ();
+-
++  const auto *owner = set->s.s.storage_allocator;
++  if (owner && set->in_error ()) return nullptr;
++  const hb_set_allocator_t allocator = owner ? hb_set_allocator_t {owner->context, owner->allocate, owner->deallocate} : hb_set_allocator_t {};
++  hb_set_t *copy = owner ? hb_set_create_with_allocator (&allocator) : hb_set_create ();
++  if (!copy) return nullptr;
++  if (unlikely (copy->in_error ())) return hb_set_get_empty ();
+   copy->set (*set);
++  if (owner && copy->in_error ()) { hb_set_destroy (copy); return nullptr; }
+   return copy;
+ }
+ 

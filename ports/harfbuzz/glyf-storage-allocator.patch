@@ -1,0 +1,322 @@
+--- a/src/hb-vector.hh
++++ b/src/hb-vector.hh
+@@ -80,6 +80,7 @@
+     allocated = o.allocated;
+     length = o.length;
+     arrayZ = o.arrayZ;
++    storage_allocator = o.storage_allocator;
+     o.init ();
+   }
+   ~hb_vector_t () { fini (); }
+@@ -125,6 +126,35 @@
+   public:
+   Type *arrayZ = nullptr;
+ 
++  private:
++  const hb_face_allocator_t *storage_allocator = nullptr;
++  void free_current_storage ()
++  {
++    if (!storage_allocator) { hb_free (arrayZ); return; }
++    if (!arrayZ) return;
++    size_t capacity = allocated < 0 ? -(allocated + 1) : allocated;
++    storage_allocator->deallocate (storage_allocator->context, arrayZ, capacity * sizeof (Type));
++  }
++  Type *reallocate_bound_storage (unsigned count)
++  {
++    if (!count) { free_current_storage (); return nullptr; }
++    auto *candidate = (Type *) storage_allocator->allocate (storage_allocator->context, count * sizeof (Type));
++    if (!candidate) return nullptr;
++    if (length) hb_memcpy ((void *) candidate, (const void *) arrayZ, length * sizeof (Type));
++    free_current_storage ();
++    return candidate;
++  }
++  public:
++  /* Internal scratch binding: descriptor outlives this vector and all moves.
++   * Copy assignment keeps its destination's mode; init/reset preserve binding. */
++  void bind_storage_allocator (const hb_face_allocator_t *allocator)
++  {
++    static_assert (std::is_trivially_copyable<Type>::value, "Bound scratch vectors require trivial elements");
++    assert (!allocated && !length && !arrayZ);
++    assert (allocator && allocator->allocate && allocator->deallocate);
++    storage_allocator = allocator;
++  }
++
+   void init ()
+   {
+     allocated = length = 0;
+@@ -142,7 +172,7 @@
+     if (allocated)
+     {
+       shrink_vector (0);
+-      hb_free (arrayZ);
++      free_current_storage ();
+     }
+     init ();
+   }
+@@ -159,6 +189,7 @@
+     hb_swap (a.allocated, b.allocated);
+     hb_swap (a.length, b.length);
+     hb_swap (a.arrayZ, b.arrayZ);
++    hb_swap (a.storage_allocator, b.storage_allocator);
+   }
+ 
+   hb_vector_t& operator = (const hb_vector_t &o)
+@@ -277,6 +308,7 @@
+   Type *
+   realloc_vector (unsigned new_allocated, hb_priority<0>)
+   {
++    if (storage_allocator) return reallocate_bound_storage (new_allocated);
+     if (!new_allocated)
+     {
+       hb_free (arrayZ);
+@@ -289,6 +321,7 @@
+   Type *
+   realloc_vector (unsigned new_allocated, hb_priority<0>)
+   {
++    if (storage_allocator) return reallocate_bound_storage (new_allocated);
+     if (!new_allocated)
+     {
+       hb_free (arrayZ);
+@@ -313,6 +346,7 @@
+   Type *
+   realloc_vector (unsigned new_allocated, hb_priority<1>)
+   {
++    if (storage_allocator) return reallocate_bound_storage (new_allocated);
+     if (!new_allocated)
+     {
+       hb_free (arrayZ);
+@@ -438,15 +472,18 @@
+ 	return true;
+ 
+       new_allocated = allocated;
+-      while (size > new_allocated)
+-	new_allocated += (new_allocated >> 1) + 8;
++      while (size > new_allocated) {
++        unsigned step = (new_allocated >> 1) + 8;
++        if (step > (unsigned) INT_MAX - new_allocated) { set_error (); return false; }
++        new_allocated += step;
++      }
+     }
+ 
+     /* Reallocate */
+ 
+     bool overflows =
+       (int) in_error () ||
+-      (new_allocated < size) ||
++      (new_allocated < size) || (new_allocated > INT_MAX) ||
+       hb_unsigned_mul_overflows (new_allocated, sizeof (Type));
+ 
+     if (unlikely (overflows))
+@@ -459,7 +496,7 @@
+ 
+     if (unlikely (new_allocated && !new_array))
+     {
+-      if (new_allocated <= (unsigned) allocated)
++      if (!storage_allocator && new_allocated <= (unsigned) allocated)
+         return true; // shrinking failed; it's okay; happens in our fuzzer
+ 
+       set_error ();
+--- a/src/hb-face.hh
++++ b/src/hb-face.hh
+@@ -75,6 +75,7 @@
+ 
+   hb_face_allocator_t allocator;
+   mutable hb_atomic_t<unsigned> allocation_failed;
++  mutable hb_atomic_t<unsigned> data_failed;
+ 
+   hb_blob_t *reference_table (hb_tag_t tag) const
+   {
+--- a/src/hb-face.h
++++ b/src/hb-face.h
+@@ -126,6 +126,10 @@
+  * Failed explicit faces admit no more metadata until final destroy. */
+ HB_EXTERN hb_bool_t
+ hb_face_allocation_successful (const hb_face_t *face);
++/* Recorded glyf/gvar decode state; true is not eager validation of all data.
++ * Invalid requested glyph indices do not poison a face. NULL returns false. */
++HB_EXTERN hb_bool_t
++hb_face_data_successful (const hb_face_t *face);
+ 
+ HB_EXTERN hb_face_t *
+ hb_face_create_for_tables (hb_reference_table_func_t  reference_table_func,
+--- a/src/hb-face.cc
++++ b/src/hb-face.cc
+@@ -179,6 +179,12 @@
+ hb_face_allocation_successful (const hb_face_t *face)
+ {
+   return face && face != hb_face_get_empty () && !face->allocation_failed.get_acquire ();
++}
++
++hb_bool_t
++hb_face_data_successful (const hb_face_t *face)
++{
++  return face && !face->data_failed.get_acquire ();
+ }
+ 
+ typedef struct hb_face_for_data_closure_t {
+--- a/src/hb-font.cc
++++ b/src/hb-font.cc
+@@ -2185,7 +2185,7 @@
+ hb_font_t *
+ hb_font_create_with_allocator (hb_face_t *face, const hb_face_allocator_t *allocator)
+ {
+-  if (!hb_face_allocation_successful (face) || !allocator || !allocator->allocate || !allocator->deallocate)
++  if (!hb_face_allocation_successful (face) || !hb_face_data_successful (face) || !allocator || !allocator->allocate || !allocator->deallocate)
+     return nullptr;
+   hb_font_t *font = _hb_font_create_full (face, allocator);
+   if (!hb_font_allocation_successful (font)) { hb_font_destroy (font); return nullptr; }
+--- a/src/hb-ot-var-gvar-table.hh
++++ b/src/hb-ot-var-gvar-table.hh
+@@ -41,6 +41,23 @@
+ 
+ struct hb_glyf_scratch_t
+ {
++  hb_face_allocator_t storage = {}; /* Declared first: outlives all vector destructors. */
++  template <typename Owner> void bind_owner (Owner *owner)
++  {
++    storage = {owner,
++      [] (void *context, size_t bytes) -> void * { return _hb_owner_allocate_storage ((Owner *) context, bytes); },
++      [] (void *context, void *data, size_t bytes) { (void) context; (void) bytes; _hb_face_storage_free (data); }};
++    all_points.bind_storage_allocator (&storage); comp_points.bind_storage_allocator (&storage);
++    orig_points.bind_storage_allocator (&storage); x_deltas.bind_storage_allocator (&storage);
++    y_deltas.bind_storage_allocator (&storage); deltas.bind_storage_allocator (&storage);
++    shared_indices.bind_storage_allocator (&storage); private_indices.bind_storage_allocator (&storage);
++  }
++  bool allocation_successful () const
++  {
++    return !all_points.in_error () && !comp_points.in_error () && !orig_points.in_error () &&
++      !x_deltas.in_error () && !y_deltas.in_error () && !deltas.in_error () &&
++      !shared_indices.in_error () && !private_indices.in_error ();
++  }
+   // glyf
+   contour_point_vector_t all_points;
+   contour_point_vector_t comp_points;
+@@ -657,7 +674,7 @@
+       if (!GlyphVariationData::get_tuple_iterator (var_data_bytes, table->axisCount,
+ 						   var_data_bytes.arrayZ,
+ 						   shared_indices, &iterator))
+-	return true; /* so isn't applied at all */
++	return false;
+ 
+       /* Save original points for inferred delta calculation */
+       auto &orig_points_vec = scratch.orig_points;
+--- a/src/OT/glyf/glyf.hh
++++ b/src/OT/glyf/glyf.hh
+@@ -226,12 +226,17 @@
+   {
+     if (gid >= num_glyphs) return false;
+ 
++    if (memory_face->allocation_failed.get_acquire () || memory_face->data_failed.get_acquire ()) return false;
+     auto &all_points = scratch.all_points;
+     all_points.resize (0);
+ 
+     bool phantom_only = !consumer.is_consuming_contour_points ();
+-    if (unlikely (!glyph_for_gid (gid).get_points (font, *this, all_points, scratch, nullptr, nullptr, nullptr, true, true, phantom_only, coords, gvar_cache)))
++    bool collected = glyph_for_gid (gid).get_points (font, *this, all_points, scratch, nullptr, nullptr, nullptr, true, true, phantom_only, coords, gvar_cache);
++    if (!scratch.allocation_successful ()) memory_face->allocation_failed.set_release (1);
++    if (!collected || memory_face->allocation_failed.get_acquire ()) {
++      if (!memory_face->allocation_failed.get_acquire ()) memory_face->data_failed.set_release (1);
+       return false;
++    }
+ 
+     unsigned count = all_points.length;
+     assert (count >= glyf_impl::PHANTOM_COUNT);
+@@ -531,6 +536,7 @@
+       if (unlikely (!scratch))
+ 	return nullptr;
+       new (scratch) hb_glyf_scratch_t ();
++      scratch->bind_owner (memory_face);
+     }
+     return scratch;
+   }
+--- a/src/OT/glyf/Glyph.hh
++++ b/src/OT/glyf/Glyph.hh
+@@ -382,9 +382,10 @@
+ #ifndef HB_NO_VAR
+     if (hb_any (coords))
+     {
++      bool applied;
+ #ifndef HB_NO_BEYOND_64K
+       if (glyf_accelerator.GVAR->has_data ())
+-	glyf_accelerator.GVAR->apply_deltas_to_points (gid,
++        applied = glyf_accelerator.GVAR->apply_deltas_to_points (gid,
+ 						       coords,
+ 						       points.as_array ().sub_array (old_length),
+ 						       scratch,
+@@ -392,12 +393,13 @@
+ 						       phantom_only && type == SIMPLE);
+       else
+ #endif
+-	glyf_accelerator.gvar->apply_deltas_to_points (gid,
++        applied = glyf_accelerator.gvar->apply_deltas_to_points (gid,
+ 						       coords,
+ 						       points.as_array ().sub_array (old_length),
+ 						       scratch,
+ 						       gvar_cache,
+ 						       phantom_only && type == SIMPLE);
++      if (!applied) return false;
+     }
+ #endif
+ 
+--- a/src/hb-ot-font.cc
++++ b/src/hb-ot-font.cc
+@@ -71,7 +71,7 @@
+ static bool
+ _hb_ot_font_failed (hb_font_t *font)
+ {
+-  return !hb_font_allocation_successful (font);
++  return !hb_font_allocation_successful (font) || !hb_face_data_successful (font->face);
+ }
+ static void
+ _hb_ot_zero_advances (unsigned count, hb_position_t *first, unsigned stride)
+@@ -411,6 +411,7 @@
+ 
+   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
+   const hb_ot_face_t *ot_face = ot_font->ot_face;
++  hb_position_t *output_begin = first_advance;
+   const OT::hmtx_accelerator_t &hmtx = *ot_face->hmtx;
+   if (_hb_ot_font_failed (font)) { _hb_ot_zero_advances (count, first_advance, advance_stride); return; }
+ 
+@@ -519,6 +520,11 @@
+       else
+       {
+         v = glyf.get_advance_with_var_unscaled (*first_glyph, font, false, *scratch, gvar_cache);
++        if (_hb_ot_font_failed (font)) {
++          ot_font->draw.release_gvar_cache (gvar_cache); glyf.release_scratch (scratch);
++          ot_font->h.release_advance_cache (advance_cache);
++          _hb_ot_zero_advances (count, output_begin, advance_stride); return;
++        }
+ 	advance_cache->set (*first_glyph, v);
+       }
+       *first_advance = font->em_scale_x (v);
+@@ -552,6 +558,7 @@
+ 
+   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
+   const hb_ot_face_t *ot_face = ot_font->ot_face;
++  hb_position_t *output_begin = first_advance;
+   const OT::vmtx_accelerator_t &vmtx = *ot_face->vmtx;
+   if (_hb_ot_font_failed (font)) { _hb_ot_zero_advances (count, first_advance, advance_stride); return; }
+ 
+@@ -661,6 +668,11 @@
+       else
+       {
+         v = glyf.get_advance_with_var_unscaled (*first_glyph, font, true, *scratch, gvar_cache);
++        if (_hb_ot_font_failed (font)) {
++          ot_font->draw.release_gvar_cache (gvar_cache); glyf.release_scratch (scratch);
++          ot_font->v.release_advance_cache (advance_cache);
++          _hb_ot_zero_advances (count, output_begin, advance_stride); return;
++        }
+ 	advance_cache->set (*first_glyph, v);
+       }
+       *first_advance = font->em_scale_y (- (int) v);
+@@ -807,6 +819,10 @@
+       else
+       {
+ 	origin = font->em_scalef_y (glyf.get_v_origin_with_var_unscaled (*first_glyph, font, *scratch, gvar_cache));
++        if (_hb_ot_font_failed (font)) {
++          ot_font->draw.release_gvar_cache (gvar_cache); glyf.release_scratch (scratch);
++          ot_font->v_origin.release_origin_cache (origin_cache); return false;
++        }
+ 	origin_cache->set (*first_glyph, font->y_scale < 0 ? -origin : origin);
+       }
+ 

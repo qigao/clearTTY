@@ -1,0 +1,12 @@
+{
+  "name": "iniparser",
+  "version": "4.3.2",
+  "port-version": 1,
+  "description": "C INI parser with ClearTTY's bounded line-lexer interface",
+  "homepage": "https://gitlab.com/iniparser/iniparser",
+  "license": "MIT",
+  "dependencies": [
+    { "name": "vcpkg-cmake", "host": true },
+    { "name": "vcpkg-cmake-config", "host": true }
+  ]
+}

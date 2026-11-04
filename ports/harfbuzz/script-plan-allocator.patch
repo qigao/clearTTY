@@ -1,0 +1,141 @@
+--- a/src/hb-ot-map.hh
++++ b/src/hb-ot-map.hh
+@@ -30,6 +30,7 @@
+ #define HB_OT_MAP_HH
+ 
+ #include "hb-buffer.hh"
++#include "hb-face-memory.hh"
+ 
+ 
+ #define HB_OT_MAP_MAX_BITS 8u
+@@ -113,6 +114,11 @@
+         stages[table_index].bind_storage_allocator (&storage_allocator);
+       }
+     }
++  }
++  /* Script payloads copy this descriptor into their exact release prefixes. */
++  void *allocate_storage (size_t bytes) const
++  {
++    return _hb_face_storage_allocate (storage_allocator.allocate ? &storage_allocator : nullptr, bytes);
+   }
+   bool allocation_successful () const
+   {
+--- a/src/hb-ot-shaper-arabic.cc
++++ b/src/hb-ot-shaper-arabic.cc
+@@ -269,7 +269,7 @@
+ void *
+ data_create_arabic (const hb_ot_shape_plan_t *plan)
+ {
+-  arabic_shape_plan_t *arabic_plan = (arabic_shape_plan_t *) hb_calloc (1, sizeof (arabic_shape_plan_t));
++  arabic_shape_plan_t *arabic_plan = (arabic_shape_plan_t *) plan->map.allocate_storage (sizeof (arabic_shape_plan_t));
+   if (unlikely (!arabic_plan))
+     return nullptr;
+ 
+@@ -292,7 +292,7 @@
+ 
+   arabic_fallback_plan_destroy (arabic_plan->fallback_plan);
+ 
+-  hb_free (data);
++  _hb_face_storage_free (data);
+ }
+ 
+ static void
+--- a/src/hb-ot-shaper-hangul.cc
++++ b/src/hb-ot-shaper-hangul.cc
+@@ -80,7 +80,7 @@
+ static void *
+ data_create_hangul (const hb_ot_shape_plan_t *plan)
+ {
+-  hangul_shape_plan_t *hangul_plan = (hangul_shape_plan_t *) hb_calloc (1, sizeof (hangul_shape_plan_t));
++  hangul_shape_plan_t *hangul_plan = (hangul_shape_plan_t *) plan->map.allocate_storage (sizeof (hangul_shape_plan_t));
+   if (unlikely (!hangul_plan))
+     return nullptr;
+ 
+@@ -93,7 +93,7 @@
+ static void
+ data_destroy_hangul (void *data)
+ {
+-  hb_free (data);
++  _hb_face_storage_free (data);
+ }
+ 
+ /* Constants for algorithmic hangul syllable [de]composition. */
+--- a/src/hb-ot-shaper-indic.cc
++++ b/src/hb-ot-shaper-indic.cc
+@@ -315,7 +315,7 @@
+ static void *
+ data_create_indic (const hb_ot_shape_plan_t *plan)
+ {
+-  indic_shape_plan_t *indic_plan = (indic_shape_plan_t *) hb_calloc (1, sizeof (indic_shape_plan_t));
++  indic_shape_plan_t *indic_plan = (indic_shape_plan_t *) plan->map.allocate_storage (sizeof (indic_shape_plan_t));
+   if (unlikely (!indic_plan))
+     return nullptr;
+ 
+@@ -358,7 +358,7 @@
+ static void
+ data_destroy_indic (void *data)
+ {
+-  hb_free (data);
++  _hb_face_storage_free (data);
+ }
+ 
+ static indic_position_t
+--- a/src/hb-ot-shaper-khmer.cc
++++ b/src/hb-ot-shaper-khmer.cc
+@@ -159,7 +159,7 @@
+ static void *
+ data_create_khmer (const hb_ot_shape_plan_t *plan)
+ {
+-  khmer_shape_plan_t *khmer_plan = (khmer_shape_plan_t *) hb_calloc (1, sizeof (khmer_shape_plan_t));
++  khmer_shape_plan_t *khmer_plan = (khmer_shape_plan_t *) plan->map.allocate_storage (sizeof (khmer_shape_plan_t));
+   if (unlikely (!khmer_plan))
+     return nullptr;
+ 
+@@ -173,7 +173,7 @@
+ static void
+ data_destroy_khmer (void *data)
+ {
+-  hb_free (data);
++  _hb_face_storage_free (data);
+ }
+ 
+ static void
+--- a/src/hb-ot-shaper-use.cc
++++ b/src/hb-ot-shaper-use.cc
+@@ -155,7 +155,7 @@
+ static void *
+ data_create_use (const hb_ot_shape_plan_t *plan)
+ {
+-  use_shape_plan_t *use_plan = (use_shape_plan_t *) hb_calloc (1, sizeof (use_shape_plan_t));
++  use_shape_plan_t *use_plan = (use_shape_plan_t *) plan->map.allocate_storage (sizeof (use_shape_plan_t));
+   if (unlikely (!use_plan))
+     return nullptr;
+ 
+@@ -166,7 +166,7 @@
+     use_plan->arabic_plan = (arabic_shape_plan_t *) data_create_arabic (plan);
+     if (unlikely (!use_plan->arabic_plan))
+     {
+-      hb_free (use_plan);
++      _hb_face_storage_free (use_plan);
+       return nullptr;
+     }
+   }
+@@ -182,7 +182,7 @@
+   if (use_plan->arabic_plan)
+     data_destroy_arabic (use_plan->arabic_plan);
+ 
+-  hb_free (data);
++  _hb_face_storage_free (data);
+ }
+ 
+ static void
+--- a/src/hb-ot-shape.cc
++++ b/src/hb-ot-shape.cc
+@@ -248,6 +248,7 @@
+     data = shaper->data_create (this);
+     if (unlikely (!data))
+     {
++      face->allocation_failed.set_release (1);
+       map.fini ();
+       return false;
+     }

@@ -1,0 +1,277 @@
+--- a/src/hb-face.h
++++ b/src/hb-face.h
+@@ -102,6 +102,29 @@
+ typedef hb_blob_t * (*hb_reference_table_func_t)  (hb_face_t *face, hb_tag_t tag, void *user_data);
+ 
+ /* calls destroy() when not needing user_data anymore */
++/* ClearTTY local extension: selected face object/closure, outer OT accelerators
++ * and face cache nodes. Descriptor is required/copied; callbacks/context survive
++ * all references and support concurrent lazy creation. Other object containers,
++ * provider/blob allocations and shaping plans are separate domains. */
++typedef struct hb_face_allocator_t {
++  void *context;
++  void *(*allocate) (void *context, size_t bytes);
++  void (*deallocate) (void *context, void *storage, size_t bytes);
++} hb_face_allocator_t;
++HB_EXTERN hb_face_t *
++hb_face_create_with_allocator (hb_blob_t *blob, unsigned int index,
++                               const hb_face_allocator_t *allocator);
++/* Consumes the supplied provider-data destroy obligation once, including failed
++ * admission. NULL on invalid callback/descriptor or refusal; no empty substitute. */
++HB_EXTERN hb_face_t *
++hb_face_create_for_tables_with_allocator (hb_reference_table_func_t reference_table_func,
++                                        void *user_data, hb_destroy_func_t destroy,
++                                        const hb_face_allocator_t *allocator);
++/* Metadata allocation state only; provider/blob errors remain their own domain.
++ * Failed explicit faces admit no more metadata until final destroy. */
++HB_EXTERN hb_bool_t
++hb_face_allocation_successful (const hb_face_t *face);
++
+ HB_EXTERN hb_face_t *
+ hb_face_create_for_tables (hb_reference_table_func_t  reference_table_func,
+ 			   void                      *user_data,
+--- a/src/hb-face.hh
++++ b/src/hb-face.hh
+@@ -73,8 +73,12 @@
+   hb_atomic_t<plan_node_t *> shape_plans;
+ #endif
+ 
++  hb_face_allocator_t allocator;
++  mutable hb_atomic_t<unsigned> allocation_failed;
++
+   hb_blob_t *reference_table (hb_tag_t tag) const
+   {
++    if (allocator.allocate && allocation_failed.get_acquire ()) return hb_blob_get_empty ();
+     hb_blob_t *blob;
+ 
+     if (unlikely (!reference_table_func))
+--- a/src/hb-face.cc
++++ b/src/hb-face.cc
+@@ -153,9 +153,38 @@
+ }
+ 
+ 
++hb_face_t *
++hb_face_create_for_tables_with_allocator (hb_reference_table_func_t reference_table_func,
++                                        void *user_data, hb_destroy_func_t destroy,
++                                        const hb_face_allocator_t *allocator)
++{
++  if (!reference_table_func || !allocator || !allocator->allocate || !allocator->deallocate) {
++    if (destroy) destroy (user_data);
++    return nullptr;
++  }
++  void *storage = _hb_face_storage_allocate (allocator, sizeof (hb_face_t));
++  if (!storage) { if (destroy) destroy (user_data); return nullptr; }
++  auto *face = new (storage) hb_face_t ();
++  hb_object_init (face);
++  face->allocator = *allocator;
++  face->allocation_failed.set_relaxed (0);
++  face->reference_table_func = reference_table_func;
++  face->user_data = user_data; face->destroy = destroy;
++  face->num_glyphs = UINT_MAX;
++  face->data.init0 (face); face->table.init0 (face);
++  return face;
++}
++
++hb_bool_t
++hb_face_allocation_successful (const hb_face_t *face)
++{
++  return face && face != hb_face_get_empty () && !face->allocation_failed.get_acquire ();
++}
++
+ typedef struct hb_face_for_data_closure_t {
+   hb_blob_t *blob;
+   uint16_t  index;
++  bool selected;
+ } hb_face_for_data_closure_t;
+ 
+ static hb_face_for_data_closure_t *
+@@ -179,7 +208,8 @@
+   hb_face_for_data_closure_t *closure = (hb_face_for_data_closure_t *) data;
+ 
+   hb_blob_destroy (closure->blob);
+-  hb_free (closure);
++  if (closure->selected) _hb_face_storage_free (closure);
++  else hb_free (closure);
+ }
+ 
+ static hb_blob_t *
+@@ -270,6 +300,27 @@
+ 
+   face->index = index;
+ 
++  return face;
++}
++
++hb_face_t *
++hb_face_create_with_allocator (hb_blob_t *blob, unsigned int index,
++                               const hb_face_allocator_t *allocator)
++{
++  if (!blob || index > 0xFFFFu || !allocator || !allocator->allocate || !allocator->deallocate)
++    return nullptr;
++  hb_blob_t *sanitized = hb_sanitize_context_t ().sanitize_blob<OT::OpenTypeFontFile> (hb_blob_reference (blob));
++  if (!hb_blob_get_length (sanitized) || index >= hb_face_count (sanitized)) {
++    hb_blob_destroy (sanitized); return nullptr;
++  }
++  auto *closure = (hb_face_for_data_closure_t *) _hb_face_storage_allocate (allocator, sizeof (hb_face_for_data_closure_t));
++  if (!closure) { hb_blob_destroy (sanitized); return nullptr; }
++  closure->blob = sanitized; closure->index = (uint16_t) index; closure->selected = true;
++  hb_face_t *face = hb_face_create_for_tables_with_allocator (_hb_face_for_data_reference_table,
++      closure, _hb_face_for_data_closure_destroy, allocator);
++  if (!face) return nullptr;
++  hb_face_set_get_table_tags_func (face, _hb_face_for_data_get_table_tags, closure, nullptr);
++  face->index = index;
+   return face;
+ }
+ 
+@@ -577,6 +628,7 @@
+ void
+ hb_face_destroy (hb_face_t *face)
+ {
++  bool selected = face && face->allocator.allocate;
+   if (!hb_object_destroy (face)) return;
+ 
+ #ifndef HB_NO_SHAPER
+@@ -584,7 +636,7 @@
+   {
+     hb_face_t::plan_node_t *next = node->next;
+     hb_shape_plan_destroy (node->shape_plan);
+-    hb_free (node);
++    _hb_face_storage_free (node);
+     node = next;
+   }
+ #endif
+@@ -598,7 +650,8 @@
+   if (face->destroy)
+     face->destroy (face->user_data);
+ 
+-  hb_free (face);
++  if (selected) _hb_face_storage_free (face);
++  else hb_free (face);
+ }
+ 
+ /**
+--- a/src/hb-machinery.hh
++++ b/src/hb-machinery.hh
+@@ -31,6 +31,7 @@
+ 
+ #include "hb.hh"
+ #include "hb-blob.hh"
++#include "hb-face-memory.hh"
+ 
+ #include "hb-dispatch.hh"
+ #include "hb-sanitize.hh"
+@@ -284,6 +285,17 @@
+ 						hb_face_lazy_loader_t<T, WheresFace>,
+ 						hb_face_t, WheresFace>
+ {
++  static T *create (hb_face_t *face)
++  {
++    T *p = (T *) _hb_face_allocate_storage (face, sizeof (T));
++    if (p) p = new (p) T (face);
++    return p;
++  }
++  static void destroy (T *p)
++  {
++    p->~T ();
++    _hb_face_storage_free (p);
++  }
+   // Hack; have them here for API parity with hb_table_lazy_loader_t
+   hb_blob_t *get_blob () { return this->get ()->get_blob (); }
+ };
+--- a/src/hb-ot-face.hh
++++ b/src/hb-ot-face.hh
+@@ -66,7 +66,8 @@
+ #define HB_OT_CORE_TABLE(Namespace, Type) \
+   hb_table_lazy_loader_t<Namespace::Type, HB_OT_TABLE_ORDER (Namespace, Type), true> Type;
+ #define HB_OT_ACCELERATOR(Namespace, Type) \
+-  hb_face_lazy_loader_t<Namespace::Type##_accelerator_t, HB_OT_TABLE_ORDER (Namespace, Type)> Type;
++  hb_face_lazy_loader_t<Namespace::Type##_accelerator_t, HB_OT_TABLE_ORDER (Namespace, Type)> Type; \
++  static_assert (sizeof (decltype (Type)) == sizeof (void *), "Face loader must preserve pointer stride");
+ #include "hb-ot-face-table-list.hh"
+ #undef HB_OT_ACCELERATOR
+ #undef HB_OT_CORE_TABLE
+--- a/src/hb-shape-plan.cc
++++ b/src/hb-shape-plan.cc
+@@ -526,6 +526,7 @@
+ 		  shaper_list);
+ 
+ retry:
++  if (face->allocator.allocate && face->allocation_failed.get_acquire ()) return hb_shape_plan_get_empty ();
+   hb_face_t::plan_node_t *cached_plan_nodes = face->shape_plans;
+ 
+   bool dont_cache = !hb_object_is_valid (face);
+@@ -559,9 +560,14 @@
+   if (unlikely (dont_cache))
+     return shape_plan;
+ 
+-  hb_face_t::plan_node_t *node = (hb_face_t::plan_node_t *) hb_calloc (1, sizeof (hb_face_t::plan_node_t));
+-  if (unlikely (!node))
++  hb_face_t::plan_node_t *node = (hb_face_t::plan_node_t *) _hb_face_allocate_storage (face, sizeof (hb_face_t::plan_node_t));
++  if (unlikely (!node)) {
++    if (face->allocator.allocate) {
++      hb_shape_plan_destroy (shape_plan);
++      return hb_shape_plan_get_empty ();
++    }
+     return shape_plan;
++  }
+ 
+   node->shape_plan = shape_plan;
+   node->next = cached_plan_nodes;
+@@ -569,7 +575,7 @@
+   if (unlikely (!face->shape_plans.cmpexch (cached_plan_nodes, node)))
+   {
+     hb_shape_plan_destroy (shape_plan);
+-    hb_free (node);
++    _hb_face_storage_free (node);
+     goto retry;
+   }
+   DEBUG_MSG_FUNC (SHAPE_PLAN, shape_plan, "inserted into cache");
+--- /dev/null
++++ b/src/hb-face-memory.hh
+@@ -0,0 +1,45 @@
++#ifndef HB_FACE_MEMORY_HH
++#define HB_FACE_MEMORY_HH
++#include "hb.hh"
++
++/* Private exact storage contract, independent of parent/object lifetime. Default
++ * vendor face accelerators use standard allocation with the same prefix. */
++union hb_face_storage_t {
++  long double alignment;
++  struct { hb_face_allocator_t allocator; size_t bytes; } owned;
++};
++static inline void *
++_hb_face_storage_allocate (const hb_face_allocator_t *allocator, size_t bytes)
++{
++  if (bytes > SIZE_MAX - sizeof (hb_face_storage_t)) return nullptr;
++  size_t extent = sizeof (hb_face_storage_t) + bytes;
++  auto *block = (hb_face_storage_t *) (allocator ?
++      allocator->allocate (allocator->context, extent) : hb_malloc (extent));
++  if (!block) return nullptr;
++  block->owned.allocator = allocator ? *allocator : hb_face_allocator_t {};
++  block->owned.bytes = bytes;
++  hb_memset (block + 1, 0, bytes);
++  return block + 1;
++}
++static inline void
++_hb_face_storage_free (void *storage)
++{
++  if (!storage) return;
++  auto *block = (hb_face_storage_t *) storage - 1;
++  auto allocator = block->owned.allocator;
++  if (allocator.allocate)
++    allocator.deallocate (allocator.context, block, sizeof (*block) + block->owned.bytes);
++  else hb_free (block);
++}
++/* hb_face_t is incomplete where lazy loaders are declared. Defer member access
++ * until their actual instantiation; no out-of-line symbol across core/subset. */
++template <typename Face>
++static inline void *
++_hb_face_allocate_storage (Face *face, size_t bytes)
++{
++  if (face->allocator.allocate && face->allocation_failed.get_acquire ()) return nullptr;
++  void *storage = _hb_face_storage_allocate (face->allocator.allocate ? &face->allocator : nullptr, bytes);
++  if (!storage) face->allocation_failed.set_release (1);
++  return storage;
++}
++#endif

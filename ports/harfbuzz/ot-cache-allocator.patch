@@ -1,0 +1,505 @@
+--- a/src/hb-ot-layout-common.hh
++++ b/src/hb-ot-layout-common.hh
+@@ -2575,7 +2575,9 @@
+       return scratch_cache;
+     }
+ 
+-    auto *cache = (hb_scalar_cache_t *) hb_malloc (sizeof (hb_scalar_cache_t) - sizeof (values) + sizeof (values[0]) * count);
++    constexpr size_t fixed = sizeof (hb_scalar_cache_t) - sizeof (values);
++    if (count > (SIZE_MAX - fixed) / sizeof (values[0])) return (hb_scalar_cache_t *) &Null(hb_scalar_cache_t);
++    auto *cache = (hb_scalar_cache_t *) _hb_face_storage_allocate (nullptr, fixed + sizeof (values[0]) * count);
+     if (unlikely (!cache)) return (hb_scalar_cache_t *) &Null(hb_scalar_cache_t);
+ 
+     cache->length = count;
+@@ -2584,11 +2586,28 @@
+     return cache;
+   }
+ 
++  template <typename Owner>
++  static hb_scalar_cache_t *create_with_owner (unsigned count, Owner *owner)
++  {
++    if (!owner->allocator.allocate) return create (count);
++    if (owner->allocation_failed.get_acquire ()) return nullptr;
++    if (!count) return (hb_scalar_cache_t *) &Null(hb_scalar_cache_t);
++    constexpr size_t fixed = sizeof (hb_scalar_cache_t) - sizeof (values);
++    if (count > (SIZE_MAX - fixed) / sizeof (values[0])) {
++      owner->allocation_failed.set_release (1); return nullptr;
++    }
++    auto *cache = (hb_scalar_cache_t *) _hb_owner_allocate_storage (owner, fixed + sizeof (values[0]) * count);
++    if (!cache) return nullptr;
++    cache->length = count;
++    cache->clear ();
++    return cache;
++  }
++
+   static void destroy (hb_scalar_cache_t *cache,
+ 		       hb_scalar_cache_t *scratch_cache = nullptr)
+   {
+     if (cache != &Null(hb_scalar_cache_t) && cache != scratch_cache)
+-      hb_free (cache);
++      _hb_face_storage_free (cache);
+   }
+ 
+   void clear ()
+@@ -3286,6 +3305,16 @@
+     return hb_scalar_cache_t::create ((this+regions).regionCount);
+   }
+ 
++  template <typename Owner>
++  hb_scalar_cache_t *create_cache_with_owner (Owner *owner) const
++  {
++#ifdef HB_NO_VAR
++    return hb_scalar_cache_t::create_with_owner (0, owner);
++#else
++    return hb_scalar_cache_t::create_with_owner ((this+regions).regionCount, owner);
++#endif
++  }
++
+   static void destroy_cache (hb_scalar_cache_t *cache)
+   {
+     hb_scalar_cache_t::destroy (cache);
+--- a/src/hb-ot-var-gvar-table.hh
++++ b/src/hb-ot-var-gvar-table.hh
+@@ -586,6 +586,12 @@
+     hb_scalar_cache_t *create_cache () const
+     {
+       return hb_scalar_cache_t::create (table->sharedTupleCount);
++    }
++
++    template <typename Owner>
++    hb_scalar_cache_t *create_cache_with_owner (Owner *owner) const
++    {
++      return hb_scalar_cache_t::create_with_owner (table->sharedTupleCount, owner);
+     }
+ 
+     static void destroy_cache (hb_scalar_cache_t *cache)
+--- a/src/OT/glyf/glyf.hh
++++ b/src/OT/glyf/glyf.hh
+@@ -166,6 +166,7 @@
+ {
+   glyf_accelerator_t (hb_face_t *face)
+   {
++    memory_face = face;
+     short_offset = false;
+     num_glyphs = 0;
+     loca_table = nullptr;
+@@ -208,7 +209,7 @@
+     if (scratch)
+     {
+       scratch->~hb_glyf_scratch_t ();
+-      hb_free (scratch);
++      _hb_face_storage_free (scratch);
+     }
+ 
+     glyf_table.destroy ();
+@@ -494,7 +495,7 @@
+ 
+     hb_glyf_scratch_t *scratch = acquire_scratch ();
+     if (unlikely (!scratch))
+-      return true;
++      return false;
+ 
+     bool ret = get_points (font, gid, glyf_impl::path_builder_t (font, draw_session),
+ 			   hb_array (font->coords,
+@@ -526,9 +527,10 @@
+     hb_glyf_scratch_t *scratch = cached_scratch.get_acquire ();
+     if (!scratch || unlikely (!cached_scratch.cmpexch (scratch, nullptr)))
+     {
+-      scratch = (hb_glyf_scratch_t *) hb_calloc (1, sizeof (hb_glyf_scratch_t));
++      scratch = (hb_glyf_scratch_t *) _hb_owner_allocate_storage (memory_face, sizeof (hb_glyf_scratch_t));
+       if (unlikely (!scratch))
+ 	return nullptr;
++      new (scratch) hb_glyf_scratch_t ();
+     }
+     return scratch;
+   }
+@@ -537,7 +539,7 @@
+     if (!cached_scratch.cmpexch (nullptr, scratch))
+     {
+       scratch->~hb_glyf_scratch_t ();
+-      hb_free (scratch);
++      _hb_face_storage_free (scratch);
+     }
+   }
+ 
+@@ -558,6 +560,7 @@
+   hb_blob_ptr_t<loca> loca_table;
+   hb_blob_ptr_t<glyf> glyf_table;
+   mutable hb_atomic_t<hb_glyf_scratch_t *> cached_scratch;
++  hb_face_t *memory_face; /* Face-owned scratch must not retain a querying Font owner. */
+ };
+ 
+ 
+--- a/src/hb-ot-font.cc
++++ b/src/hb-ot-font.cc
+@@ -68,6 +68,20 @@
+ using hb_ot_font_origin_cache_t = hb_cache_t<20, 20>;
+ static_assert (sizeof (hb_ot_font_origin_cache_t) == 1024, "");
+ 
++static bool
++_hb_ot_font_failed (hb_font_t *font)
++{
++  return !hb_font_allocation_successful (font);
++}
++static void
++_hb_ot_zero_advances (unsigned count, hb_position_t *first, unsigned stride)
++{
++  for (unsigned i = 0; i < count; ++i) {
++    *first = 0;
++    first = &StructAtOffsetUnaligned<hb_position_t> (first, stride);
++  }
++}
++
+ struct hb_ot_font_t
+ {
+   const hb_ot_face_t *ot_face;
+@@ -85,13 +99,14 @@
+       clear ();
+     }
+ 
+-    hb_ot_font_advance_cache_t *acquire_advance_cache () const
+-    {
++    hb_ot_font_advance_cache_t *acquire_advance_cache (hb_font_t *font) const
++    {
++      if (_hb_ot_font_failed (font)) return nullptr;
+     retry:
+       auto *cache = advance_cache.get_acquire ();
+       if (!cache)
+       {
+-        cache = (hb_ot_font_advance_cache_t *) hb_malloc (sizeof (hb_ot_font_advance_cache_t));
++        cache = (hb_ot_font_advance_cache_t *) _hb_owner_allocate_storage (font, sizeof (hb_ot_font_advance_cache_t));
+ 	if (!cache)
+ 	  return nullptr;
+ 	new (cache) hb_ot_font_advance_cache_t;
+@@ -107,7 +122,7 @@
+       if (!cache)
+         return;
+       if (!advance_cache.cmpexch (nullptr, cache))
+-        hb_free (cache);
++        _hb_face_storage_free (cache);
+     }
+     void clear_advance_cache () const
+     {
+@@ -116,17 +131,18 @@
+       if (!cache)
+ 	return;
+       if (advance_cache.cmpexch (cache, nullptr))
+-	hb_free (cache);
++	_hb_face_storage_free (cache);
+       else
+         goto retry;
+     }
+ 
+-    OT::hb_scalar_cache_t *acquire_varStore_cache (const OT::ItemVariationStore &varStore) const
+-    {
++    OT::hb_scalar_cache_t *acquire_varStore_cache (const OT::ItemVariationStore &varStore, hb_font_t *font) const
++    {
++      if (_hb_ot_font_failed (font)) return nullptr;
+     retry:
+       auto *cache = varStore_cache.get_acquire ();
+       if (!cache)
+-	return varStore.create_cache ();
++	return varStore.create_cache_with_owner (font);
+       if (varStore_cache.cmpexch (cache, nullptr))
+ 	return cache;
+       else
+@@ -169,13 +185,14 @@
+       clear ();
+     }
+ 
+-    hb_ot_font_origin_cache_t *acquire_origin_cache () const
+-    {
++    hb_ot_font_origin_cache_t *acquire_origin_cache (hb_font_t *font) const
++    {
++      if (_hb_ot_font_failed (font)) return nullptr;
+     retry:
+       auto *cache = origin_cache.get_acquire ();
+       if (!cache)
+       {
+-        cache = (hb_ot_font_origin_cache_t *) hb_malloc (sizeof (hb_ot_font_origin_cache_t));
++        cache = (hb_ot_font_origin_cache_t *) _hb_owner_allocate_storage (font, sizeof (hb_ot_font_origin_cache_t));
+ 	if (!cache)
+ 	  return nullptr;
+ 	new (cache) hb_ot_font_origin_cache_t;
+@@ -191,7 +208,7 @@
+       if (!cache)
+         return;
+       if (!origin_cache.cmpexch (nullptr, cache))
+-        hb_free (cache);
++        _hb_face_storage_free (cache);
+     }
+     void clear_origin_cache () const
+     {
+@@ -200,17 +217,18 @@
+       if (!cache)
+ 	return;
+       if (origin_cache.cmpexch (cache, nullptr))
+-	hb_free (cache);
++	_hb_face_storage_free (cache);
+       else
+         goto retry;
+     }
+ 
+-    OT::hb_scalar_cache_t *acquire_varStore_cache (const OT::ItemVariationStore &varStore) const
+-    {
++    OT::hb_scalar_cache_t *acquire_varStore_cache (const OT::ItemVariationStore &varStore, hb_font_t *font) const
++    {
++      if (_hb_ot_font_failed (font)) return nullptr;
+     retry:
+       auto *cache = varStore_cache.get_acquire ();
+       if (!cache)
+-	return varStore.create_cache ();
++	return varStore.create_cache_with_owner (font);
+       if (varStore_cache.cmpexch (cache, nullptr))
+ 	return cache;
+       else
+@@ -251,12 +269,13 @@
+       clear ();
+     }
+ 
+-    OT::hb_scalar_cache_t *acquire_gvar_cache (const OT::gvar_accelerator_t &gvar) const
+-    {
++    OT::hb_scalar_cache_t *acquire_gvar_cache (const OT::gvar_accelerator_t &gvar, hb_font_t *font) const
++    {
++      if (_hb_ot_font_failed (font)) return nullptr;
+     retry:
+       auto *cache = gvar_cache.get_acquire ();
+       if (!cache)
+-	return gvar.create_cache ();
++	return gvar.create_cache_with_owner (font);
+       if (gvar_cache.cmpexch (cache, nullptr))
+ 	return cache;
+       else
+@@ -289,7 +308,7 @@
+ 
+   void check_serial (hb_font_t *font) const
+   {
+-    int font_serial = font->serial_coords.get_acquire ();
++    int font_serial = font->serial.get_acquire ();
+     if (cached_serial.get_acquire () != font_serial)
+     {
+       /* These caches are dependent on scale and synthetic settings.
+@@ -393,6 +412,7 @@
+   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
+   const hb_ot_face_t *ot_face = ot_font->ot_face;
+   const OT::hmtx_accelerator_t &hmtx = *ot_face->hmtx;
++  if (_hb_ot_font_failed (font)) { _hb_ot_zero_advances (count, first_advance, advance_stride); return; }
+ 
+   if (unlikely (!hmtx.has_data ()))
+   {
+@@ -427,10 +447,12 @@
+   /* has_nonzero_coords. */
+ 
+   ot_font->check_serial (font);
+-  hb_ot_font_advance_cache_t *advance_cache = ot_font->h.acquire_advance_cache ();
++  hb_ot_font_advance_cache_t *advance_cache = ot_font->h.acquire_advance_cache (font);
+   if (!advance_cache)
+   {
+-    // malloc failure. Just use the fallback non-variable path.
++    if (font->allocator.allocate) {
++      _hb_ot_zero_advances (count, first_advance, advance_stride); return;
++    }
+     goto fallback;
+   }
+ 
+@@ -439,7 +461,12 @@
+   if (HVAR.has_data ())
+   {
+     const OT::ItemVariationStore &varStore = &HVAR + HVAR.varStore;
+-    OT::hb_scalar_cache_t *varStore_cache = ot_font->h.acquire_varStore_cache (varStore);
++    OT::hb_scalar_cache_t *varStore_cache = ot_font->h.acquire_varStore_cache (varStore, font);
++    if (_hb_ot_font_failed (font)) {
++      ot_font->h.release_varStore_cache (varStore_cache);
++      ot_font->h.release_advance_cache (advance_cache);
++      _hb_ot_zero_advances (count, first_advance, advance_stride); return;
++    }
+ 
+     for (unsigned int i = 0; i < count; i++)
+     {
+@@ -463,11 +490,25 @@
+   }
+ 
+   const auto &gvar = *ot_face->gvar;
++  if (_hb_ot_font_failed (font)) {
++    ot_font->h.release_advance_cache (advance_cache);
++    _hb_ot_zero_advances (count, first_advance, advance_stride); return;
++  }
+   if (gvar.has_data ())
+   {
+     const auto &glyf = *ot_face->glyf;
++    if (_hb_ot_font_failed (font)) {
++      ot_font->h.release_advance_cache (advance_cache);
++      _hb_ot_zero_advances (count, first_advance, advance_stride); return;
++    }
+     auto *scratch = glyf.acquire_scratch ();
+-    OT::hb_scalar_cache_t *gvar_cache = ot_font->draw.acquire_gvar_cache (gvar);
++    OT::hb_scalar_cache_t *gvar_cache = ot_font->draw.acquire_gvar_cache (gvar, font);
++    if (!scratch || _hb_ot_font_failed (font)) {
++      ot_font->draw.release_gvar_cache (gvar_cache);
++      if (scratch) glyf.release_scratch (scratch);
++      ot_font->h.release_advance_cache (advance_cache);
++      _hb_ot_zero_advances (count, first_advance, advance_stride); return;
++    }
+ 
+     for (unsigned int i = 0; i < count; i++)
+     {
+@@ -512,6 +553,7 @@
+   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
+   const hb_ot_face_t *ot_face = ot_font->ot_face;
+   const OT::vmtx_accelerator_t &vmtx = *ot_face->vmtx;
++  if (_hb_ot_font_failed (font)) { _hb_ot_zero_advances (count, first_advance, advance_stride); return; }
+ 
+   if (unlikely (!vmtx.has_data ()))
+   {
+@@ -547,10 +589,12 @@
+   /* has_nonzero_coords. */
+ 
+   ot_font->check_serial (font);
+-  hb_ot_font_advance_cache_t *advance_cache = ot_font->v.acquire_advance_cache ();
++  hb_ot_font_advance_cache_t *advance_cache = ot_font->v.acquire_advance_cache (font);
+   if (!advance_cache)
+   {
+-    // malloc failure. Just use the fallback non-variable path.
++    if (font->allocator.allocate) {
++      _hb_ot_zero_advances (count, first_advance, advance_stride); return;
++    }
+     goto fallback;
+   }
+ 
+@@ -559,7 +603,12 @@
+   if (VVAR.has_data ())
+   {
+     const OT::ItemVariationStore &varStore = &VVAR + VVAR.varStore;
+-    OT::hb_scalar_cache_t *varStore_cache = ot_font->v.acquire_varStore_cache (varStore);
++    OT::hb_scalar_cache_t *varStore_cache = ot_font->v.acquire_varStore_cache (varStore, font);
++    if (_hb_ot_font_failed (font)) {
++      ot_font->v.release_varStore_cache (varStore_cache);
++      ot_font->v.release_advance_cache (advance_cache);
++      _hb_ot_zero_advances (count, first_advance, advance_stride); return;
++    }
+ 
+     for (unsigned int i = 0; i < count; i++)
+     {
+@@ -583,11 +632,25 @@
+   }
+ 
+   const auto &gvar = *ot_face->gvar;
++  if (_hb_ot_font_failed (font)) {
++    ot_font->v.release_advance_cache (advance_cache);
++    _hb_ot_zero_advances (count, first_advance, advance_stride); return;
++  }
+   if (gvar.has_data ())
+   {
+     const auto &glyf = *ot_face->glyf;
++    if (_hb_ot_font_failed (font)) {
++      ot_font->v.release_advance_cache (advance_cache);
++      _hb_ot_zero_advances (count, first_advance, advance_stride); return;
++    }
+     auto *scratch = glyf.acquire_scratch ();
+-    OT::hb_scalar_cache_t *gvar_cache = ot_font->draw.acquire_gvar_cache (gvar);
++    OT::hb_scalar_cache_t *gvar_cache = ot_font->draw.acquire_gvar_cache (gvar, font);
++    if (!scratch || _hb_ot_font_failed (font)) {
++      ot_font->draw.release_gvar_cache (gvar_cache);
++      if (scratch) glyf.release_scratch (scratch);
++      ot_font->v.release_advance_cache (advance_cache);
++      _hb_ot_zero_advances (count, first_advance, advance_stride); return;
++    }
+ 
+     for (unsigned int i = 0; i < count; i++)
+     {
+@@ -635,6 +698,7 @@
+   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
+   const hb_ot_face_t *ot_face = ot_font->ot_face;
+ 
++  if (_hb_ot_font_failed (font)) return false;
+   /* First, set all the x values to half the advance width. */
+   font->get_glyph_h_advances (count,
+ 			      first_glyph, glyph_stride,
+@@ -650,10 +714,12 @@
+    * We allocate the cache, then have various code paths that use the cache.
+    * Each one is responsible to free it before returning.
+    */
+-  hb_ot_font_origin_cache_t *origin_cache = ot_font->v_origin.acquire_origin_cache ();
++  hb_ot_font_origin_cache_t *origin_cache = ot_font->v_origin.acquire_origin_cache (font);
++  if (font->allocator.allocate && !origin_cache) return false;
+ 
+   /* If there is VORG, always use it. It uses VVAR for variations if necessary. */
+   const OT::VORG &VORG = *ot_face->VORG;
++  if (_hb_ot_font_failed (font)) { ot_font->v_origin.release_origin_cache (origin_cache); return false; }
+   if (origin_cache && VORG.has_data ())
+   {
+ #ifndef HB_NO_VAR
+@@ -683,7 +749,11 @@
+     {
+       const OT::VVAR &VVAR = *ot_face->vmtx->var_table;
+       const auto &varStore = &VVAR + VVAR.varStore;
+-      auto *varStore_cache = ot_font->v_origin.acquire_varStore_cache (varStore);
++      auto *varStore_cache = ot_font->v_origin.acquire_varStore_cache (varStore, font);
++      if (_hb_ot_font_failed (font)) {
++        ot_font->v_origin.release_varStore_cache (varStore_cache);
++        ot_font->v_origin.release_origin_cache (origin_cache); return false;
++      }
+       for (unsigned i = 0; i < count; i++)
+       {
+ 	hb_position_t origin;
+@@ -715,12 +785,18 @@
+    * we use the top phantom point, deduced from vmtx,glyf[,gvar]. */
+   const auto &vmtx = *ot_face->vmtx;
+   const auto &glyf = *ot_face->glyf;
++  if (_hb_ot_font_failed (font)) { ot_font->v_origin.release_origin_cache (origin_cache); return false; }
+   if (origin_cache && vmtx.has_data() && glyf.has_data ())
+   {
+     auto *scratch = glyf.acquire_scratch ();
+     OT::hb_scalar_cache_t *gvar_cache = font->has_nonzero_coords ?
+-					ot_font->draw.acquire_gvar_cache (*ot_face->gvar) :
+-					nullptr;
++					ot_font->draw.acquire_gvar_cache (*ot_face->gvar, font) :
++                                        nullptr;
++    if (!scratch || _hb_ot_font_failed (font)) {
++      ot_font->draw.release_gvar_cache (gvar_cache);
++      if (scratch) glyf.release_scratch (scratch);
++      ot_font->v_origin.release_origin_cache (origin_cache); return false;
++    }
+ 
+     for (unsigned i = 0; i < count; i++)
+     {
+@@ -781,7 +857,7 @@
+   }
+ 
+   ot_font->v_origin.release_origin_cache (origin_cache);
+-  return true;
++  return !_hb_ot_font_failed (font);
+ }
+ #endif
+ 
+@@ -806,6 +882,7 @@
+   if (ot_face->VARC->get_extents (font, glyph, extents)) return true;
+ #endif
+   if (ot_face->glyf->get_extents (font, glyph, extents)) return true;
++  if (_hb_ot_font_failed (font)) return false;
+ #ifndef HB_NO_OT_FONT_CFF
+   if (ot_face->cff2->get_extents (font, glyph, extents)) return true;
+   if (ot_face->cff1->get_extents (font, glyph, extents)) return true;
+@@ -886,17 +963,21 @@
+   bool ret = false;
+ 
+   OT::hb_scalar_cache_t *gvar_cache = nullptr;
++  if (_hb_ot_font_failed (font)) goto done;
+   if (font->num_coords)
+   {
+     ot_font->check_serial (font);
+-    gvar_cache = ot_font->draw.acquire_gvar_cache (*ot_font->ot_face->gvar);
++    gvar_cache = ot_font->draw.acquire_gvar_cache (*ot_font->ot_face->gvar, font);
++    if (_hb_ot_font_failed (font)) goto done;
+   }
+ 
+ #ifndef HB_NO_VAR_COMPOSITES
+   if (font->face->table.VARC->get_path (font, glyph, draw_session)) { ret = true; goto done; }
++  if (_hb_ot_font_failed (font)) goto done;
+ #endif
+   // Keep the following in synch with VARC::get_path_at()
+   if (font->face->table.glyf->get_path (font, glyph, draw_session, gvar_cache)) { ret = true; goto done; }
++  if (_hb_ot_font_failed (font)) goto done;
+ 
+ #ifndef HB_NO_CFF
+   if (font->face->table.cff2->get_path (font, glyph, draw_session)) { ret = true; goto done; }

@@ -1,0 +1,217 @@
+diff --git a/cmeta/include/cmeta/interface.h b/cmeta/include/cmeta/interface.h
+index b35e52c4..3d235a02 100644
+--- a/cmeta/include/cmeta/interface.h
++++ b/cmeta/include/cmeta/interface.h
+@@ -385,7 +385,7 @@ cmeta_interface_desc_has_owning_method(const cmeta_interface_desc *desc) {
+         return value; \
+     } \
+     CMETA_LOCAL constexpr I##_vtable NAME##_vtable = NAME##_make_vtable(); \
+-    static I NAME##_as_##I(void *self) { return I##_bind(self, &NAME##_vtable); } \
++    CMETA_LOCAL I NAME##_as_##I(void *self) { return I##_bind(self, &NAME##_vtable); } \
+     typedef int NAME##_implements_anchor_t
+ #else
+ #define CMETA_IMPLEMENTS(I, NAME, CAPS, ...) \
+@@ -394,7 +394,7 @@ cmeta_interface_desc_has_owning_method(const cmeta_interface_desc *desc) {
+         .capabilities = CMETA_IFACE_U64_CAST(CAPS), \
+         __VA_ARGS__ \
+     }; \
+-    static I NAME##_as_##I(void *self) { return I##_bind(self, &NAME##_vtable); } \
++    CMETA_LOCAL I NAME##_as_##I(void *self) { return I##_bind(self, &NAME##_vtable); } \
+     typedef int NAME##_implements_anchor_t
+ #endif
+ 
+diff --git a/cmeta/src/data.c b/cmeta/src/data.c
+index 652ee850..cc5edcd6 100644
+--- a/cmeta/src/data.c
++++ b/cmeta/src/data.c
+@@ -1,4 +1,4 @@
+-#if !defined(_MSC_VER) && !defined(_POSIX_C_SOURCE)
++#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+   #define _POSIX_C_SOURCE 200112L
+ #endif
+ 
+@@ -8,7 +8,7 @@
+ #include <stddef.h>
+ #include <stdlib.h>
+ #include <string.h>
+-#if defined(_MSC_VER)
++#if defined(_WIN32)
+   #include <malloc.h>
+ #endif
+ 
+@@ -2335,7 +2335,7 @@ cmeta_status cmeta_data_temp_open(const cmeta_data_desc *desc, size_t max_bytes,
+   } else {
+     if (extent > SIZE_MAX - (alignment - 1u)) return CMETA_CAPACITY_EXCEEDED;
+     padded = (extent + alignment - 1u) & ~(alignment - 1u);
+-#if defined(_MSC_VER)
++#if defined(_WIN32)
+     storage = _aligned_malloc(padded, alignment);
+ #elif defined(__wasm__)
+     /* A Wasm C11 libc need not expose POSIX. padded is an alignment multiple,
+@@ -2350,7 +2350,7 @@ cmeta_status cmeta_data_temp_open(const cmeta_data_desc *desc, size_t max_bytes,
+   memset(storage, 0, padded);
+   status = cmeta_data_temp_init(desc, storage, &lifecycle);
+   if (status != CMETA_OK) {
+-#if defined(_MSC_VER)
++#if defined(_WIN32)
+     if (alignment > CMETA_ALIGNOF(cmeta_capture_storage)) _aligned_free(storage);
+     else free(storage);
+ #else
+@@ -2369,7 +2369,7 @@ cmeta_status cmeta_data_temp_open(const cmeta_data_desc *desc, size_t max_bytes,
+ void cmeta_data_temp_close(cmeta_data_temp *temp) {
+   if (temp == NULL || temp->storage == NULL) return;
+   if (temp->data != NULL) (void)cmeta_data_value_restore_zero(temp->data, temp->storage);
+-#if defined(_MSC_VER)
++#if defined(_WIN32)
+   if (temp->alignment > CMETA_ALIGNOF(cmeta_capture_storage)) _aligned_free(temp->storage);
+   else free(temp->storage);
+ #else
+diff --git a/cmeta/tests/cmeta_data_reflect_cases.h b/cmeta/tests/cmeta_data_reflect_cases.h
+index c76787be..1edf45a8 100644
+--- a/cmeta/tests/cmeta_data_reflect_cases.h
++++ b/cmeta/tests/cmeta_data_reflect_cases.h
+@@ -1,6 +1,8 @@
+ #include "cmeta_data_reflect_fixture.h"
+ #include <cmeta/object.h>
+ #include <cmeta/fingerprint.h>
++#include <stdint.h>
++#include <string.h>
+ 
+ suite("CMeta data reflection of existing native records") {
+     it("keeps partial views outside semantic lifecycle without changing objects") {
+@@ -210,3 +212,37 @@ suite("CMeta data reflection of existing native records") {
+         check_true(cmeta_data_desc_equal(local, peer));
+     }
+ }
++
++
++suite("CMeta temporary storage alignment") {
++    static cmeta_data_temp temp;
++    before_each() { memset(&temp, 0, sizeof(temp)); }
++    after_each() { cmeta_data_temp_close(&temp); }
++
++    it("allocates over-aligned semantic zero and releases its owning handle") {
++        const cmeta_data_desc *data = cmeta_reflected_data(NativeAlignedTemp);
++        check_equal(cmeta_data_temp_open(data, sizeof(NativeAlignedTemp), &temp), CMETA_OK);
++        check_not_null(temp.storage);
++        check_equal((uintptr_t)temp.storage % CMETA_ALIGNOF(NativeAlignedTemp), (uintptr_t)0);
++        check_equal(temp.extent, sizeof(NativeAlignedTemp));
++        check_equal(((NativeAlignedTemp *)temp.storage)->value, 0);
++        ((NativeAlignedTemp *)temp.storage)->value = 42;
++        cmeta_data_temp_close(&temp);
++        check_null(temp.storage);
++        check_null(temp.data);
++        check_equal(temp.extent, (size_t)0);
++    }
++    it("rejects an over-aligned value above its explicit byte limit") {
++        check_equal(cmeta_data_temp_open(cmeta_reflected_data(NativeAlignedTemp),
++            sizeof(NativeAlignedTemp) - 1u, &temp), CMETA_CAPACITY_EXCEEDED);
++        check_null(temp.storage);
++        check_null(temp.data);
++    }
++    it("keeps ordinary scalar temporaries on their matching release path") {
++        check_equal(cmeta_data_temp_open(&cmeta_data_int, sizeof(int), &temp), CMETA_OK);
++        check_equal(*(int *)temp.storage, 0);
++        *(int *)temp.storage = 7;
++        cmeta_data_temp_close(&temp);
++        check_null(temp.storage);
++    }
++}
+diff --git a/cmeta/tests/cmeta_data_reflect_fixture.h b/cmeta/tests/cmeta_data_reflect_fixture.h
+index fd9152e3..ec70a598 100644
+--- a/cmeta/tests/cmeta_data_reflect_fixture.h
++++ b/cmeta/tests/cmeta_data_reflect_fixture.h
+@@ -17,6 +17,17 @@ cmeta_reflect_value(NativeRecord, "test.native.Record",
+     cmeta_field(float, weight)
+ );
+ 
++typedef struct NativeAlignedTemp {
++#ifdef __cplusplus
++    alignas(64) int value;
++#else
++    _Alignas(64) int value;
++#endif
++} NativeAlignedTemp;
++cmeta_reflect_value(NativeAlignedTemp, "test.native.AlignedTemp",
++    cmeta_field(int, value)
++);
++
+ /* A distinct semantic integer descriptor demonstrates that explicit field
+  * semantics survive even when native storage is an ordinary builtin type. */
+ static const cmeta_data_integer_shape native_identifier_shape = {32u};
+diff --git a/concurrency/include/salts/atomic.h b/concurrency/include/salts/atomic.h
+index 70bcd006..47a1f353 100644
+--- a/concurrency/include/salts/atomic.h
++++ b/concurrency/include/salts/atomic.h
+@@ -51,35 +51,44 @@ static inline bool cmeta_atomic_cas_orders_valid(
+  * This is a direct C11 atomic wrapper, not a Reflection/type-metadata facility.
+  * Storage must never be copied while live. Callers supply every memory order.
+  */
++/* A typed declaration generates the complete facade; consumers may use only
++ * part of it. Mark optional helpers at their declaration, without weakening
++ * diagnostics for consumer functions or changing their linkage. */
++#if defined(__GNUC__) || defined(__clang__)
++#define SALTS_ATOMIC_INLINE_ static inline __attribute__((unused))
++#else
++#define SALTS_ATOMIC_INLINE_ static inline
++#endif
++
+ #define SALTS_ATOMIC_TYPE(name_, type_) \
+     typedef struct name_ { _Atomic(type_) value; } name_; \
+-    static inline int name_##_init(name_ *p, type_ value) { \
++    SALTS_ATOMIC_INLINE_ int name_##_init(name_ *p, type_ value) { \
+         if (p == NULL) return SALTS_EINVAL; \
+         atomic_init(&p->value, value); \
+         return SALTS_OK; \
+     } \
+-    static inline int name_##_load( \
++    SALTS_ATOMIC_INLINE_ int name_##_load( \
+         const name_ *p, memory_order order, type_ *out) { \
+         if (p == NULL || out == NULL || \
+             !cmeta_atomic_load_order_valid(order)) return SALTS_EINVAL; \
+         *out = atomic_load_explicit(&p->value, order); \
+         return SALTS_OK; \
+     } \
+-    static inline int name_##_store( \
++    SALTS_ATOMIC_INLINE_ int name_##_store( \
+         name_ *p, type_ value, memory_order order) { \
+         if (p == NULL || !cmeta_atomic_store_order_valid(order)) \
+             return SALTS_EINVAL; \
+         atomic_store_explicit(&p->value, value, order); \
+         return SALTS_OK; \
+     } \
+-    static inline int name_##_exchange( \
++    SALTS_ATOMIC_INLINE_ int name_##_exchange( \
+         name_ *p, type_ value, memory_order order, type_ *out) { \
+         if (p == NULL || out == NULL || !cmeta_atomic_order_valid(order)) \
+             return SALTS_EINVAL; \
+         *out = atomic_exchange_explicit(&p->value, value, order); \
+         return SALTS_OK; \
+     } \
+-    static inline int name_##_compare_exchange( \
++    SALTS_ATOMIC_INLINE_ int name_##_compare_exchange( \
+         name_ *p, type_ *expected, type_ desired, \
+         memory_order success, memory_order failure, bool *exchanged) { \
+         if (p == NULL || expected == NULL || exchanged == NULL || \
+@@ -89,7 +98,7 @@ static inline bool cmeta_atomic_cas_orders_valid(
+             &p->value, expected, desired, success, failure); \
+         return SALTS_OK; \
+     } \
+-    static inline int name_##_is_lock_free(const name_ *p, bool *out) { \
++    SALTS_ATOMIC_INLINE_ int name_##_is_lock_free(const name_ *p, bool *out) { \
+         if (p == NULL || out == NULL) return SALTS_EINVAL; \
+         *out = atomic_is_lock_free(&p->value); \
+         return SALTS_OK; \
+diff --git a/tinytest/include/tinytest.h b/tinytest/include/tinytest.h
+index aca2d296..5767ebb2 100644
+--- a/tinytest/include/tinytest.h
++++ b/tinytest/include/tinytest.h
+@@ -138,7 +138,7 @@ extern "C" {
+       static TTEST_CAT2(ttest_ctor_struct_, fn) TTEST_CAT2(ttest_ctor_obj_, fn);                   \
+     }                                                                                              \
+     static void fn(void)
+-#elif defined(_WIN32) && defined(__clang__)
++#elif defined(_WIN32) && defined(_MSC_VER) && defined(__clang__)
+   /*
+    * Windows C has no language-level global constructor. Use the documented
+    * post-compiler initializer slot instead of impersonating compiler-owned

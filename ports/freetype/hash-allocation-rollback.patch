@@ -1,0 +1,24 @@
+--- a/src/base/fthash.c
++++ b/src/base/fthash.c
+@@ -143,7 +143,12 @@
+     hash->limit  = hash->size / 3;
+ 
+     if ( FT_NEW_ARRAY( hash->table, hash->size ) )
++    {
++      hash->table = obp;
++      hash->size  = sz;
++      hash->limit = sz / 3;
+       goto Exit;
++    }
+ 
+     for ( i = 0, bp = obp; i < sz; i++, bp++ )
+     {
+@@ -211,7 +216,7 @@
+   ft_hash_str_free( FT_Hash    hash,
+                     FT_Memory  memory )
+   {
+-    if ( hash )
++    if ( hash && hash->table )
+     {
+       FT_UInt       sz = hash->size;
+       FT_Hashnode*  bp = hash->table;

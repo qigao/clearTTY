@@ -1,0 +1,22 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Salts CONFIG REQUIRED)
+find_dependency(base64 CONFIG REQUIRED)
+find_dependency(JPEG REQUIRED)
+find_dependency(Freetype REQUIRED)
+find_dependency(Iconv 1.19 REQUIRED)
+find_dependency(ZLIB CONFIG REQUIRED)
+find_dependency(iniparser 4.3.2 EXACT CONFIG REQUIRED)
+find_dependency(BZip2 1.0.8 REQUIRED)
+find_dependency(PNG CONFIG REQUIRED)
+find_dependency(harfbuzz CONFIG REQUIRED)
+find_dependency(expat 2.9.0 CONFIG REQUIRED)
+find_dependency(unofficial-tre 0.9.0 CONFIG REQUIRED)
+if(WIN32)
+  find_dependency(glad CONFIG REQUIRED)
+  find_dependency(cleartty-conpty CONFIG REQUIRED)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/ClearTTYTargets.cmake")
+
+check_required_components(ClearTTY)

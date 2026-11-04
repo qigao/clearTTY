@@ -1,0 +1,15 @@
+--- a/src/truetype/ttgxvar.c
++++ b/src/truetype/ttgxvar.c
+@@ -2428,7 +2428,12 @@
+                                  next_name_size;
+ 
+       if ( FT_ALLOC( mmvar, ttface->blend->mmvar_len ) )
++      {
++        /* No blend-owned members have been admitted yet.  Roll back the
++         * published shell before face cleanup can observe a missing mmvar. */
++        FT_FREE( ttface->blend );
+         goto Exit;
++      }
+       ttface->blend->mmvar = mmvar;
+ 
+       /* set up pointers and offsets into the `mmvar' array; */

@@ -1,0 +1,12 @@
+F1=split_horizontal
+F2=split_vertical
+F3=search
+F4=command_palette
+F5=new_tab
+F6=close_tab
+F7=next_tab
+F8=previous_tab
+F9=next_pane
+F10=previous_pane
+F11=close_pane
+F12=reload_config

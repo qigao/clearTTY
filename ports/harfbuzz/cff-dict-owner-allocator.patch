@@ -1,0 +1,236 @@
+--- a/src/hb-cff-interp-common.hh
++++ b/src/hb-cff-interp-common.hh
+@@ -513,6 +513,11 @@
+ template <typename VAL>
+ struct parsed_values_t
+ {
++  /* Nested vectors borrow the external Face, never this relocatable record. */
++  static constexpr bool realloc_move = true;
++  bool in_error () const { return values.in_error (); }
++  void bind_storage_allocator (const hb_face_allocator_t *allocator)
++  { values.bind_storage_allocator (allocator); }
+   void init ()
+   {
+     opStart = 0;
+@@ -528,6 +533,7 @@
+   void add_op (op_code_t op, const byte_str_ref_t& str_ref = byte_str_ref_t (), const VAL &v = VAL ())
+   {
+     VAL *val = values.push (v);
++    if (unlikely (values.in_error ())) return;
+     val->op = op;
+     auto arr = str_ref.sub_array (opStart, str_ref.get_offset () - opStart);
+     val->ptr = arr.arrayZ;
+--- a/src/hb-ot-cff1-table.hh
++++ b/src/hb-ot-cff1-table.hh
+@@ -851,6 +851,7 @@
+     if (unlikely (env.in_error ())) return;
+ 
+     dictval.add_op (op, env.str_ref, val);
++    if (unlikely (dictval.in_error ())) env.set_error ();
+   }
+ };
+ 
+@@ -896,6 +897,7 @@
+     if (unlikely (env.in_error ())) return;
+ 
+     dictval.add_op (op, env.str_ref);
++    if (unlikely (dictval.in_error ())) env.set_error ();
+   }
+ };
+ 
+@@ -958,6 +960,7 @@
+     if (unlikely (env.in_error ())) return;
+ 
+     dictval.add_op (op, env.str_ref, val);
++    if (unlikely (dictval.in_error ())) env.set_error ();
+   }
+ };
+ 
+@@ -1000,6 +1003,7 @@
+     if (unlikely (env.in_error ())) return;
+ 
+     dictval.add_op (op, env.str_ref);
++    if (unlikely (dictval.in_error ())) env.set_error ();
+   }
+ };
+ 
+@@ -1065,7 +1069,12 @@
+ 
+     accelerator_templ_t (hb_face_t *face)
+     {
+-      if (!face) return;
++      if (!face || face->allocation_failed.get_acquire ()) return;
++      if (face->allocator.allocate) {
++        topDict.bind_storage_allocator (&face->allocator);
++        fontDicts.bind_relocatable_storage_allocator (&face->allocator);
++        privateDicts.bind_relocatable_storage_allocator (&face->allocator);
++      }
+ 
+       topDict.init ();
+       fontDicts.init ();
+@@ -1155,8 +1164,12 @@
+ 
+       if (unlikely (!privateDicts.resize (fdCount)))
+         goto fail;
+-      for (unsigned int i = 0; i < fdCount; i++)
+-	privateDicts[i].init ();
++      for (unsigned int i = 0; i < fdCount; i++) {
++        privateDicts[i].init ();
++        if (face->allocator.allocate)
++          privateDicts[i].bind_storage_allocator (&face->allocator);
++      }
++      if (is_CID () && !fontDicts.resize (fdCount)) goto fail;
+ 
+       // parse CID font dicts and gather private dicts
+       if (is_CID ())
+@@ -1169,10 +1182,10 @@
+ 	  cff1_font_dict_values_t *font;
+ 	  cff1_top_dict_interp_env_t env (fontDictStr);
+ 	  cff1_font_dict_interpreter_t font_interp (env);
+-	  font = fontDicts.push ();
+-	  if (unlikely (fontDicts.in_error ()))   goto fail;
+-
++	  font = &fontDicts[i];
+ 	  font->init ();
++          if (face->allocator.allocate)
++            font->bind_storage_allocator (&face->allocator);
+ 	  if (unlikely (!font_interp.interpret (*font)))   goto fail;
+ 	  PRIVDICTVAL *priv = &privateDicts[i];
+ 	  const hb_ubytes_t privDictStr = StructAtOffsetOrNull<UnsizedByteStr> (cff, font->privateDictInfo.offset, sc, font->privateDictInfo.size).as_ubytes (font->privateDictInfo.size);
+@@ -1206,6 +1219,12 @@
+       return;
+ 
+       fail:
++        {
++          bool failed = topDict.in_error () || fontDicts.in_error () || privateDicts.in_error ();
++          for (const auto &dict : fontDicts) failed |= dict.in_error ();
++          for (const auto &dict : privateDicts) failed |= dict.in_error ();
++          if (failed) face->allocation_failed.set_release (1);
++        }
+         _fini ();
+     }
+     ~accelerator_templ_t () { _fini (); }
+--- a/src/hb-ot-cff2-table.hh
++++ b/src/hb-ot-cff2-table.hh
+@@ -162,6 +162,7 @@
+ 	  dict_val_t val;
+ 	  val.init ();
+ 	  dictval.add_op (op, env.str_ref);
++    if (unlikely (dictval.in_error ())) env.set_error ();
+ 	  env.clear_args ();
+ 	}
+ 	break;
+@@ -184,6 +185,7 @@
+     if (unlikely (env.in_error ())) return;
+ 
+     dictval.add_op (op, env.str_ref);
++    if (unlikely (dictval.in_error ())) env.set_error ();
+   }
+ 
+   typedef top_dict_opset_t<> SUPER;
+@@ -221,6 +223,7 @@
+     if (unlikely (env.in_error ())) return;
+ 
+     dictval.add_op (op, env.str_ref);
++    if (unlikely (dictval.in_error ())) env.set_error ();
+   }
+ 
+   private:
+@@ -313,6 +316,7 @@
+     if (unlikely (env.in_error ())) return;
+ 
+     dictval.add_op (op, env.str_ref, val);
++    if (unlikely (dictval.in_error ())) env.set_error ();
+   }
+ };
+ 
+@@ -355,6 +359,7 @@
+     if (unlikely (env.in_error ())) return;
+ 
+     dictval.add_op (op, env.str_ref);
++    if (unlikely (dictval.in_error ())) env.set_error ();
+   }
+ 
+   private:
+@@ -397,7 +402,12 @@
+ 
+     accelerator_templ_t (hb_face_t *face)
+     {
+-      if (!face) return;
++      if (!face || face->allocation_failed.get_acquire ()) return;
++      if (face->allocator.allocate) {
++        topDict.bind_storage_allocator (&face->allocator);
++        fontDicts.bind_relocatable_storage_allocator (&face->allocator);
++        privateDicts.bind_relocatable_storage_allocator (&face->allocator);
++      }
+ 
+       topDict.init ();
+       fontDicts.init ();
+@@ -440,8 +450,13 @@
+         goto fail;
+ 
+       fdCount = fdArray->count;
+-      if (!privateDicts.resize (fdCount))
+-        goto fail;
++      if (!privateDicts.resize (fdCount)) goto fail;
++      if (!fontDicts.resize (fdCount)) goto fail;
++      for (unsigned int i = 0; i < fdCount; i++) {
++        privateDicts[i].init ();
++        if (face->allocator.allocate)
++          privateDicts[i].bind_storage_allocator (&face->allocator);
++      }
+ 
+       /* parse font dicts and gather private dicts */
+       for (unsigned int i = 0; i < fdCount; i++)
+@@ -452,9 +467,10 @@
+ 	cff2_font_dict_values_t  *font;
+ 	num_interp_env_t env (fontDictStr);
+ 	cff2_font_dict_interpreter_t font_interp (env);
+-	font = fontDicts.push ();
+-	if (unlikely (font == &Crap (cff2_font_dict_values_t))) goto fail;
++	font = &fontDicts[i];
+ 	font->init ();
++        if (face->allocator.allocate)
++          font->bind_storage_allocator (&face->allocator);
+ 	if (unlikely (!font_interp.interpret (*font))) goto fail;
+ 
+ 	const hb_ubytes_t privDictStr = StructAtOffsetOrNull<UnsizedByteStr> (cff2, font->privateDictInfo.offset, sc, font->privateDictInfo.size).as_ubytes (font->privateDictInfo.size);
+@@ -471,6 +487,12 @@
+       return;
+ 
+       fail:
++        {
++          bool failed = topDict.in_error () || fontDicts.in_error () || privateDicts.in_error ();
++          for (const auto &dict : fontDicts) failed |= dict.in_error ();
++          for (const auto &dict : privateDicts) failed |= dict.in_error ();
++          if (failed) face->allocation_failed.set_release (1);
++        }
+         _fini ();
+     }
+     ~accelerator_templ_t () { _fini (); }
+--- a/src/hb-ot-font.cc
++++ b/src/hb-ot-font.cc
+@@ -886,6 +886,7 @@
+ {
+   const hb_ot_font_t *ot_font = (const hb_ot_font_t *) font_data;
+   const hb_ot_face_t *ot_face = ot_font->ot_face;
++  if (_hb_ot_font_failed (font)) return false;
+ 
+ #if !defined(HB_NO_OT_FONT_BITMAP) && !defined(HB_NO_COLOR)
+   if (ot_face->sbix->get_extents (font, glyph, extents)) return true;
+@@ -901,6 +902,7 @@
+   if (_hb_ot_font_failed (font)) return false;
+ #ifndef HB_NO_OT_FONT_CFF
+   if (ot_face->cff2->get_extents (font, glyph, extents)) return true;
++  if (_hb_ot_font_failed (font)) return false;
+   if (ot_face->cff1->get_extents (font, glyph, extents)) return true;
+ #endif
+ 
+@@ -997,6 +999,7 @@
+ 
+ #ifndef HB_NO_CFF
+   if (font->face->table.cff2->get_path (font, glyph, draw_session)) { ret = true; goto done; }
++  if (_hb_ot_font_failed (font)) goto done;
+   if (font->face->table.cff1->get_path (font, glyph, draw_session)) { ret = true; goto done; }
+ #endif
+ 

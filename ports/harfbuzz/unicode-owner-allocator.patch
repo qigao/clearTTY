@@ -1,0 +1,183 @@
+--- a/src/hb-unicode.hh
++++ b/src/hb-unicode.hh
+@@ -449,6 +449,12 @@
+ 
+ 
+ extern "C" HB_INTERNAL hb_unicode_funcs_t *hb_ucd_get_unicode_funcs ();
++/* Private construction: NULL on refusal; copied prefix descriptor outlives
++ * retained Unicode refs/children independently of their creating buffer. */
++HB_INTERNAL hb_unicode_funcs_t *
++_hb_unicode_funcs_create_with_allocator (hb_unicode_funcs_t *parent, const hb_face_allocator_t *allocator);
++HB_INTERNAL hb_unicode_funcs_t *
++_hb_ucd_unicode_funcs_create_with_allocator (const hb_face_allocator_t *allocator);
+ 
+ 
+ #endif /* HB_UNICODE_HH */
+--- a/src/hb-unicode.cc
++++ b/src/hb-unicode.cc
+@@ -31,6 +31,7 @@
+ #include "hb.hh"
+ 
+ #include "hb-unicode.hh"
++#include "hb-face-memory.hh"
+ 
+ 
+ /**
+@@ -181,10 +182,18 @@
+ hb_unicode_funcs_t *
+ hb_unicode_funcs_create (hb_unicode_funcs_t *parent)
+ {
+-  hb_unicode_funcs_t *ufuncs;
+-
+-  if (!(ufuncs = hb_object_create<hb_unicode_funcs_t> ()))
+-    return hb_unicode_funcs_get_empty ();
++  auto *ufuncs = _hb_unicode_funcs_create_with_allocator (parent, nullptr);
++  return ufuncs ? ufuncs : hb_unicode_funcs_get_empty ();
++}
++
++hb_unicode_funcs_t *
++_hb_unicode_funcs_create_with_allocator (hb_unicode_funcs_t *parent, const hb_face_allocator_t *allocator)
++{
++  auto *storage = _hb_face_storage_allocate (allocator, sizeof (hb_unicode_funcs_t));
++  if (!storage) return nullptr;
++  auto *ufuncs = new (storage) hb_unicode_funcs_t ();
++  hb_object_init (ufuncs);
++  hb_object_trace (ufuncs, HB_FUNC);
+ 
+   if (!parent)
+     parent = hb_unicode_funcs_get_empty ();
+@@ -268,7 +277,7 @@
+ 
+   hb_unicode_funcs_destroy (ufuncs->parent);
+ 
+-  hb_free (ufuncs);
++  _hb_face_storage_free (ufuncs);
+ }
+ 
+ /**
+--- a/src/hb-ucd.cc
++++ b/src/hb-ucd.cc
+@@ -219,22 +219,32 @@
+ }
+ 
+ 
++hb_unicode_funcs_t *
++_hb_ucd_unicode_funcs_create_with_allocator (const hb_face_allocator_t *allocator)
++{
++#ifdef HB_NO_UCD
++  return nullptr;
++#else
++  auto *funcs = _hb_unicode_funcs_create_with_allocator (nullptr, allocator);
++  if (!funcs) return nullptr;
++  hb_unicode_funcs_set_combining_class_func (funcs, hb_ucd_combining_class, nullptr, nullptr);
++  hb_unicode_funcs_set_general_category_func (funcs, hb_ucd_general_category, nullptr, nullptr);
++  hb_unicode_funcs_set_mirroring_func (funcs, hb_ucd_mirroring, nullptr, nullptr);
++  hb_unicode_funcs_set_script_func (funcs, hb_ucd_script, nullptr, nullptr);
++  hb_unicode_funcs_set_compose_func (funcs, hb_ucd_compose, nullptr, nullptr);
++  hb_unicode_funcs_set_decompose_func (funcs, hb_ucd_decompose, nullptr, nullptr);
++  hb_unicode_funcs_make_immutable (funcs);
++  return funcs;
++#endif
++}
++
+ static void free_static_ucd_funcs ();
+ 
+ static struct hb_ucd_unicode_funcs_lazy_loader_t : hb_unicode_funcs_lazy_loader_t<hb_ucd_unicode_funcs_lazy_loader_t>
+ {
+   static hb_unicode_funcs_t *create ()
+   {
+-    hb_unicode_funcs_t *funcs = hb_unicode_funcs_create (nullptr);
+-
+-    hb_unicode_funcs_set_combining_class_func (funcs, hb_ucd_combining_class, nullptr, nullptr);
+-    hb_unicode_funcs_set_general_category_func (funcs, hb_ucd_general_category, nullptr, nullptr);
+-    hb_unicode_funcs_set_mirroring_func (funcs, hb_ucd_mirroring, nullptr, nullptr);
+-    hb_unicode_funcs_set_script_func (funcs, hb_ucd_script, nullptr, nullptr);
+-    hb_unicode_funcs_set_compose_func (funcs, hb_ucd_compose, nullptr, nullptr);
+-    hb_unicode_funcs_set_decompose_func (funcs, hb_ucd_decompose, nullptr, nullptr);
+-
+-    hb_unicode_funcs_make_immutable (funcs);
++    hb_unicode_funcs_t *funcs = _hb_ucd_unicode_funcs_create_with_allocator (nullptr);
+ 
+     hb_atexit (free_static_ucd_funcs);
+ 
+--- a/src/hb-buffer.hh
++++ b/src/hb-buffer.hh
+@@ -74,7 +74,8 @@
+    * Information about how the text in the buffer should be treated.
+    */
+ 
+-  hb_unicode_funcs_t *unicode; /* Unicode functions */
++  hb_unicode_funcs_t *unicode; /* Current Unicode functions. */
++  hb_unicode_funcs_t *default_unicode; /* Selected buffer-owned reset default. */
+   hb_buffer_flags_t flags; /* BOT / EOT / etc. */
+   hb_buffer_cluster_level_t cluster_level;
+   hb_codepoint_t replacement; /* U+FFFD or something else. */
+--- a/src/hb-buffer.cc
++++ b/src/hb-buffer.cc
+@@ -319,7 +319,7 @@
+ hb_buffer_t::reset ()
+ {
+   hb_unicode_funcs_destroy (unicode);
+-  unicode = hb_unicode_funcs_reference (hb_unicode_funcs_get_default ());
++  unicode = hb_unicode_funcs_reference (default_unicode ? default_unicode : hb_unicode_funcs_get_default ());
+   flags = HB_BUFFER_FLAG_DEFAULT;
+   cluster_level = HB_BUFFER_CLUSTER_LEVEL_DEFAULT;
+   replacement = HB_BUFFER_REPLACEMENT_CODEPOINT_DEFAULT;
+@@ -755,6 +755,7 @@
+   HB_OBJECT_HEADER_STATIC,
+ 
+   const_cast<hb_unicode_funcs_t *> (&_hb_Null_hb_unicode_funcs_t),
++  nullptr, /* default_unicode */
+   HB_BUFFER_FLAG_DEFAULT,
+   HB_BUFFER_CLUSTER_LEVEL_DEFAULT,
+   HB_BUFFER_REPLACEMENT_CODEPOINT_DEFAULT,
+@@ -817,6 +818,9 @@
+   auto *buffer = new (storage) hb_buffer_t ();
+   hb_object_init (buffer);
+   buffer->allocator = *allocator;
++  const hb_face_allocator_t unicode_allocator = {allocator->context, allocator->allocate, allocator->deallocate};
++  buffer->default_unicode = _hb_ucd_unicode_funcs_create_with_allocator (&unicode_allocator);
++  if (!buffer->default_unicode) { hb_buffer_destroy (buffer); return nullptr; }
+   buffer->max_len = HB_BUFFER_MAX_LEN_DEFAULT;
+   buffer->max_ops = HB_BUFFER_MAX_OPS_DEFAULT;
+   buffer->reset ();
+@@ -914,6 +918,7 @@
+   if (!hb_object_destroy (buffer)) return;
+ 
+   hb_unicode_funcs_destroy (buffer->unicode);
++  hb_unicode_funcs_destroy (buffer->default_unicode);
+ 
+   if (buffer->allocator.allocate) {
+     hb_buffer_storage_free (buffer->info);
+@@ -1055,7 +1060,7 @@
+     return;
+ 
+   if (!unicode_funcs)
+-    unicode_funcs = hb_unicode_funcs_get_default ();
++    unicode_funcs = buffer->default_unicode ? buffer->default_unicode : hb_unicode_funcs_get_default ();
+ 
+   hb_unicode_funcs_reference (unicode_funcs);
+   hb_unicode_funcs_destroy (buffer->unicode);
+--- a/src/hb-buffer.h
++++ b/src/hb-buffer.h
+@@ -252,11 +252,15 @@
+ HB_EXTERN hb_buffer_t *
+ hb_buffer_create (void);
+ 
+-/* ClearTTY local extension: required copied descriptor for the buffer object
+- * and info/position storage only. Callback context/code survives all references.
+- * NULL on invalid descriptor/refusal; no empty-buffer/default heap substitution.
+- * Refusal is terminal until destroy, including reset/clear. Optional user-data,
+- * Unicode/face/shape-plan caches and other shaper scratch are separate owners. */
++/* ClearTTY local extension: required copied descriptor for buffer object,
++ * info/position storage and its admitted immutable built-in UCD default carrier.
++ * Context/code survives all buffer/Unicode refs and derived Unicode children,
++ * including refs surviving the creating buffer. Reset/NULL provider uses that
++ * retained default without allocating. Similar buffers retain current provider
++ * and own their reset default. NULL on invalid descriptor/refusal/missing UCD;
++ * no empty-provider/default-heap substitution. Refusal is terminal until destroy,
++ * including reset/clear. Optional generic user-data, supplied custom Unicode,
++ * Face/shape-plan caches and other shaper work remain separate owners. */
+ typedef struct hb_buffer_allocator_t {
+   void *context;
+   void *(*allocate) (void *context, size_t bytes);

@@ -1,0 +1,34 @@
+# Explicit keyboard table. This file replaces the built-in table.
+# Terminal applications keep unbound keys. Use none to unbind a chord.
+Ctrl+Shift+C=copy
+Ctrl+Shift+Space=toggle_vi
+Ctrl+Shift+V=paste
+Ctrl+Shift+T=new_tab
+Ctrl+Shift+N=new_tab_profile
+Ctrl+Shift+W=close_tab
+Ctrl+Tab=next_tab
+Ctrl+Shift+Tab=previous_tab
+Ctrl+Shift+F2=rename_tab
+Ctrl+Shift+Left=move_tab_left
+Ctrl+Shift+Right=move_tab_right
+Ctrl+Shift+Alt+T=detach_tab
+Ctrl+Shift+D=split_vertical
+Ctrl+Shift+E=split_horizontal
+Ctrl+Shift+X=close_pane
+Alt+PageDown=next_pane
+Alt+PageUp=previous_pane
+Ctrl+Shift+Z=toggle_pane_zoom
+Ctrl+Alt+Left=resize_pane_left
+Ctrl+Alt+Right=resize_pane_right
+Ctrl+Alt+Up=resize_pane_up
+Ctrl+Alt+Down=resize_pane_down
+Ctrl+Shift+B=equalize_panes
+Ctrl+Shift+Alt+P=detach_pane
+Ctrl+Shift+F=search
+Ctrl+Shift+L=links
+Ctrl+Shift+P=command_palette
+Ctrl+Shift+R=reload_config
+Ctrl+Shift+S=save_session
+Ctrl+Shift+Alt+S=save_session_as
+Shift+Up=scroll_line_up
+Shift+Down=scroll_line_down

@@ -1,0 +1,79 @@
+{
+  "name": "cleartty",
+  "version-semver": "0.1.0",
+  "dependencies": [
+    "aklomp-base64",
+    {
+      "name": "bzip2",
+      "default-features": false,
+      "version>=": "1.0.8#6"
+    },
+    "expat",
+    "libjpeg-turbo",
+    {
+      "name": "libiconv",
+      "version>=": "1.19"
+    },
+    {
+      "name": "cleartty-conpty",
+      "platform": "windows"
+    },
+    "tre",
+    {
+      "name": "freetype",
+      "default-features": false,
+      "features": [
+        "png"
+      ]
+    },
+    {
+      "name": "harfbuzz",
+      "default-features": false,
+      "features": [
+        "freetype"
+      ]
+    },
+    {
+      "name": "glad",
+      "features": [
+        "gl-api-43",
+        "wgl",
+        "extensions"
+      ]
+    },
+    "iniparser"
+  ],
+  "builtin-baseline": "b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01",
+  "overrides": [
+    {
+      "name": "freetype",
+      "version": "2.13.3",
+      "port-version": 3
+    },
+    {
+      "name": "zlib",
+      "version": "1.3.2",
+      "port-version": 2
+    },
+    {
+      "name": "libjpeg-turbo",
+      "version": "3.2.0",
+      "port-version": 1
+    },
+    {
+      "name": "iniparser",
+      "version": "4.3.2",
+      "port-version": 1
+    },
+    {
+      "name": "tre",
+      "version": "0.9.0",
+      "port-version": 1
+    },
+    {
+      "name": "harfbuzz",
+      "version": "11.3.3",
+      "port-version": 22
+    }
+  ]
+}
