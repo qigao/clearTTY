@@ -1,5 +1,9 @@
 # Third-party notices
 
+ClearTTY's project-owned material is licensed under the Apache License, Version
+2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). The third-party material
+identified below retains its own copyright notices and license terms.
+
 ClearTTY consumes library dependencies through the versioned vcpkg manifest. Versions
 below are the packages resolved by that manifest and project overlays, not a separate
 version-selection mechanism. Data-only imports are identified separately below.

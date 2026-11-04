@@ -207,6 +207,7 @@ suite("standalone Windows release archive") {
             "bin/salts.dll", "bin/msvcp140.dll", "bin/vcruntime140.dll", "bin/vcruntime140_1.dll",
 #endif
             "PORTABLE.md", "CONFIGURATION.md",
+            "share/cleartty/LICENSE", "share/cleartty/NOTICE",
             "share/cleartty/themes/dark.ini", "share/cleartty/themes/solarized-dark.ini", "share/cleartty/themes/solarized-light.ini",
             "share/cleartty/themes/onedark.ini", "share/cleartty/themes/nord.ini", "share/cleartty/themes/dracula.ini",
             "share/cleartty/themes/gruvbox-dark.ini", "share/cleartty/THIRD_PARTY_NOTICES.md", "share/cleartty/licenses/cleartty-conpty/copyright",

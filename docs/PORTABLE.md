@@ -6,6 +6,11 @@ the compiler runtime and third-party notices under `share/cleartty/`; no Salts S
 or vcpkg installation is required at runtime. Windows and graphics drivers remain
 system dependencies.
 
+ClearTTY uses the Apache License, Version 2.0. The package includes the project
+`LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md` under `share/cleartty/`.
+Third-party libraries, fonts and imported material retain their own license
+terms; their accompanying notices remain part of the distribution.
+
 Optional native PowerShell integration is in
 `share/cleartty/shell-integration/powershell/cleartty.ps1`. Select it explicitly in
 a profile command using your installed PowerShell7.2+/PSReadLine2.1+ and an

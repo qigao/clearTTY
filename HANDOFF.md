@@ -1,5 +1,28 @@
 # HANDOFF
 
+## Apache-2.0 project licensing (2026-11-04)
+
+- The user selected Apache License 2.0 for ClearTTY's project-owned material.
+  Root LICENSE is the unchanged text from
+  https://www.apache.org/licenses/LICENSE-2.0.txt, SHA256
+  CFC7749B96F63BD31C3C42B5C471BF756814053E847C10F3EB003417BC523D30.
+  Project copyright/application text belongs in root NOTICE. Keep first-party
+  source files free of per-file license templates per AGENTS.md.
+- Do not replace the bundled fonts', imported data's or adapted code's upstream
+  licenses with the project license. THIRD_PARTY_NOTICES.md retains their
+  existing notices and identifies the separate project license.
+- A repository LICENSE alone does not add it to the Runtime archive. The normal
+  install rules now include LICENSE/NOTICE beside THIRD_PARTY_NOTICES.md under
+  share/cleartty; CPack also points at the canonical root LICENSE. The existing
+  package test checks both new payload paths in the extracted distribution.
+- Validation: both complete Release build graphs pass. Each profile's CTest
+  package-build fixture and package test pass (2/2 CTests), including extraction,
+  license payload, dependency closure and the existing native launch checks.
+  Evidence: build/apache-license-msvc.log, build/apache-license-gnu-build.log,
+  build/apache-license-gnu-test.log and each profile's Testing/Temporary/LastTest.log.
+  Reproduce with the selected win-msvc-release-user or
+  win-llvm-mingw-release-user preset and the ^cleartty_package_test$ CTest filter.
+
 ## Initial Git publication (2026-11-04)
 
 - This workspace initially had no Git metadata. The user selected
