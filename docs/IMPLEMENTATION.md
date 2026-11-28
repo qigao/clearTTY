@@ -11563,9 +11563,15 @@ checked reservation contract before that resource is admitted. GPU charges use
 checked dimensions, formats, layers/mips and buffer lengths; underlying native
 allocation failures still propagate even when a reservation fits.
 
-Admission is one serialized transaction on the Workspace controller: compute a
-complete resource plan, reserve all counters atomically, then invoke native
-constructors. A rejected plan has no partial side effects. Constructor failure
+Count/worker admission is one serialized transaction on the Workspace controller:
+compute the complete count/thread plan, reserve that demand before native
+constructors, and cancel reservations if preparation fails. Content-dependent
+CPU/GPU bytes are admitted at their actual allocation points through the selected
+owner; known candidate storage is prepared before its publication. This does not
+predict future glyph/image/vendor allocations or make native publication atomic.
+The [resource completion design](RESOURCE-COMPLETION-DESIGN.md) specifies the
+remaining CPU coverage, bootstrap adoption and byte-limit lifetime. A rejected
+count plan has no partial side effects. Constructor failure
 retains its reservations through cleanup of all partial owners, then releases
 them once. A detached session keeps its ID and existing charges; the new window,
 context and temporary overlap require their own reservations. Restore reserves

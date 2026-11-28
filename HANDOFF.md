@@ -1,5 +1,32 @@
 # HANDOFF
 
+## Native baseline and next-stage design (2026-11-28)
+
+- PR1 is merged as 17ec30fa25f6c5d930d562469f846183c2c82dca. Native Windows
+  run 46097251135 tested dcd9427b710c85c53e3b8cd8368945f73984080a; the merge has
+  the same file tree. Full pinned Salts SDK configure/build/staging and full
+  ClearTTY configure/build passed. The 27 selected CTests passed 1221 TinyTest
+  cases and 301176 assertions, with no failed/skipped/filtered/TODO cases inside
+  those suites. Source/SDK/patch identities, JUnit and full LastTest.log match.
+  Evidence: https://github.com/qigao/clearTTY/actions/runs/46097251135 and its
+  windows-x64-llvm-mingw-evidence artifact 15244605407.
+- This supersedes the review-host-only native verification status in the next
+  entry. Other registered CTests, physical UI/input/fonts, GPU/driver acceptance,
+  MSVC/sanitizer profiles and Praktor execution retain their separate scope.
+  No installer or consumer tests were added or executed.
+- The first native run compiled all 12 SDK dependencies, then failed because the
+  compiler setup action exported backslashes into CMakeRCCompiler.cmake. Normalize
+  LLVM_MINGW_ROOT after setup. Cache keys include run/attempt and restore the full
+  toolchain/manifest prefix so an immutable partial cache cannot prevent saving
+  later product dependencies. The successful run verified both corrections.
+- docs/RESOURCE-COMPLETION-DESIGN.md proposes the next work in the established
+  configuration/font/stability/resource order. The existing CPU total only
+  checks overflow; it is not a configured quota. Its future admission must adopt
+  already charged bootstrap/language bytes without resetting or double charging.
+  The pinned SDK Map has no selected-allocator constructor; SVG and active PCF
+  property Maps both require coverage. The proposed Map extension and CPU key
+  are not implemented by this documentation change.
+
 ## Public-build and terminal-state review fixes (2026-11-28)
 
 - Public CMakePresets.json now contains the documented LLVM-MinGW/MSVC Release
