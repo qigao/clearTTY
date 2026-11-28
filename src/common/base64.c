@@ -3,7 +3,7 @@
 #include <libbase64.h>
 #include <threads/threads.h>
 
-static cmeta_once_t codec_once=SALTS_ONCE_INIT;
+static sync_once_t codec_once=SALTS_ONCE_INIT;
 static void codec_initialize(void) {
     struct base64_state state;
     base64_stream_decode_init(&state,0);
@@ -20,7 +20,7 @@ gty_status gty_base64_decode(stl_allocator allocator,vstr encoded,size_t max_byt
     gty_base64_payload candidate={0};
     gty_status status=gty_owned_bytes_allocate(allocator,capacity,SIZE_MAX-1u,&candidate.storage);
     if (status!=GTY_OK) return status;
-    cmeta_once(&codec_once,codec_initialize);
+    sync_once(&codec_once,codec_initialize);
     size_t length=0u;
     int result=base64_decode(encoded.data,encoded.len,(char *)candidate.storage.bytes.data,&length,0);
     if (result!=1) status=result==0 ? GTY_INVALID_DATA : GTY_DEPENDENCY_ERROR;
