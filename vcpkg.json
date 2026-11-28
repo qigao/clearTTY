@@ -13,7 +13,7 @@
     "libjpeg-turbo",
     {
       "name": "libiconv",
-      "version>=": "1.19#1"
+      "version>=": "1.19#2"
     },
     {
       "name": "cleartty-conpty",
@@ -70,7 +70,7 @@
     {
       "name": "tre",
       "version": "0.9.0",
-      "port-version": 1
+      "port-version": 2
     },
     {
       "name": "harfbuzz",

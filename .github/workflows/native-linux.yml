@@ -1,4 +1,4 @@
-name: Native Linux
+name: Native Portable Core
 
 on:
   push:
@@ -10,13 +10,41 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-linux-${{ github.workflow }}-${{ github.ref }}
+  group: native-core-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  linux-clang-x64:
-    name: Linux x64 Clang headless
-    runs-on: ubuntu-24.04
+  headless:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64 Clang headless
+            runner: ubuntu-24.04
+            triplet: x64-linux
+            sdk: linux-clang-x64
+            preset: linux-clang-x64-ci
+            build_dir: LinuxClangX64-CI
+            artifact: linux-x64-clang-evidence
+            cache_prefix: native-linux-ubuntu24-x64-clang
+          - name: Linux ARM64 Clang headless
+            runner: ubuntu-24.04-arm
+            triplet: arm64-linux
+            sdk: linux-clang-arm64
+            preset: linux-clang-arm64-ci
+            build_dir: LinuxClangArm64-CI
+            artifact: linux-arm64-clang-evidence
+            cache_prefix: native-linux-ubuntu24-arm64-clang
+          - name: macOS ARM64 Clang headless
+            runner: macos-15
+            triplet: arm64-osx
+            sdk: macos-clang-arm64
+            preset: macos-clang-arm64-ci
+            build_dir: MacOSClangArm64-CI
+            artifact: macos-arm64-clang-evidence
+            cache_prefix: native-macos-15-arm64-clang
     timeout-minutes: 120
     defaults:
       run:
@@ -27,7 +55,7 @@ jobs:
       CMAKE_BUILD_PARALLEL_LEVEL: "2"
       VCPKG_MAX_CONCURRENCY: "2"
       CLEARTTY_PORTS_ROOT: ${{ github.workspace }}/ports
-      CLEARTTY_NATIVE_LOG_DIR: ${{ github.workspace }}/build/native-linux-logs
+      CLEARTTY_NATIVE_LOG_DIR: ${{ github.workspace }}/build/native-core-logs
 
     steps:
       - name: Check out ClearTTY
@@ -43,14 +71,14 @@ jobs:
           mode: read
           restore-packages: "false"
           manifest-root: .
-          triplet: x64-linux
-          host-triplet: x64-linux
+          triplet: ${{ matrix.triplet }}
+          host-triplet: ${{ matrix.triplet }}
 
       - name: Restore pinned released Base and CMeta SDKs
         run: |
           set -euo pipefail
           mkdir -p "$CLEARTTY_NATIVE_LOG_DIR"
-          python .github/scripts/restore-split-sdk.py --sdk "$RUNNER_TEMP/cleartty-split-sdk" --archives "$RUNNER_TEMP/cleartty-sdk-archives" --profile linux-clang-x64 --export-env
+          python .github/scripts/restore-split-sdk.py --sdk "$RUNNER_TEMP/cleartty-split-sdk" --archives "$RUNNER_TEMP/cleartty-sdk-archives" --profile ${{ matrix.sdk }} --export-env
           cp "$RUNNER_TEMP/cleartty-split-sdk/sdk-provenance.json" "$CLEARTTY_NATIVE_LOG_DIR/sdk-provenance.json"
           printf 'ClearTTY=%s\n' "$(git rev-parse HEAD)" > "$CLEARTTY_NATIVE_LOG_DIR/sources.txt"
 
@@ -59,24 +87,24 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/vcpkg-binary-cache
-          key: native-linux-ubuntu24-x64-clang-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ matrix.cache_prefix }}-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            native-linux-ubuntu24-x64-clang-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}
+            ${{ matrix.cache_prefix }}-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}
 
       - name: Configure the complete headless ClearTTY graph
         run: |
           set -euo pipefail
-          cmake --preset linux-clang-x64-ci 2>&1 | tee "$CLEARTTY_NATIVE_LOG_DIR/configure.log"
+          cmake --preset ${{ matrix.preset }} 2>&1 | tee "$CLEARTTY_NATIVE_LOG_DIR/configure.log"
 
       - name: Build the complete headless ClearTTY graph
         run: |
           set -euo pipefail
-          cmake --build --preset linux-clang-x64-ci -- -k 0 2>&1 | tee "$CLEARTTY_NATIVE_LOG_DIR/build.log"
+          cmake --build --preset ${{ matrix.preset }} -- -k 0 2>&1 | tee "$CLEARTTY_NATIVE_LOG_DIR/build.log"
 
       - name: Run the formal portable core regressions
         run: |
           set -euo pipefail
-          ctest --preset linux-clang-x64-ci --output-junit "$CLEARTTY_NATIVE_LOG_DIR/ctest.xml" 2>&1 | tee "$CLEARTTY_NATIVE_LOG_DIR/ctest.log"
+          ctest --preset ${{ matrix.preset }} --output-junit "$CLEARTTY_NATIVE_LOG_DIR/ctest.xml" 2>&1 | tee "$CLEARTTY_NATIVE_LOG_DIR/ctest.log"
 
       - name: Save the dependency files cache
         if: always() && steps.dependencies.outcome == 'success' && steps.dependencies.outputs.cache-hit != 'true'
@@ -89,12 +117,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: linux-x64-clang-evidence
+          name: ${{ matrix.artifact }}
           if-no-files-found: warn
           path: |
-            build/native-linux-logs/
-            build/LinuxClangX64-CI/Testing/
-            build/LinuxClangX64-CI/CMakeCache.txt
-            build/LinuxClangX64-CI/CMakeFiles/CMakeConfigureLog.yaml
-            build/LinuxClangX64-CI/vcpkg-manifest-install.log
+            build/native-core-logs/
+            build/${{ matrix.build_dir }}/Testing/
+            build/${{ matrix.build_dir }}/CMakeCache.txt
+            build/${{ matrix.build_dir }}/CMakeFiles/CMakeConfigureLog.yaml
+            build/${{ matrix.build_dir }}/vcpkg-manifest-install.log
             ${{ env.VCPKG_ROOT }}/buildtrees/**/*.log

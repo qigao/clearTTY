@@ -17,7 +17,13 @@ vcpkg_extract_source_archive(SOURCE_PATH
 )
 
 vcpkg_list(SET OPTIONS)
-if (NOT VCPKG_TARGET_IS_ANDROID)
+# The Darwin static library does not need the relocatable CLI launcher.
+# GNU libiconv 1.19 install-reloc builds iconv.wrapper without the
+# gnulib memeq implementation on Darwin. Keep the actual GNU decoder
+# and ordinary iconv executable; do not build this unused launcher.
+if(VCPKG_TARGET_IS_OSX AND VCPKG_LIBRARY_LINKAGE STREQUAL "static")
+    vcpkg_list(APPEND OPTIONS --disable-relocatable)
+elseif(NOT VCPKG_TARGET_IS_ANDROID)
     vcpkg_list(APPEND OPTIONS --enable-relocatable)
 endif()
 
