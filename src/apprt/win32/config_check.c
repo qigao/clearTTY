@@ -183,9 +183,9 @@ static gty_status check_report(check_output *output,const gty_config *config,con
 int wmain(int argc, wchar_t **argv) {
     const tlog_config_t options = {.min_level=SALTS_LOG_LEVEL_ERROR,.buffer_size=262144u,.pool_size=262144u};
     tlog_t *log = tlog_create(&options); if (log == NULL) return 1;
-    const cmeta_console_sink_opts_t sink_options = {.output=stderr,.use_colors=0,.pattern="{component}: {message}"};
-    cmeta_log_sink_t *sink = cmeta_sink_console_create(&sink_options);
-    if (sink == NULL || tlog_add_sink(log,sink) != 0) { if (sink != NULL) cmeta_sink_destroy(sink); tlog_destroy(log); return 1; }
+    const console_sink_opts_t sink_options = {.output=stderr,.use_colors=0,.pattern="{component}: {message}"};
+    log_sink_t *sink = sink_console_create(&sink_options);
+    if (sink == NULL || tlog_add_sink(log,sink) != 0) { if (sink != NULL) sink_destroy(sink); tlog_destroy(log); return 1; }
     gty_status status = GTY_OK; const char *phase = "arguments";
     gty_owned_bytes path={0},text={0},keys_path={0};
     gty_win32_file keys_text = {0};
