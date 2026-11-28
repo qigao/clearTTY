@@ -244,3 +244,19 @@ at reviewed terminal and native call sites. Remaining header/source/fixture
 inventory, current CMeta metadata/allocator API differences and native
 platform ABI are still open. Keep old test semantics and require the full
 configured product and original 31 formal suites before the migration is ready.
+
+### M1d source migration continuation
+
+Swept all 185 production C/H files, 79 public headers and 255 test C/H files
+for the known legacy Core/Unicode/FS/thread import and symbol families. Updated
+canonical SDK imports and actual unicode_*, fs_* and sync_* call sites. Keep
+existing tests and fixtures, including allocator and threading cases. Source
+sweep alone does not prove ABI or build correctness; the real released SDK
+product build and the existing 31-test gate are required.
+
+The existing Windows-only font/render golden tests depended on the historical
+bundled cmeta_sha256 implementation. Use the platform BCrypt SHA-256 provider
+in a test-only helper, retaining the original expected digest bytes and error
+assertion. The old unregistered package test source is likewise adjusted but
+is not added to CTest. No new crypto library, installer/consumer test or
+alternate hash algorithm. Linux/macOS golden portability is separate work.

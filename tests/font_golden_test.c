@@ -4,7 +4,7 @@
 #include <cleartty/terminal.h>
 #include <cleartty/nerd_font.h>
 #include <file/fs.h>
-#include <cmeta_crypto.h>
+#include "sha256_win32_fixture.h"
 #include <core/fmt.h>
 #include <tinytest.h>
 #include <ft2build.h>
@@ -197,7 +197,7 @@ suite("Nerd Font golden PNGs") {
                     CLEARTTY_NERD_FONT_PATH, &source), 0);
                 if (kind == 0u) {
                     uint8_t digest[32];
-                    check_equal(cmeta_sha256(source.base, source.len, digest), 0);
+                    check_equal(gty_test_sha256(source.base, source.len, digest), 0);
                     check_equal(memcmp(digest, primary_digest, sizeof(digest)), 0);
                 }
                 check_equal(fs_read_file(CLEARTTY_SYMBOLS_FONT_PATH, &symbols), 0);

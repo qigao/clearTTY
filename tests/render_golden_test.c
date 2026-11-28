@@ -1,7 +1,7 @@
 #include "headless_frame_fixture.h"
 #include <cleartty/terminal.h>
 #include <file/fs.h>
-#include <cmeta_crypto.h>
+#include "sha256_win32_fixture.h"
 #include <core/fmt.h>
 #include <tinytest.h>
 #include <stdlib.h>
@@ -65,7 +65,7 @@ suite("GPU-free RenderState golden images") {
         check_true(SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL,
             CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&factory)));
         check_equal(fs_read_file(CLEARTTY_RENDER_FONT, &source), 0);
-        check_equal(cmeta_sha256(source.base, source.len, digest), 0);
+        check_equal(gty_test_sha256(source.base, source.len, digest), 0);
         check_equal(memcmp(digest, pinned, sizeof(pinned)), 0);
         check_equal(FT_Init_FreeType(&library), 0);
         check_true(source.len <= LONG_MAX);

@@ -1,7 +1,7 @@
 #include "../src/platform/win32/file_win32.h"
 #include <tinytest.h>
 #include <core/fmt.h>
-#include <cmeta_crypto.h>
+#include "sha256_win32_fixture.h"
 #include <windows.h>
 #include <dbghelp.h>
 #include <delayimp.h>
@@ -184,8 +184,8 @@ suite("standalone Windows release archive") {
     }
     it("extracts a complete dependency closure and runs without SDK PATH or an implicit font configuration") {
         check_equal(gty_win32_read_file(gty_heap_allocator(), CLEARTTY_PACKAGE_ARCHIVE, 64u*1024u*1024u, &package_image_bytes), GTY_OK);
-        uint8_t digest[SALTS_SHA256_DIGEST_BYTES];
-        check_equal(cmeta_sha256(package_image_bytes.bytes.data, package_image_bytes.bytes.len, digest), 0);
+        uint8_t digest[GTY_TEST_SHA256_BYTES];
+        check_equal(gty_test_sha256(package_image_bytes.bytes.data, package_image_bytes.bytes.len, digest), 0);
         gty_win32_file_destroy(&package_image_bytes);
         check_equal(gty_win32_read_file(gty_heap_allocator(), CLEARTTY_PACKAGE_ARCHIVE ".sha256", 4096u, &package_image_bytes), GTY_OK);
         static const char suffix[] = "  " CLEARTTY_PACKAGE_NAME ".zip\r\n";

@@ -395,7 +395,7 @@ if(WIN32)
 
   cleartty_add_test(cleartty_font_golden_test font_golden_test.c)
   target_link_libraries(cleartty_font_golden_test PRIVATE ClearTTY::Font Salts::Core Freetype::Freetype
- ole32 windowscodecs uuid)
+ ole32 windowscodecs uuid bcrypt)
   target_compile_definitions(cleartty_font_golden_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
     "CLEARTTY_UNPATCHED_FONT_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/data/JetBrainsMonoNoNF-Regular.ttf\""
     "CLEARTTY_NERD_FONT_PATH=\"${PROJECT_SOURCE_DIR}/assets/fonts/JetBrainsMonoNerdFont-Regular.ttf\""
@@ -406,7 +406,7 @@ if(WIN32)
   set_tests_properties(cleartty_font_golden_test PROPERTIES TIMEOUT 30 LABELS golden)
   cleartty_add_test(cleartty_render_golden_test render_golden_test.c)
   target_link_libraries(cleartty_render_golden_test PRIVATE ClearTTY::Render Salts::Core
- Freetype::Freetype harfbuzz::harfbuzz ole32 windowscodecs uuid)
+ Freetype::Freetype harfbuzz::harfbuzz ole32 windowscodecs uuid bcrypt)
   target_compile_definitions(cleartty_render_golden_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
     "CLEARTTY_RENDER_FONT=\"${CMAKE_CURRENT_SOURCE_DIR}/data/JetBrainsMonoNoNF-Regular.ttf\""
     "CLEARTTY_RENDER_GOLDEN=\"${CMAKE_CURRENT_SOURCE_DIR}/data/golden\""
