@@ -8,8 +8,8 @@
 #include <setjmp.h>
 #include <jpeglib.h>
 #include <zlib.h>
-#include <base64_utils.h>
-#include <fmt.h>
+#include <core/base64.h>
+#include <core/fmt.h>
 
 /* Authored2x2 straight RGBA: opaque red, half green, opaque blue, transparent red.
  * Same independent known bytes as the existing bitmap-font fixture. */
