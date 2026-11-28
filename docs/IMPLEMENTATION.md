@@ -1,5 +1,80 @@
 # ClearTTY implementation baseline
 
+## Public build and terminal-state review fixes (2026-11-28)
+
+The public checkout now owns the documented Windows Release, MSVC ASan and
+MSVC fuzz profiles in CMakePresets.json. Compiler, SDK and vcpkg roots remain
+explicit environment inputs; no machine installation paths or credentials are
+published. The application and pinned Salts SDK use the same tracked
+x64-mingw-dynamic-release triplet and patched ports. The default Praktor route
+is LLVM-MinGW. See cmake/BUILD.md for input, migration and execution details.
+
+### Printable text admission and unchanged geometry
+
+UTF-8-encoded C1 controls U+0080 through U+009F have no supported parser dispatch.
+Previously the decoder admitted them as printable cells, while transcript and
+text-navigation consumers rejected the resulting state. The decoder now returns
+GTY_INVALID_DATA before inserting such a cell, preserving the valid committed
+prefix. C0/DEL handling and supported seven-bit escape sequences retain their
+existing behavior. This is fail-fast admission, not replacement text or a new
+C1 emulation mode; the feed caller keeps its existing error-retirement contract.
+
+An identical-dimension Screen copy preserves current and both bank-saved
+pending-wrap columns (col == cols). Real width/height changes keep their existing
+clipping and reflow policies. TermIO rejects an already failed session, then
+treats identical dimensions as a true no-op: no allocation, native call,
+selection expiry, namespace change, synchronized-output release or wake.
+Callers that explicitly need to end mode2026 use the existing end-synchronized-
+output API; a genuine geometry change still ends it as before.
+
+### Resize publication and failure ownership
+
+The prior native-first order allowed the reader to parse a new-size child
+repaint using the old grid. Coordinates outside the old dimensions were already
+clamped by the time the replacement Screen was published. Holding terminal_lock
+through the native call would instead prevent the reader from draining output;
+pausing the reader or staging bytes cannot establish an exact boundary because
+ConPTY supplies no byte-stream resize acknowledgement.
+
+The selected protocol allocates the candidate first, rechecks reader status and
+copies/reflows the current Screen under terminal_lock, then commits the complete
+new Screen, namespace and selection expiry under that same lock. It releases
+the lock before notifying ConPTY. The reader always resolves the terminal's
+stable embedded Screen, so it sees the committed grid before native resize can
+cause a new-size repaint. Old storage remains owned by the resize call until
+the native request returns and is then destroyed once.
+
+Allocation/copy failure precedes the native request and leaves the old grid
+intact. Native or wake failure after publication latches the first error and
+retains the new grid; later input/resize admission returns that error. The reader
+continues draining but stops parsing a failed session until its lifecycle owner
+retires it. There is no geometry rollback or retry after publication. Normal EOF
+remains distinct from a failure so retained terminal text can still be resized.
+The public TermIO header records this deliberate change from the old promise
+that native failure left the previous Screen intact. Existing callers must
+propagate the failure into retirement rather than retry the old dimensions.
+
+This ordering guarantees local publication before native notification. It does
+not identify an exact native frame boundary: output already buffered before the
+request can still arrive after publication and is interpreted using the new
+grid. No bytes are replayed and no additional staging queue or public ABI is
+introduced. Reverting this change requires reverting the contract and regression
+expectations together; no saved workspace migration is involved.
+
+The native regression interposes the existing test translation unit's PTY resize
+call, delegates to real ConPTY and waits up to three seconds for the real reader
+to parse an autonomous child repaint before returning. Primary and alternate
+banks both grow and shrink. Additional cases cover no-op state, allocation
+failure, normal EOF and first-error preservation. A native Windows run is still
+required to qualify these paths; portable text tests cannot establish ConPTY
+behavior.
+
+The configuration number parser also requires at least one digit, so opacity=.
+cannot silently select zero opacity. The existing invalid-appearance test
+checks rejection without publishing a partial configuration. The portable
+workspace guide now names the already implemented format4; the codec and file
+format have not changed.
+
 ## Mouse tab detach and same-process merge (2026-11-04)
 
 Protocol before implementation: body dragging reorders in its current strip,
