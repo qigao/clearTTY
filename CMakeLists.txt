@@ -83,7 +83,7 @@ set(CLEARTTY_INSTALL_TARGETS
   cleartty_common cleartty_vt cleartty_term cleartty_render cleartty_font
   cleartty_control)
 if(WIN32)
-  list(APPEND CLEARTTY_INSTALL_TARGETS cleartty_transport cleartty_platform)
+  list(APPEND CLEARTTY_INSTALL_TARGETS cleartty_transport cleartty_win32_render cleartty_platform)
 endif()
 install(TARGETS ${CLEARTTY_INSTALL_TARGETS}
   EXPORT ClearTTYTargets

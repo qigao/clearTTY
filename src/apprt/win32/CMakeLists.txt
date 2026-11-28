@@ -12,7 +12,7 @@ if(MINGW)
   target_link_options(cleartty PRIVATE -municode)
 endif()
 
-target_link_libraries(cleartty PRIVATE cleartty_app_settings
+target_link_libraries(cleartty PRIVATE cleartty_app_settings ClearTTY::Win32Render
   shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32 cleartty_warnings)
 target_compile_definitions(cleartty PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
   _WIN32_WINNT=0x0A00 WINVER=0x0A00)

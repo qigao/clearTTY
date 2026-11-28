@@ -430,7 +430,7 @@ if(WIN32)
   cleartty_add_test(cleartty_drop_win32_test drop_win32_test.c)
   target_link_libraries(cleartty_drop_win32_test PRIVATE ClearTTY::Platform)
   target_compile_definitions(cleartty_drop_win32_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)
-  target_link_libraries(cleartty_notification_queue_test PRIVATE ClearTTY::Platform)
+  target_link_libraries(cleartty_notification_queue_test PRIVATE ClearTTY::Transport)
   cleartty_add_test(cleartty_notification_win32_test NATIVE notification_win32_test.c)
   target_link_libraries(cleartty_notification_win32_test PRIVATE ClearTTY::Platform)
   target_compile_definitions(cleartty_notification_win32_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)
@@ -472,6 +472,13 @@ if(WIN32)
   add_dependencies(cleartty_pty_test cleartty_pty_child)
   set_tests_properties(cleartty_pty_test PROPERTIES TIMEOUT 15)
 
+  cleartty_add_test(cleartty_native_session_test native_session_test.c)
+  target_link_libraries(cleartty_native_session_test PRIVATE ClearTTY::Transport ClearTTY::Control)
+  target_compile_definitions(cleartty_native_session_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
+    "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\"")
+  add_dependencies(cleartty_native_session_test cleartty_pty_child)
+  set_tests_properties(cleartty_native_session_test PROPERTIES TIMEOUT 20 LABELS "headless;conpty")
+
   cleartty_add_test(cleartty_termio_test termio_test.c)
   cleartty_add_test(cleartty_progress_session_test progress_session_test.c)
   cleartty_add_test(cleartty_notification_session_test notification_session_test.c)
@@ -495,7 +502,7 @@ if(WIN32)
 
   find_program(CLEARTTY_TEST_PWSH NAMES pwsh REQUIRED)
   cleartty_add_test(cleartty_powershell_test powershell_test.c)
-  target_link_libraries(cleartty_powershell_test PRIVATE ClearTTY::Platform ClearTTY::Control)
+  target_link_libraries(cleartty_powershell_test PRIVATE ClearTTY::Transport ClearTTY::Control)
   target_compile_definitions(cleartty_powershell_test PRIVATE
     "CLEARTTY_TEST_PWSH=\"${CLEARTTY_TEST_PWSH}\""
     "CLEARTTY_POWERSHELL_FIXTURE=\"${CMAKE_CURRENT_SOURCE_DIR}/data/powershell_bootstrap.ps1\""
@@ -504,7 +511,7 @@ if(WIN32)
   set_tests_properties(cleartty_powershell_test PROPERTIES TIMEOUT 60 LABELS "shell;headless")
 
   cleartty_add_test(cleartty_render_thread_test render_thread_test.c)
-  target_link_libraries(cleartty_render_thread_test PRIVATE ClearTTY::Platform)
+  target_link_libraries(cleartty_render_thread_test PRIVATE ClearTTY::Transport ClearTTY::Render)
   target_compile_definitions(cleartty_render_thread_test PRIVATE
     "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\"")
   add_dependencies(cleartty_render_thread_test cleartty_pty_child)
@@ -513,20 +520,20 @@ if(WIN32)
   cleartty_add_test(cleartty_gl_renderer_test gl_renderer_test.c)
   cleartty_add_test(cleartty_gl_gpu_budget_test gl_gpu_budget_test.c)
   cleartty_add_test(cleartty_gl_allocation_test gl_allocation_test.c)
-  target_link_libraries(cleartty_gl_allocation_test PRIVATE ClearTTY::Platform harfbuzz::harfbuzz)
+  target_link_libraries(cleartty_gl_allocation_test PRIVATE ClearTTY::Win32Render ClearTTY::Platform harfbuzz::harfbuzz)
   target_compile_definitions(cleartty_gl_allocation_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
   set_tests_properties(cleartty_gl_allocation_test PROPERTIES TIMEOUT 20 LABELS headless)
-  target_link_libraries(cleartty_gl_gpu_budget_test PRIVATE ClearTTY::Platform glad::glad)
+  target_link_libraries(cleartty_gl_gpu_budget_test PRIVATE ClearTTY::Win32Render ClearTTY::Platform glad::glad)
   target_compile_definitions(cleartty_gl_gpu_budget_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
   set_tests_properties(cleartty_gl_gpu_budget_test PROPERTIES TIMEOUT 45 LABELS gpu)
   cleartty_add_test(cleartty_gl_transparency_test NATIVE FILTER "alpha raster and native-output pixels:" gl_transparency_test.c)
-  target_link_libraries(cleartty_gl_transparency_test PRIVATE ClearTTY::Platform glad::glad)
+  target_link_libraries(cleartty_gl_transparency_test PRIVATE ClearTTY::Win32Render ClearTTY::Platform glad::glad)
   target_compile_definitions(cleartty_gl_transparency_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)
   set_tests_properties(cleartty_gl_transparency_test PROPERTIES TIMEOUT 30 LABELS gpu)
   add_test(NAME cleartty_desktop_transparency_test COMMAND cleartty_gl_transparency_test --filter "desktop alpha composition:"
     --junit "${PROJECT_BINARY_DIR}/Testing/Temporary/cleartty_desktop_transparency_test.xml")
   set_tests_properties(cleartty_desktop_transparency_test PROPERTIES TIMEOUT 30 LABELS "gpu;desktop;e2e")
-  target_link_libraries(cleartty_gl_renderer_test PRIVATE ClearTTY::Platform glad::glad harfbuzz::harfbuzz ZLIB::ZLIB BZip2::BZip2 JPEG::JPEG)
+  target_link_libraries(cleartty_gl_renderer_test PRIVATE ClearTTY::Win32Render ClearTTY::Platform glad::glad harfbuzz::harfbuzz ZLIB::ZLIB BZip2::BZip2 JPEG::JPEG)
   target_compile_definitions(cleartty_gl_renderer_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_definitions(cleartty_gl_renderer_test PRIVATE
     "CLEARTTY_SYMBOLS_FONT_PATH=\"${PROJECT_SOURCE_DIR}/assets/fonts/SymbolsOnly/SymbolsNerdFont-Regular.ttf\""
@@ -554,7 +561,7 @@ if(WIN32)
   add_test(NAME cleartty_svg_math_gpu_test COMMAND cleartty_gl_renderer_test --filter "renders SVG constant and used length math")
   set_tests_properties(cleartty_svg_math_gpu_test PROPERTIES TIMEOUT 120 LABELS gpu)
   cleartty_add_test(cleartty_gl_golden_test gl_golden_test.c)
-  target_link_libraries(cleartty_gl_golden_test PRIVATE ClearTTY::Platform
+  target_link_libraries(cleartty_gl_golden_test PRIVATE ClearTTY::Win32Render ClearTTY::Platform
     ole32 windowscodecs uuid opengl32)
   target_compile_definitions(cleartty_gl_golden_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
     "CLEARTTY_GPU_FONT=\"${CMAKE_CURRENT_SOURCE_DIR}/data/JetBrainsMonoNoNF-Regular.ttf\""
@@ -566,7 +573,7 @@ if(WIN32)
   if(CLEARTTY_BUILD_APP)
     cleartty_add_test(cleartty_app_components_test app_components_test.c
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c")
-    target_link_libraries(cleartty_app_components_test PRIVATE cleartty_app_settings)
+    target_link_libraries(cleartty_app_components_test PRIVATE cleartty_app_settings ClearTTY::Win32Render)
     cleartty_add_test(cleartty_keyboard_win32_test keyboard_win32_test.c)
     target_link_libraries(cleartty_keyboard_win32_test PRIVATE cleartty_app_settings)
     target_compile_definitions(cleartty_keyboard_win32_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -580,7 +587,7 @@ if(WIN32)
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
       "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
-    target_link_libraries(cleartty_app_startup_test PRIVATE cleartty_app_settings
+    target_link_libraries(cleartty_app_startup_test PRIVATE cleartty_app_settings ClearTTY::Win32Render
       shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32 harfbuzz::harfbuzz)
     target_compile_definitions(cleartty_app_startup_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00 "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\""
@@ -653,7 +660,7 @@ if(WIN32)
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
       "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
-    target_link_libraries(cleartty_app_session_test PRIVATE cleartty_app_settings
+    target_link_libraries(cleartty_app_session_test PRIVATE cleartty_app_settings ClearTTY::Win32Render
       shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_session_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00 "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\"")
@@ -668,7 +675,7 @@ if(WIN32)
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
       "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
-    target_link_libraries(cleartty_app_detach_test PRIVATE cleartty_app_settings
+    target_link_libraries(cleartty_app_detach_test PRIVATE cleartty_app_settings ClearTTY::Win32Render
       shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_detach_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00 "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\""
@@ -687,7 +694,7 @@ if(WIN32)
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
       "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
-    target_link_libraries(cleartty_app_profile_test PRIVATE cleartty_app_settings
+    target_link_libraries(cleartty_app_profile_test PRIVATE cleartty_app_settings ClearTTY::Win32Render
       shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_profile_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00 "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\""
@@ -703,7 +710,7 @@ if(WIN32)
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
       "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
-    target_link_libraries(cleartty_app_workspace_test PRIVATE cleartty_app_settings
+    target_link_libraries(cleartty_app_workspace_test PRIVATE cleartty_app_settings ClearTTY::Win32Render
       shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_workspace_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00 "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\""
@@ -750,7 +757,7 @@ if(WIN32)
     if(MINGW)
       target_link_options(cleartty_link_app_fixture PRIVATE -municode)
     endif()
-    target_link_libraries(cleartty_link_app_fixture PRIVATE cleartty_app_settings
+    target_link_libraries(cleartty_link_app_fixture PRIVATE cleartty_app_settings ClearTTY::Win32Render
       shell32 user32 gdi32 imm32 comdlg32 comctl32 cleartty_warnings)
     target_compile_definitions(cleartty_link_app_fixture PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00)
