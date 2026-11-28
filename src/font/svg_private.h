@@ -3,7 +3,7 @@
 #include "svg_internal.h"
 #include "../common/allocation_internal.h"
 #include <cstl/map.h>
-#include <tstr.h>
+#include <core/tstr.h>
 #include <expat.h>
 #include FT_COLOR_H
 #include "svg_tile_types.h"
