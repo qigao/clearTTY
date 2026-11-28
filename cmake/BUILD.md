@@ -180,8 +180,11 @@ cache variables and the SDK's pinned registry versions determine dependencies.
 The shared action's published-ABI restore is explicitly disabled because this
 historical triplet and allocator overlay graph differs from its published
 `qigao-*` triplet. The normal CMake/vcpkg configure resolves and builds each
-manifest; Actions persists the resulting ABI files cache. No NuGet executable,
-Mono, compiler smoke test or replacement dependency graph is introduced.
+manifest. Actions restores the ABI files cache using the complete toolchain and
+manifest identity, then saves under a unique run/attempt key, including after
+later build failures. This preserves newly built product ABIs after restoring a
+partial SDK cache. No NuGet executable, Mono, compiler smoke test or replacement
+dependency graph is introduced.
 
 The workflow preserves source/patch identities, configure/build output and
 CTest results as `windows-x64-llvm-mingw-evidence`. A workflow definition is not

@@ -69,6 +69,13 @@ jobs:
           target: x64
           build-type: toolchain-only
 
+      - name: Normalize the compiler root for CMake
+        run: |
+          # CMake serializes the preset's RC path into CMakeRCCompiler.cmake;
+          # native backslashes would become escapes such as \a in that file.
+          $root = $env:LLVM_MINGW_ROOT.Replace('\', '/')
+          Add-Content $env:GITHUB_ENV "LLVM_MINGW_ROOT=$root"
+
       - name: Restore the pinned re2c host tools
         run: |
           $ErrorActionPreference = 'Stop'
@@ -104,7 +111,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/vcpkg-binary-cache
-          key: native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', 'cmake/sdk-patches/**', 'build/toolchains/salts-rc16/vcpkg*.json') }}
+          key: native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', 'cmake/sdk-patches/**', 'build/toolchains/salts-rc16/vcpkg*.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', 'cmake/sdk-patches/**', 'build/toolchains/salts-rc16/vcpkg*.json') }}
 
       - name: Configure the complete SDK producer
         working-directory: build/toolchains/salts-rc16
