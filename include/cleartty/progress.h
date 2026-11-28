@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_PROGRESS_H
 #define CLEARTTY_PROGRESS_H
 #include <cleartty/status.h>
-#include <vstr.h>
+#include <core/vstr.h>
 #include <stdbool.h>
 #include <stdint.h>
 
