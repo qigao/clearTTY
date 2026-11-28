@@ -1,6 +1,6 @@
 #include <cleartty/workspace_capture.h>
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 
 #include "workspace_source_fixture.h"

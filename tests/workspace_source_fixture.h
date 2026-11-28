@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_TEST_WORKSPACE_SOURCE_FIXTURE_H
 #define CLEARTTY_TEST_WORKSPACE_SOURCE_FIXTURE_H
 #include <cleartty/workspace_capture.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 
 typedef struct capture_fixture {
