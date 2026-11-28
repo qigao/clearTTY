@@ -5,13 +5,13 @@
 #include <tinytest.h>
 
 typedef struct cd_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;hb_shape_plan_t *plan;hb_buffer_t *buffer;} cd_graph;
-typedef struct cd_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool measure,gate;size_t max_request,gate_bytes;unsigned entered;void *nested;bool nested_entered,nested_ok;} cd_parent;
+typedef struct cd_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool measure,gate;size_t max_request,gate_bytes;unsigned entered;void *nested;bool nested_entered,nested_ok;} cd_parent;
 static bool cd_nested_query(void *context);
 static void *cd_allocate(void *context,size_t bytes) {
     cd_parent *parent=context;void *storage=NULL;sync_mutex_lock(&parent->mutex);
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
     if(parent->measure && bytes>parent->max_request)parent->max_request=bytes;
-    if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
     sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=cd_nested_query(nested);return status==STL_OK?storage:NULL;
 }
@@ -40,10 +40,10 @@ static void cd_run(void *context) {cd_worker *worker=context;if(worker->release)
 
 suite("selected CFF dictionary array and operation-list owners") {
     static cd_graph graph;static cd_parent parents[2];static cd_worker workers[4];const unsigned counts[]={1u,9u,65u},operations[]={0u,1u,40u};
-    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(cd_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(cd_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
         for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
-        cd_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
+        cd_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     for(unsigned profile=0u;profile<TEST_CFF_PROFILES;++profile){
     for(unsigned ci=0u;ci<(profile==TEST_CFF_NAME?1u:3u);++ci){for(unsigned oi=0u;oi<3u;++oi){
     it("uses actual CFF outlines with exact boxes and retained warm storage profile=%u count=%u ops=%u",profile,counts[ci],operations[oi]) {

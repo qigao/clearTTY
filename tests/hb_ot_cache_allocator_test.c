@@ -4,13 +4,13 @@
 #include <threads/threads.h>
 #include <tinytest.h>
 
-typedef struct oc_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool gate;unsigned entered;} oc_parent;
+typedef struct oc_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool gate;unsigned entered;} oc_parent;
 static void *oc_allocate(void *context,size_t bytes) {
     oc_parent *parent=context;sync_mutex_lock(&parent->mutex);
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);void *storage=NULL;
     stl_status status=allocator.allocate(allocator.context,bytes,&storage);
-    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}
-        while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}
+        while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     sync_mutex_unlock(&parent->mutex);return status==STL_OK?storage:NULL;
 }
 static void oc_deallocate(void *context,void *storage,size_t bytes) {
@@ -85,15 +85,15 @@ suite("HarfBuzz selected native OT cache leases") {
     before_each() {
         for(unsigned i=0u;i<3u;++i){parents[i]=(oc_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};
             sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);
-            cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}
+            sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}
     }
     after_each() {
         for(unsigned i=0u;i<3u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;
-            if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+            if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
         for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
         oc_destroy(&graph);
         for(unsigned i=0u;i<3u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);
-            cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}
+            sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}
     }
     for(unsigned profile=0u;profile<TEST_OT_CACHE_PROFILES;++profile){for(unsigned operation=0u;operation<OC_OPERATIONS;++operation){
     it("uses authored variable metrics and stable idle cache ownership profile=%u operation=%u",profile,operation) {

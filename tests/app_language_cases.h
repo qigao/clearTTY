@@ -3,7 +3,7 @@
 #include <hb.h>
 #include <threads/threads.h>
 
-typedef struct app_lang_worker {cmeta_thread_t thread;unsigned index;bool success;} app_lang_worker;
+typedef struct app_lang_worker {sync_thread_t thread;unsigned index;bool success;} app_lang_worker;
 static void app_lang_run(void *context) {
     app_lang_worker *worker=context;worker->success=true;
     for(unsigned i=0u;i<16u;++i){char key[64];int n=fmt(key,sizeof(key),"process-language-{}-{}",worker->index,i);
@@ -22,7 +22,7 @@ suite("language cases: native Process ownership") {
     static gty_app_process process;static gty_app app;static allocation_probe probe;
     static gty_owned_bytes retained;static app_lang_worker workers[4];
     before_each(){probe=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};}
-    after_each(){for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}
+    after_each(){for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
         if(process.windows!=NULL)gty_app_process_close(&process);gty_owned_bytes_destroy(&retained);gty_app_release_storage(&app);
         check_equal(gty_font_language_close(&process.language_owner),GTY_OK);if(process.memory_open)check_equal(gty_app_memory_close(&process),GTY_OK);check_equal(probe.used,(size_t)0u);check_equal(probe.live,(size_t)0u);}
     it("keeps language storage in the original total before activation and after actual Process finish") {
@@ -48,9 +48,9 @@ suite("language cases: native Process ownership") {
     }}}
     it("keeps concurrent language admissions separate from GUI-retained ownership") {
         check_equal(app_lang_prepare(&process,&app,gty_heap_allocator()),GTY_OK);
-        for(unsigned i=0u;i<4u;++i){workers[i]=(app_lang_worker){.index=i};check_equal(cmeta_thread_create(&workers[i].thread,app_lang_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(app_lang_worker){.index=i};check_equal(sync_thread_create(&workers[i].thread,app_lang_run,&workers[i]),SALTS_OK);}
         check_equal(gty_owned_bytes_copy(gty_app_retained_allocator(&process),vstr_from_cstr("retained-while-interning"),64u,&retained),GTY_OK);
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
         check_equal(process.retained_bytes,(uint64_t)retained.bytes.len+1u);check_true(gty_app_runtime_drained(&process));check_equal(gty_app_cpu_bytes(&process),process.retained_bytes+gty_app_language_bytes(&process));
         check_equal(gty_font_language_close(&process.language_owner),GTY_OK);check_equal(gty_app_language_bytes(&process),UINT64_C(0));check_equal(gty_app_cpu_bytes(&process),process.retained_bytes);check_equal(gty_app_memory_close(&process),GTY_INVALID_STATE);
     }

@@ -5,11 +5,11 @@
 #include <tinytest.h>
 
 static bool lo_nested_query(void *context);
-typedef struct lo_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool gate;unsigned entered;void *nested;bool nested_entered,nested_ok;} lo_parent;
+typedef struct lo_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool gate;unsigned entered;void *nested;bool nested_entered,nested_ok;} lo_parent;
 static void *lo_allocate(void *context,size_t bytes) {lo_parent *parent=context;sync_mutex_lock(&parent->mutex);void *storage=NULL;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
-    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}
-        while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}
+        while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
     sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=lo_nested_query(nested);return status==STL_OK?storage:NULL;}
 static void lo_deallocate(void *context,void *storage,size_t bytes) {lo_parent *parent=context;sync_mutex_lock(&parent->mutex);
@@ -49,13 +49,13 @@ static void lo_run(void *context) {lo_worker *worker=context;worker->success=lo_
 suite("selected GSUB GPOS lookup owners") {
     static lo_parent parents[2];static lo_graph graph;static lo_worker workers[4];
     before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(lo_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};
-        sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+        sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
     after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;
-            if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+            if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
         for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
             hb_buffer_destroy(workers[i].buffer);workers[i].buffer=NULL;}
         lo_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);
-            cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
+            sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     it("keeps absent lookup tables empty without slot storage or inert Face dereferences") {
         check_true(lo_create(&graph,TEST_LOOKUP_EMPTY,false,false,&parents[0],&parents[1]));check_true(lo_plan(&graph));
         check_equal(hb_ot_layout_table_get_lookup_count(graph.face,HB_OT_TAG_GSUB),0u);check_equal(hb_ot_layout_table_get_lookup_count(graph.face,HB_OT_TAG_GPOS),0u);

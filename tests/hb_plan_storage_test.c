@@ -4,14 +4,14 @@
 #include <tinytest.h>
 
 static bool ps_nested_query(void *context);
-typedef struct ps_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool gate;unsigned entered;void *nested;bool nested_entered,nested_ok;bool watch_rehash,saw_rehash_overlap;} ps_parent;
+typedef struct ps_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool gate;unsigned entered;void *nested;bool nested_entered,nested_ok;bool watch_rehash,saw_rehash_overlap;} ps_parent;
 static void *ps_allocate(void *context,size_t bytes) {ps_parent *parent=context;sync_mutex_lock(&parent->mutex);void *storage=NULL;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
     /* The pinned trivial feature-index entry has three32-bit words. Observe an
      * actual admitted512-slot candidate while its256-slot predecessor is live. */
     if(parent->watch_rehash && status==STL_OK && bytes==512u*3u*sizeof(uint32_t))
         for(unsigned i=0u;i<ALLOCATION_TEST_BLOCKS;++i)if(parent->memory.blocks[i].data!=NULL && parent->memory.blocks[i].bytes==256u*3u*sizeof(uint32_t))parent->saw_rehash_overlap=true;
-    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
     sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ps_nested_query(nested);return status==STL_OK?storage:NULL;}
 static void ps_deallocate(void *context,void *storage,size_t bytes) {ps_parent *parent=context;sync_mutex_lock(&parent->mutex);
@@ -61,10 +61,10 @@ suite("selected OT plan maps and builders") {
     static ps_parent parents[2];static ps_graph graph;static ps_worker workers[4];
     const unsigned counts[]={0u,1u,9u,64u,129u};
     before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ps_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};
-        sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+        sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
         for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_shape_plan_destroy(workers[i].plan);workers[i].plan=NULL;}
-        ps_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
+        ps_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     const hb_script_t scripts[]={HB_SCRIPT_ARABIC,HB_SCRIPT_KHMER,HB_SCRIPT_DEVANAGARI};
     for(unsigned script=0u;script<sizeof(scripts)/sizeof(scripts[0]);++script){for(unsigned capacity=0u;capacity<2u;++capacity){
     it("consumes each multi-pause script builder refusal script=%u capacity=%u",script,capacity) {

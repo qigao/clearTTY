@@ -7,12 +7,12 @@
 #include <tinytest.h>
 
 static bool ao_nested_query(void *context);
-typedef struct ao_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool gate,measure,refuse_gated;size_t gate_bytes,max_request;unsigned entered;void *nested;bool nested_entered,nested_ok;} ao_parent;
+typedef struct ao_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool gate,measure,refuse_gated;size_t gate_bytes,max_request;unsigned entered;void *nested;bool nested_entered,nested_ok;} ao_parent;
 static void *ao_allocate(void *context,size_t bytes) {ao_parent *parent=context;sync_mutex_lock(&parent->mutex);void *storage=NULL;
     if(parent->gate && bytes==parent->gate_bytes && parent->entered==0u && parent->refuse_gated)parent->memory.fail_at=parent->memory.calls+1u;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
     if(parent->measure && bytes>parent->max_request)parent->max_request=bytes;
-    if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
     sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ao_nested_query(nested);return status==STL_OK?storage:NULL;}
 static void ao_deallocate(void *context,void *storage,size_t bytes) {ao_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
@@ -67,10 +67,10 @@ static void ao_run(void *context) {ao_worker *worker=context;
 suite("selected AAT maps chains and glyph scratch") {
     static ao_parent parents[2];static ao_graph graph;static ao_worker workers[4];
     const unsigned configs[][2]={{0u,0u},{1u,0u},{1u,1u},{3u,4u},{9u,9u}};
-    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ao_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ao_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
         for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_buffer_destroy(workers[i].buffer);workers[i].buffer=NULL;}
-        ao_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
+        ao_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     for(unsigned kind=0u;kind<TEST_AAT_KINDS;++kind){
     for(unsigned config=0u;config<(kind==TEST_AAT_KERN?1u:5u);++config){for(unsigned mode=0u;mode<(kind==TEST_AAT_KERN?2u:5u);++mode){for(unsigned length=1u;length<=4u;length+=3u){
     it("preserves authored substitutions range flags and warm storage kind=%u config=%u mode=%u length=%u",kind,config,mode,length) {

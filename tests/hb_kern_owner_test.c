@@ -6,12 +6,12 @@
 #include <tinytest.h>
 
 static bool ko_nested_query(void *context);
-typedef struct ko_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool gate,measure,refuse_gated;size_t gate_bytes,max_request;unsigned entered;void *nested;bool nested_entered,nested_ok;} ko_parent;
+typedef struct ko_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool gate,measure,refuse_gated;size_t gate_bytes,max_request;unsigned entered;void *nested;bool nested_entered,nested_ok;} ko_parent;
 static void *ko_allocate(void *context,size_t bytes) {ko_parent *parent=context;sync_mutex_lock(&parent->mutex);void *storage=NULL;
     if(parent->gate && bytes==parent->gate_bytes && parent->entered==0u && parent->refuse_gated)parent->memory.fail_at=parent->memory.calls+1u;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
     if(parent->measure && bytes>parent->max_request)parent->max_request=bytes;
-    if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
     sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ko_nested_query(nested);return status==STL_OK?storage:NULL;}
 static void ko_deallocate(void *context,void *storage,size_t bytes) {ko_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
@@ -52,10 +52,10 @@ static void ko_run(void *context) {ko_worker *worker=context;if(worker->release)
 
 suite("selected kern kerx subtable and glyph-set owners") {
     static ko_parent parents[2];static ko_graph graph;static ko_worker workers[4];const unsigned counts[]={0u,1u,9u,65u};
-    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ko_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ko_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
         for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_buffer_destroy(workers[i].buffer);workers[i].buffer=NULL;}
-        ko_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
+        ko_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     for(unsigned profile=0u;profile<TEST_KERN_PROFILES;++profile){
     for(unsigned ci=0u;ci<4u;++ci){for(unsigned large=0u;large<2u;++large){for(unsigned mode=0u;mode<2u;++mode){for(unsigned rtl=0u;rtl<2u;++rtl){for(unsigned length=1u;length<=4u;length+=3u){
     it("preserves exact pair state and format3 positioning profile=%u count=%u large=%u mode=%u rtl=%u length=%u",profile,counts[ci],large,mode,rtl,length) {

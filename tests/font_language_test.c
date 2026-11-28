@@ -6,12 +6,12 @@
 #include <threads/threads.h>
 #include <tinytest.h>
 
-typedef struct font_lang_parent {allocation_probe memory;cmeta_mutex_t mutex;allocation_probe *font;size_t font_calls_at_failure;} font_lang_parent;
+typedef struct font_lang_parent {allocation_probe memory;sync_mutex_t mutex;allocation_probe *font;size_t font_calls_at_failure;} font_lang_parent;
 static stl_status font_lang_allocate(void *context,size_t bytes,void **out) {
-    font_lang_parent *parent=context;cmeta_mutex_lock(&parent->mutex);stl_allocator allocator=allocation_probe_allocator(&parent->memory);
-    stl_status status=allocator.allocate(allocator.context,bytes,out);if(status!=STL_OK && parent->font!=NULL)parent->font_calls_at_failure=parent->font->calls;cmeta_mutex_unlock(&parent->mutex);return status;
+    font_lang_parent *parent=context;sync_mutex_lock(&parent->mutex);stl_allocator allocator=allocation_probe_allocator(&parent->memory);
+    stl_status status=allocator.allocate(allocator.context,bytes,out);if(status!=STL_OK && parent->font!=NULL)parent->font_calls_at_failure=parent->font->calls;sync_mutex_unlock(&parent->mutex);return status;
 }
-static void font_lang_free(void *context,void *storage,size_t bytes) {font_lang_parent *parent=context;cmeta_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);cmeta_mutex_unlock(&parent->mutex);}
+static void font_lang_free(void *context,void *storage,size_t bytes) {font_lang_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
 static stl_allocator font_lang_allocator(font_lang_parent *parent){return (stl_allocator){parent,font_lang_allocate,font_lang_free};}
 static hb_language_storage_status_t font_lang_native_allocate(void *context,size_t bytes,void **out) {
     stl_status status=font_lang_allocate(context,bytes,out);return status==STL_OK?HB_LANGUAGE_STORAGE_OK:status==STL_CAPACITY_EXCEEDED?HB_LANGUAGE_STORAGE_CAPACITY_EXCEEDED:HB_LANGUAGE_STORAGE_OUT_OF_MEMORY;
@@ -24,7 +24,7 @@ suite("actual Font process language admission") {
     static hb_language_allocator_t native;static bool native_active;static hb_blob_t *source;static vstr bytes;
     static gty_font *font,*clone;static gty_terminal terminal;static gty_render_state state;static font_lang_worker worker;
     static const gty_font_options options={16u,128u,128u,8u,true};
-    before_each(){parent=(font_lang_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};cmeta_mutex_init(&parent.mutex);check_not_null(parent.mutex);fonts=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};clones=fonts;
+    before_each(){parent=(font_lang_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parent.mutex);check_not_null(parent.mutex);fonts=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};clones=fonts;
         source=test_context_owner_font(false,5u,2u);check_not_null(source);unsigned length=0u;const char *data=hb_blob_get_data(source,&length);bytes=vstr_from_buf(data,length);
         check_equal(gty_terminal_init(gty_heap_allocator(),&terminal,1u,8u),GTY_OK);check_equal(gty_render_state_init(gty_heap_allocator(),&state,1u,8u),GTY_OK);
         check_equal(gty_terminal_feed(&terminal,(const uint8_t *)"AAAAA",5u),GTY_OK);size_t copied=0u;check_equal(gty_render_state_sync(&state,&terminal.screen,&copied),GTY_OK);
@@ -32,7 +32,7 @@ suite("actual Font process language admission") {
     after_each(){if(worker.thread!=NULL){check_equal(sync_thread_join(&worker.thread),SALTS_OK);sync_thread_destroy(&worker.thread);}gty_font_destroy(clone);clone=NULL;gty_font_destroy(font);font=NULL;
         if(native_active){check_equal(hb_language_storage_close(&native),HB_LANGUAGE_STORAGE_OK);native_active=false;}check_equal(gty_font_language_close(&owner),GTY_OK);
         gty_render_state_destroy(&state);gty_terminal_destroy(&terminal);hb_blob_destroy(source);source=NULL;
-        check_equal(parent.memory.used,(size_t)0u);check_equal(parent.memory.live,(size_t)0u);check_equal(fonts.used,(size_t)0u);check_equal(clones.used,(size_t)0u);cmeta_mutex_destroy(&parent.mutex);}
+        check_equal(parent.memory.used,(size_t)0u);check_equal(parent.memory.live,(size_t)0u);check_equal(fonts.used,(size_t)0u);check_equal(clones.used,(size_t)0u);sync_mutex_destroy(&parent.mutex);}
     it("requires valid empty owner and keeps occupied scope identity") {
         stl_allocator absent={0};check_equal(gty_font_language_open(absent,&owner),GTY_INVALID_ARGUMENT);check_equal(gty_font_language_open(font_lang_allocator(&parent),NULL),GTY_INVALID_ARGUMENT);
         check_equal(gty_font_language_open(font_lang_allocator(&parent),&owner),GTY_OK);size_t calls=parent.memory.calls;check_equal(calls,(size_t)2u);check_true(gty_font_language_active(&owner));

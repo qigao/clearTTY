@@ -5,12 +5,12 @@
 #include <tinytest.h>
 
 typedef struct gd_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;hb_shape_plan_t *plan;hb_buffer_t *buffer;unsigned profile,sets;bool rtl;} gd_graph;
-typedef struct gd_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool measure,gate,refuse;size_t max_request,gate_bytes;unsigned entered;void *nested;bool nested_entered,nested_ok;} gd_parent;
+typedef struct gd_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool measure,gate,refuse;size_t max_request,gate_bytes;unsigned entered;void *nested;bool nested_entered,nested_ok;} gd_parent;
 static bool gd_nested_query(void *context);
 static void *gd_allocate(void *context,size_t bytes) {gd_parent *parent=context;void *storage=NULL;sync_mutex_lock(&parent->mutex);
     if(parent->gate && bytes==parent->gate_bytes && parent->entered==0u && parent->refuse)parent->memory.fail_at=parent->memory.calls+1u;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);if(parent->measure && bytes>parent->max_request)parent->max_request=bytes;
-    if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=gd_nested_query(nested);return status==STL_OK?storage:NULL;}
 static void gd_deallocate(void *context,void *storage,size_t bytes) {gd_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
 static hb_face_allocator_t gd_allocator(gd_parent *parent) {return (hb_face_allocator_t){parent,gd_allocate,gd_deallocate};}
@@ -47,10 +47,10 @@ static void gd_run(void *context) {gd_worker *worker=context;if(worker->release)
 
 suite("selected GDEF mark-set digest owners") {
     static gd_graph graph;static gd_parent parents[2];static gd_worker workers[4];const unsigned counts[]={0u,1u,9u,65u};
-    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(gd_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(gd_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
         for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}gd_destroy(&graph);
-        for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
+        for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     for(unsigned profile=0u;profile<TEST_GDEF_PROFILES;++profile){for(unsigned ci=0u;ci<4u;++ci){for(unsigned rtl=0u;rtl<2u;++rtl){
     it("preserves glyph classes and exact mark-filtered ligatures with cold and warm digests profile=%u count=%u rtl=%u",profile,counts[ci],rtl) {
         check_true(gd_create(&graph,profile,counts[ci],rtl!=0u,&parents[0],&parents[1]));check_true(gd_metadata(&graph));check_true(gd_plan(&graph,ci%2u==0u));bool shaped=gd_shape(&graph,graph.plan,graph.buffer);

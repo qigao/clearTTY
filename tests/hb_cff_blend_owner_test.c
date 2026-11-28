@@ -5,12 +5,12 @@
 #include <tinytest.h>
 
 typedef struct cb_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;hb_draw_funcs_t *draw;hb_shape_plan_t *plan;hb_buffer_t *buffer;unsigned regions,mode;} cb_graph;
-typedef struct cb_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool gate,refuse;unsigned entered;void *nested;bool nested_entered,nested_ok;} cb_parent;
+typedef struct cb_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool gate,refuse;unsigned entered;void *nested;bool nested_entered,nested_ok;} cb_parent;
 static bool cb_nested_query(void *context);
 static void *cb_allocate(void *context,size_t bytes) {cb_parent *parent=context;void *storage=NULL;sync_mutex_lock(&parent->mutex);
     if(parent->gate && parent->entered==0u && parent->refuse)parent->memory.fail_at=parent->memory.calls+1u;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
-    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
     sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=cb_nested_query(nested);return status==STL_OK?storage:NULL;}
 static void cb_deallocate(void *context,void *storage,size_t bytes) {cb_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
@@ -51,10 +51,10 @@ static void cb_run(void *context) {cb_worker *worker=context;if(worker->release)
 
 suite("selected CFF2 blend scalar cache and payload owners") {
     static cb_graph graph;static hb_font_t *alternate;static cb_parent parents[2];static cb_worker workers[4];const unsigned regions[]={0u,1u,17u};
-    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(cb_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(cb_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
         for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_font_destroy(alternate);alternate=NULL;cb_destroy(&graph);
-        for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
+        for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     for(unsigned ri=0u;ri<3u;++ri){for(unsigned mode=0u;mode<4u;++mode){for(unsigned operation=0u;operation<CB_OPERATIONS;++operation){
     it("preserves actual blended extents drawing and marks with zero and varied coordinates regions=%u mode=%u operation=%u",regions[ri],mode,operation) {
         check_true(cb_create(&graph,regions[ri],mode,&parents[0],&parents[1]));size_t before=parents[0].memory.calls,font_calls=parents[1].memory.calls;

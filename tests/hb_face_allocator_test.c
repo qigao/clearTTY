@@ -48,15 +48,15 @@ static void face_nested_deallocate(void *context,void *storage,size_t bytes) {
     face_nested_probe *probe=context;allocation_probe_deallocate(probe->outer,storage,bytes);
 }
 typedef struct face_race_probe {
-    allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;unsigned entered;bool gate;
+    allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;unsigned entered;bool gate;
 } face_race_probe;
 static void *face_race_allocate(void *context,size_t bytes) {
     face_race_probe *probe=context;sync_mutex_lock(&probe->mutex);void *storage=NULL;
     stl_status status=allocation_probe_allocate(&probe->memory,bytes,&storage);
     if(probe->gate) {
         ++probe->entered;
-        if(probe->entered==4u){probe->gate=false;cmeta_cond_broadcast(&probe->condition);}
-        while(probe->gate)cmeta_cond_wait(&probe->condition,&probe->mutex);
+        if(probe->entered==4u){probe->gate=false;sync_cond_broadcast(&probe->condition);}
+        while(probe->gate)sync_cond_wait(&probe->condition,&probe->mutex);
     }
     sync_mutex_unlock(&probe->mutex);return status==STL_OK?storage:NULL;
 }
@@ -84,7 +84,7 @@ suite("HarfBuzz selected face metadata") {
     after_each() {
         if(race.mutex!=NULL) {
             sync_mutex_lock(&race.mutex);race.gate=false;
-            if(race.condition!=NULL)cmeta_cond_broadcast(&race.condition);
+            if(race.condition!=NULL)sync_cond_broadcast(&race.condition);
             sync_mutex_unlock(&race.mutex);
         }
         for(size_t i=0u;i<4u;++i)if(workers[i].thread!=NULL) {
@@ -92,7 +92,7 @@ suite("HarfBuzz selected face metadata") {
         }
         hb_shape_plan_destroy(second);second=NULL;hb_shape_plan_destroy(plan);plan=NULL;
         hb_face_destroy(reference);reference=NULL;hb_face_destroy(face);face=NULL;hb_blob_destroy(source);source=NULL;
-        cmeta_cond_destroy(&race.condition);sync_mutex_destroy(&race.mutex);
+        sync_cond_destroy(&race.condition);sync_mutex_destroy(&race.mutex);
         check_equal(memory.used,(size_t)0u);check_equal(memory.live,(size_t)0u);
         check_equal(other.used,(size_t)0u);check_equal(other.live,(size_t)0u);
         check_equal(race.memory.used,(size_t)0u);check_equal(race.memory.live,(size_t)0u);
@@ -201,7 +201,7 @@ suite("HarfBuzz selected face metadata") {
         face=hb_face_create(source,0u);check_true(face_warm(face,true));check_equal(memory.calls,(size_t)0u);
     }
     it("frees forced lazy-publication losers and cache contenders in the original concurrent domain") {
-        sync_mutex_init(&race.mutex);check_not_null(race.mutex);cmeta_cond_init(&race.condition);check_not_null(race.condition);
+        sync_mutex_init(&race.mutex);check_not_null(race.mutex);sync_cond_init(&race.condition);check_not_null(race.condition);
         race.memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
         const hb_face_allocator_t allocator={&race,face_race_allocate,face_race_deallocate};
         face=hb_face_create_with_allocator(source,0u,&allocator);check_not_null(face);check_true(face_warm(face,true));
