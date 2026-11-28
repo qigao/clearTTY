@@ -30,7 +30,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <salts/atomic.h>
+#include <atomic/atomic.h>
 
 SALTS_ATOMIC_TYPE(gty_font_refs, uint32_t);
 
