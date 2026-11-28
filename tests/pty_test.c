@@ -6,7 +6,7 @@
 #include <string.h>
 #include <windows.h>
 #include <wchar.h>
-#include <fmt.h>
+#include <core/fmt.h>
 
 static bool contains_bytes(const uint8_t *haystack, size_t haystack_length,
                            const char *needle) {
