@@ -53,16 +53,16 @@ static gty_status refine_outline(const FT_Outline *raw,FT_Outline *out,unsigned 
 }
 static void zero_cap(FT_Outline *out,FT_Vector center,double radius,bool round) {
     if (!round) {
-        cap_point(out,center.x-radius,center.y-radius,FT_CURVE_TAG_ON); cap_point(out,center.x-radius,center.y+radius,FT_CURVE_TAG_ON);
-        cap_point(out,center.x+radius,center.y+radius,FT_CURVE_TAG_ON); cap_point(out,center.x+radius,center.y-radius,FT_CURVE_TAG_ON);
+        cap_point(out,(double)center.x-radius,(double)center.y-radius,FT_CURVE_TAG_ON); cap_point(out,(double)center.x-radius,(double)center.y+radius,FT_CURVE_TAG_ON);
+        cap_point(out,(double)center.x+radius,(double)center.y+radius,FT_CURVE_TAG_ON); cap_point(out,(double)center.x+radius,(double)center.y-radius,FT_CURVE_TAG_ON);
     } else {
         const double step = -3.14159265358979323846/8.,k = 4./3.*tan(step/4.);
-        cap_point(out,center.x+radius,center.y,FT_CURVE_TAG_ON);
+        cap_point(out,(double)center.x+radius,(double)center.y,FT_CURVE_TAG_ON);
         for (unsigned i = 0; i < 16u; ++i) {
             double a = i*step,b = (i+1u)*step,ca = cos(a),sa = sin(a),cb = cos(b),sb = sin(b);
-            cap_point(out,center.x+radius*(ca-k*sa),center.y+radius*(sa+k*ca),FT_CURVE_TAG_CUBIC);
-            cap_point(out,center.x+radius*(cb+k*sb),center.y+radius*(sb-k*cb),FT_CURVE_TAG_CUBIC);
-            cap_point(out,center.x+radius*cb,center.y+radius*sb,FT_CURVE_TAG_ON);
+            cap_point(out,(double)center.x+radius*(ca-k*sa),(double)center.y+radius*(sa+k*ca),FT_CURVE_TAG_CUBIC);
+            cap_point(out,(double)center.x+radius*(cb+k*sb),(double)center.y+radius*(sb-k*cb),FT_CURVE_TAG_CUBIC);
+            cap_point(out,(double)center.x+radius*cb,(double)center.y+radius*sb,FT_CURVE_TAG_ON);
         }
     }
     out->contours[out->n_contours++] = (unsigned short)(out->n_points-1u);
@@ -71,16 +71,16 @@ static void half_cap(FT_Outline *out,FT_Vector center,double radius,bool round,d
     double tx = cos(angle),ty = sin(angle),sign = start ? -1. : 1.;
     if (!round) {
         double nx = -ty*radius*sign,ny = tx*radius*sign,dx = tx*radius*sign,dy = ty*radius*sign;
-        cap_point(out,center.x+nx,center.y+ny,FT_CURVE_TAG_ON); cap_point(out,center.x+nx+dx,center.y+ny+dy,FT_CURVE_TAG_ON);
-        cap_point(out,center.x-nx+dx,center.y-ny+dy,FT_CURVE_TAG_ON); cap_point(out,center.x-nx,center.y-ny,FT_CURVE_TAG_ON);
+        cap_point(out,(double)center.x+nx,(double)center.y+ny,FT_CURVE_TAG_ON); cap_point(out,(double)center.x+nx+dx,(double)center.y+ny+dy,FT_CURVE_TAG_ON);
+        cap_point(out,(double)center.x-nx+dx,(double)center.y-ny+dy,FT_CURVE_TAG_ON); cap_point(out,(double)center.x-nx,(double)center.y-ny,FT_CURVE_TAG_ON);
     } else {
         const double pi = 3.14159265358979323846,step = -pi/8.,k = 4./3.*tan(step/4.); double first = angle+sign*pi/2.;
-        cap_point(out,center.x+radius*cos(first),center.y+radius*sin(first),FT_CURVE_TAG_ON);
+        cap_point(out,(double)center.x+radius*cos(first),(double)center.y+radius*sin(first),FT_CURVE_TAG_ON);
         for (unsigned i = 0; i < 8u; ++i) {
             double a = first+i*step,b = first+(i+1u)*step,ca = cos(a),sa = sin(a),cb = cos(b),sb = sin(b);
-            cap_point(out,center.x+radius*(ca-k*sa),center.y+radius*(sa+k*ca),FT_CURVE_TAG_CUBIC);
-            cap_point(out,center.x+radius*(cb+k*sb),center.y+radius*(sb-k*cb),FT_CURVE_TAG_CUBIC);
-            cap_point(out,center.x+radius*cb,center.y+radius*sb,FT_CURVE_TAG_ON);
+            cap_point(out,(double)center.x+radius*(ca-k*sa),(double)center.y+radius*(sa+k*ca),FT_CURVE_TAG_CUBIC);
+            cap_point(out,(double)center.x+radius*(cb+k*sb),(double)center.y+radius*(sb-k*cb),FT_CURVE_TAG_CUBIC);
+            cap_point(out,(double)center.x+radius*cb,(double)center.y+radius*sb,FT_CURVE_TAG_ON);
         }
     }
     out->contours[out->n_contours++] = (unsigned short)(out->n_points-1u);
@@ -146,7 +146,7 @@ static gty_status build_outline(gty_svg_font *o,unsigned index,gty_svg_style sty
     if (gty_svg_vector_stroke(style)) {
         double det; gty_status det_status = gty_svg_determinant(m,&det); if (det_status != GTY_OK) return det_status;
         if (det == 0.) return GTY_OK; /* SVG does not display an exactly singular transform. */
-        double sx = o->face->size->metrics.x_scale/(65536.*64.),sy = o->face->size->metrics.y_scale/(65536.*64.);
+        double sx = (double)o->face->size->metrics.x_scale/(65536.*64.),sy = (double)o->face->size->metrics.y_scale/(65536.*64.);
         if (!isfinite(sx) || !isfinite(sy) || sx <= 0. || sy <= 0.) return GTY_CAPACITY_EXCEEDED;
         gty_svg_matrix host = {m.xx/sx,m.xy/sx,m.yx/sy,m.yy/sy,0,0}; gty_svg_point origin = source.points[0];
         gty_status status = gty_svg_take_work(o,(uint64_t)source.point_count*64u); if (status != GTY_OK) return status;
@@ -285,8 +285,8 @@ static gty_status build_outline(gty_svg_font *o,unsigned index,gty_svg_style sty
     if (geometry) { status = gty_svg_take_work(o,(uint64_t)result.n_points*STROKE_GEOMETRY_WORK); if (status != GTY_OK) goto cleanup; }
     double ox = m.xx*origin.x+m.xy*origin.y+m.dx,oy = m.yx*origin.x+m.yy*origin.y+m.dy;
     for (unsigned i = 0; i < (unsigned)result.n_points; ++i) {
-        double x = fma(m.xx/scale,result.points[i].x,fma(m.xy/scale,result.points[i].y,ox));
-        double y = -fma(m.yx/scale,result.points[i].x,fma(m.yy/scale,result.points[i].y,oy));
+        double x = fma(m.xx/scale,(double)result.points[i].x,fma(m.xy/scale,(double)result.points[i].y,ox));
+        double y = -fma(m.yx/scale,(double)result.points[i].x,fma(m.yy/scale,(double)result.points[i].y,oy));
         if (!isfinite(x) || !isfinite(y) || x < -32767. || x > 32767. || y < -32767. || y > 32767.) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
         if (geometry) o->stroke_points[i] = (gty_svg_point){.x = x, .y = -y, .tag = (char)FT_CURVE_TAG(result.tags[i])};
         result.points[i] = (FT_Vector){(FT_Pos)llround(x*64.),(FT_Pos)llround(y*64.)};
