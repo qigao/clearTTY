@@ -111,7 +111,7 @@ suite("reflected immutable configuration") {
         check_true(found);
     }
     it("rejects invalid appearance without publishing partial configuration") {
-        const char *bad[] = {"opacity=-0.1","opacity=1.01","opacity=nan","opacity=inf","blur=maybe","decorations=maybe","taskbar_progress=maybe"};
+        const char *bad[] = {"opacity=-0.1","opacity=1.01","opacity=nan","opacity=inf","opacity=.","blur=maybe","decorations=maybe","taskbar_progress=maybe"};
         gty_config config; gty_config_defaults(&config); config.window.opacity = .75f;
         for (size_t i = 0u; i < sizeof(bad)/sizeof(*bad); ++i) {
             tstr input = tstr_format("[font]\nfamily=Consolas\n[window]\n{}\n",bad[i]); check_not_null(input);
