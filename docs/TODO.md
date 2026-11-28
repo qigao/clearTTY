@@ -9,6 +9,16 @@ maps the remaining work to the current owners and verified 2026-11-28 native
 baseline. It is an implementation proposal; its Map extension, CPU quota
 activation and expanded acceptance scopes are not completed features.
 
+## Active roadmap — cross-platform Stun/gCanvas
+
+The [cross-platform design](STUN-GCANVAS-ROADMAP.md) and [tracker #16](https://github.com/qigao/clearTTY/issues/16)
+supersede the previous implementation sequence. Start with the portable terminal
+libraries and independent native transport, then the shared GPU terminal view,
+linked FlexUI shell and platform services. The old resource plan's contracts,
+tests and evidence remain; its private SVG/Map implementation tasks #4–#6 are
+deferred pending the shared font and SDK decisions. Do not treat this change as
+qualification of new backends or platform support.
+
 ## Ghostty / Alacritty gap tracker (2026-11-02)
 
 Tracks the gaps from the user-requested comparison. Current execution priority

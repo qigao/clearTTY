@@ -453,7 +453,7 @@ if(WIN32)
   set_tests_properties(cleartty_hint_command_test PROPERTIES TIMEOUT 20 LABELS headless)
 
   cleartty_add_test(cleartty_image_media_test image_media_test.c)
-  target_link_libraries(cleartty_image_media_test PRIVATE ClearTTY::Platform)
+  target_link_libraries(cleartty_image_media_test PRIVATE ClearTTY::Transport)
   if(TARGET cleartty-icat)
     target_compile_definitions(cleartty_image_media_test PRIVATE
       "CLEARTTY_ICAT_PATH=\"$<TARGET_FILE:cleartty-icat>\"")
@@ -466,7 +466,7 @@ if(WIN32)
   set_tests_properties(cleartty_image_media_test PROPERTIES TIMEOUT 15)
 
   cleartty_add_test(cleartty_pty_test pty_test.c)
-  target_link_libraries(cleartty_pty_test PRIVATE ClearTTY::Platform)
+  target_link_libraries(cleartty_pty_test PRIVATE ClearTTY::Transport)
   target_compile_definitions(cleartty_pty_test PRIVATE
     "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\"")
   add_dependencies(cleartty_pty_test cleartty_pty_child)
@@ -475,17 +475,17 @@ if(WIN32)
   cleartty_add_test(cleartty_termio_test termio_test.c)
   cleartty_add_test(cleartty_progress_session_test progress_session_test.c)
   cleartty_add_test(cleartty_notification_session_test notification_session_test.c)
-  target_link_libraries(cleartty_notification_session_test PRIVATE ClearTTY::Platform)
+  target_link_libraries(cleartty_notification_session_test PRIVATE ClearTTY::Transport)
   target_compile_definitions(cleartty_notification_session_test PRIVATE
     "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\"")
   add_dependencies(cleartty_notification_session_test cleartty_pty_child)
   set_tests_properties(cleartty_notification_session_test PROPERTIES TIMEOUT 10)
-  target_link_libraries(cleartty_progress_session_test PRIVATE ClearTTY::Platform)
+  target_link_libraries(cleartty_progress_session_test PRIVATE ClearTTY::Transport)
   target_compile_definitions(cleartty_progress_session_test PRIVATE
     "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\"")
   add_dependencies(cleartty_progress_session_test cleartty_pty_child)
   set_tests_properties(cleartty_progress_session_test PROPERTIES TIMEOUT 10)
-  target_link_libraries(cleartty_termio_test PRIVATE ClearTTY::Platform ClearTTY::Control)
+  target_link_libraries(cleartty_termio_test PRIVATE ClearTTY::Transport ClearTTY::Control)
   target_compile_definitions(cleartty_termio_test PRIVATE
     "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\"")
   add_dependencies(cleartty_termio_test cleartty_pty_child)

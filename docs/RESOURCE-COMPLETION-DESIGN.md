@@ -3,6 +3,12 @@
 Date: 2026-11-28. Status: implementation proposal. The allocator interfaces,
 CPU quota activation and expanded acceptance scopes below are planned work.
 
+> Roadmap update (2026-11-28): [Stun/gCanvas migration](STUN-GCANVAS-ROADMAP.md)
+> and [#16](https://github.com/qigao/clearTTY/issues/16) supersede the implementation
+> order in this document. Preserve the ownership, resource and failure semantics.
+> #4–#6 are conditional/deferred until the shared font and current SDK decisions;
+> #7–#15 remain open with revised scope. The original plan and evidence follow.
+
 ## Decision and scope
 
 Complete the approved configuration, font coverage, stability and resource work
