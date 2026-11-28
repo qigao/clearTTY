@@ -1,7 +1,7 @@
 #include <cleartty/input.h>
 #include <cleartty/palette.h>
-#include <cmeta_fs.h>
-#include <fmt.h>
+#include <file/fs.h>
+#include <core/fmt.h>
 #include <tinytest.h>
 #include <string.h>
 
@@ -50,7 +50,7 @@ suite("terminal keyboard styles") {
     }
     static keyboard_probe probe;
     static gty_input input;
-    static cmeta_fs_buf_t source;
+    static fs_buf_t source;
     before_each() {
         probe = (keyboard_probe){0};
         const gty_input_host host = {.context = &probe, .text = keyboard_text,
@@ -60,7 +60,7 @@ suite("terminal keyboard styles") {
         check_equal(gty_input_parse_keys(vstr_from_cstr("Ctrl+B=prefix\nPrefix+C=new_tab\n"
             "Prefix+Ctrl+B=send_prefix\nCtrl+Shift+C=copy"), &input.keys), GTY_OK);
     }
-    after_each() { cmeta_fs_buf_free(&source); }
+    after_each() { fs_buf_free(&source); }
 
     it("arms a prefix without PTY bytes and consumes exactly one secondary stroke") {
         bool handled = false;
@@ -152,7 +152,7 @@ suite("terminal keyboard styles") {
     const uint32_t prefixes[] = {0u, 'W', 'X', 'B'};
     for (size_t style = 0u; style < 4u; ++style) {
         it("loads complete shipped %s style and dispatches its split and direction commands", styles[style]) {
-            check_equal(cmeta_fs_read_file(paths[style], &source), 0);
+            check_equal(fs_read_file(paths[style], &source), 0);
             check_equal(gty_input_parse_keys(vstr_from_buf(source.base, source.len), &input.keys), GTY_OK);
             gty_action action = GTY_ACTION_NONE; bool handled = false;
             check_true(gty_keybind_table_lookup(&input.keys, 'C', GTY_MOD_CONTROL | GTY_MOD_SHIFT, &action));
