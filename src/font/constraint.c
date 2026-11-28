@@ -1,5 +1,6 @@
 #include <cleartty/nerd_font.h>
 #include "constraint_internal.h"
+#include <stddef.h>
 
 static double gty_min(double left, double right) { return left < right ? left : right; }
 
