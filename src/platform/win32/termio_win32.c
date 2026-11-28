@@ -341,6 +341,14 @@ static DWORD WINAPI gty_termio_reader(void *context) {
             gty_status terminal_status;
             uint64_t generation;
             EnterCriticalSection(&termio->terminal_lock);
+            /* A failed native resize has already published its new geometry.
+             * Keep draining until the lifecycle owner retires the session, but
+             * never keep mutating a terminal whose first error is latched. */
+            if (termio->reader_status != GTY_OK && termio->reader_status != GTY_CLOSED) {
+                parse_enabled = FALSE;
+                LeaveCriticalSection(&termio->terminal_lock);
+                continue;
+            }
             generation = termio->terminal.screen.generation;
             uint32_t image_delay;
             terminal_status = gty_terminal_advance_time(&termio->terminal, GetTickCount64(), &image_delay);
@@ -353,7 +361,8 @@ static DWORD WINAPI gty_termio_reader(void *context) {
             if (terminal_status != GTY_OK) {
                 gty_status release = gty_screen_set_synchronized_output(&termio->terminal.screen,false);
                 if (release != GTY_OK) terminal_status = release;
-                if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) == GTY_TERMIO_RUNNING)
+                if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) == GTY_TERMIO_RUNNING &&
+                    (termio->reader_status == GTY_OK || termio->reader_status == GTY_CLOSED))
                     termio->reader_status = terminal_status;
                 parse_enabled = FALSE;
             }
@@ -828,20 +837,29 @@ gty_status gty_termio_resize(gty_termio *termio, uint16_t cols, uint16_t rows) {
     if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) !=
         GTY_TERMIO_RUNNING) return GTY_INVALID_STATE;
     EnterCriticalSection(&termio->terminal_lock);
-    if (termio->screen_namespace == UINT64_MAX) {
-        LeaveCriticalSection(&termio->terminal_lock); return GTY_CAPACITY_EXCEEDED;
+    status = termio->reader_status;
+    if (status != GTY_OK && status != GTY_CLOSED) {
+        LeaveCriticalSection(&termio->terminal_lock); return status;
     }
     if (termio->screen_namespace == 0u) {
         LeaveCriticalSection(&termio->terminal_lock); return GTY_INVALID_STATE;
+    }
+    if (termio->terminal.screen.cols == cols && termio->terminal.screen.rows == rows) {
+        LeaveCriticalSection(&termio->terminal_lock); return GTY_OK;
+    }
+    if (termio->screen_namespace == UINT64_MAX) {
+        LeaveCriticalSection(&termio->terminal_lock); return GTY_CAPACITY_EXCEEDED;
     }
     history_rows = termio->terminal.screen.history_capacity;
     LeaveCriticalSection(&termio->terminal_lock);
     status = gty_screen_init_with_history(termio->allocator, &candidate, rows, cols, history_rows);
     if (status != GTY_OK) return status;
-    /* Keep the reader draining while Windows performs its resize request. */
-    status = gty_pty_resize(termio->pty, cols, rows);
-    if (status != GTY_OK) { gty_screen_destroy(&candidate); return status; }
     EnterCriticalSection(&termio->terminal_lock);
+    status = termio->reader_status;
+    if (status != GTY_OK && status != GTY_CLOSED) {
+        LeaveCriticalSection(&termio->terminal_lock);
+        gty_screen_destroy(&candidate); return status;
+    }
     previous = termio->terminal.screen;
     status = gty_screen_copy_reflowed(&previous, &candidate);
     if (status != GTY_OK) {
@@ -852,8 +870,26 @@ gty_status gty_termio_resize(gty_termio *termio, uint16_t cols, uint16_t rows) {
     ++termio->screen_namespace;
     gty_termio_forget_selection(termio);
     LeaveCriticalSection(&termio->terminal_lock);
+    /* Publish the parser's grid before ConPTY can cause a new-size repaint.
+     * The native call stays outside terminal_lock so its output keeps draining.
+     * ConPTY provides no byte-stream resize ACK: already buffered output is
+     * interpreted using the published grid, never replayed or parsed twice. */
+    status = gty_pty_resize(termio->pty, cols, rows);
     gty_screen_destroy(&previous);
-    return SetEvent(termio->damage_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
+    EnterCriticalSection(&termio->terminal_lock);
+    if (status != GTY_OK && (termio->reader_status == GTY_OK || termio->reader_status == GTY_CLOSED))
+        termio->reader_status = status;
+    if (termio->reader_status != GTY_OK && termio->reader_status != GTY_CLOSED)
+        status = termio->reader_status;
+    LeaveCriticalSection(&termio->terminal_lock);
+    if (!SetEvent(termio->damage_event)) {
+        EnterCriticalSection(&termio->terminal_lock);
+        if (termio->reader_status == GTY_OK || termio->reader_status == GTY_CLOSED)
+            termio->reader_status = GTY_DEPENDENCY_ERROR;
+        status = termio->reader_status;
+        LeaveCriticalSection(&termio->terminal_lock);
+    }
+    return status;
 }
 
 gty_status gty_termio_history_info(gty_termio *termio, gty_history_info *out_info) {

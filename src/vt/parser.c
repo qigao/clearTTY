@@ -670,8 +670,11 @@ static void gty_ground_byte(gty_vt_parser *parser, uint8_t byte) {
         parser->utf8_codepoint = (parser->utf8_codepoint << 6u) | (byte & 0x3fu);
         if (--parser->utf8_remaining == 0u) {
             const uint32_t cp = parser->utf8_codepoint;
+            /* C1 controls have no supported UTF-8 dispatch and cannot be
+             * stored as printable cells used by transcript and navigation. */
             if (cp < parser->utf8_min || cp > UINT32_C(0x10ffff) ||
-                (cp >= UINT32_C(0xd800) && cp <= UINT32_C(0xdfff)))
+                (cp >= UINT32_C(0xd800) && cp <= UINT32_C(0xdfff)) ||
+                (cp >= UINT32_C(0x80) && cp <= UINT32_C(0x9f)))
                 parser->reply_status = GTY_INVALID_DATA;
             else gty_print(parser, cp, false);
         }

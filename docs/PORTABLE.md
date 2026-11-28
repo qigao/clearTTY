@@ -94,7 +94,7 @@ path. `Ctrl+Shift+Alt+S` opens Save as. Restore explicitly with:
 ```
 
 Restore starts new shells and requires the saved font assets. The current save
-format is3; version2 files reject without migration. The save provider requires local transactional NTFS; network shares, other filesystems and
+format is 4; other versions reject without migration. The save provider requires local transactional NTFS; network shares, other filesystems and
 EFS-encrypted files fail. No alternate writer or automatic restore is used.
 
 Four management-key presets are in `share/cleartty/keybindings/`: Windows, Vi,

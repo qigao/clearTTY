@@ -105,6 +105,16 @@ suite("plain text session archives") {
         check_equal(gty_screen_copy_transcript(&source.screen, text, sizeof(text), &length), GTY_INVALID_DATA);
         check_equal(text, "guard"); check_equal(length, (size_t)99u);
     }
+    it("exports the committed prefix after rejecting UTF-8 C1 terminal output") {
+        char text[32] = "guard"; size_t length = 99u;
+        check_equal(feed(&source, "kept\xc2\x85" "discarded"), GTY_INVALID_DATA);
+        check_equal(gty_screen_copy_transcript(&source.screen, text, sizeof(text), &length), GTY_OK);
+        check_equal(text, "kept\n"); check_equal(length, (size_t)5u);
+        check_equal(gty_terminal_init_transcript(gty_heap_allocator(), &restored, 3u, 8u, 16u,
+            vstr_from_cstr(text), gty_terminal_colors_defaults()), GTY_OK);
+        check_equal(gty_screen_copy_transcript(&restored.screen, text, sizeof(text), &length), GTY_OK);
+        check_equal(text, "kept\n");
+    }
     it("rejects malformed UTF8 controls and incomplete lines without publishing output") {
         const char *invalid[] = {"missing LF", "\xc0\xaf\n", "\r\n", "\x1b[2J\n", "\xc2\x85\n", "\xed\xa0\x80\n"};
         for (size_t i = 0u; i < sizeof(invalid)/sizeof(invalid[0]); ++i) {

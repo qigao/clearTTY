@@ -110,6 +110,14 @@ suite("logical terminal text navigation") {
         check_equal(gty_screen_text_move(&terminal.screen,point(0,0),GTY_TEXT_WORD_NEXT,1u,0u,&result),GTY_OK); check_equal(result.col,2u);
         check_equal(gty_screen_text_move(&terminal.screen,result,GTY_TEXT_WORD_NEXT,1u,2u,&result),GTY_OK); check_equal(result.col,5u);
     }
+    it("keeps committed text navigable after rejecting UTF-8 C1 terminal output") {
+        check_equal(feed(&terminal,"one two\xc2\x85" "tail"),GTY_INVALID_DATA);
+        check_equal(gty_screen_text_move(&terminal.screen,point(0,0),GTY_TEXT_WORD_NEXT,1u,0u,&result),GTY_OK);
+        check_equal(result.row,0u); check_equal(result.col,4u);
+        check_equal(gty_screen_text_select(&terminal.screen,result,result,GTY_SELECT_WORD,&selection),GTY_OK);
+        check_equal(gty_screen_copy_logical_lines(&terminal.screen,&selection,text,sizeof(text),&length),GTY_OK);
+        check_equal(text,"two");
+    }
     it("selects a complete wrapped word and logical line in either direction") {
         check_equal(feed(&terminal,"abcdefghij kl"),GTY_OK);
         check_equal(gty_screen_text_select(&terminal.screen,point(1,0),point(0,2),GTY_SELECT_WORD,&selection),GTY_OK);

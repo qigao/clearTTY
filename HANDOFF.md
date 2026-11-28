@@ -1,5 +1,56 @@
 # HANDOFF
 
+## Public-build and terminal-state review fixes (2026-11-28)
+
+- Public CMakePresets.json now contains the documented LLVM-MinGW/MSVC Release
+  and MSVC ASan/fuzz configure/build/test profiles, with separate dependency,
+  build and install directories. The missing x64-mingw-dynamic-release triplet
+  is tracked and shared by SDK production. LLVM-MinGW is the Praktor default.
+  Existing local definitions of the same preset names must be removed/renamed;
+  do not delete or overwrite machine inputs. The historical SDK commit remains
+  6cf093dc053db98bb21b1788eb2fc1ada4df195e, now accessible at qigao/cmeta.
+- TASK=run needs an actual non-ALL run-program target, invoked through the build
+  preset. A plain cmake -P workflow loses the preset's SDK/vendor DLL PATH;
+  application runtime copying can hide this in full builds. The target delegates
+  to the existing RunLocal action, forwards actual CMAKE_CROSSCOMPILING, and
+  preserves argument data and child failure. No duplicate environment resolver.
+- HIGH text-state fix: reject unsupported UTF-8 C1 controls before printable
+  insertion so transcript/navigation can still consume the committed prefix.
+  Preserve current and both saved pending-wrap columns for identical-size Screen
+  copies. Real size changes retain their documented clipping/reflow behavior.
+- HIGH resize order: prepare/reflow and publish the new Screen under
+  terminal_lock BEFORE the ConPTY resize request; release the lock during that
+  request so the reader continues draining. Native/wake failure after commit
+  latches the first error and requires retirement, with no rollback/retry. Do not
+  restore the old native-first ordering or hold terminal_lock across the request.
+  ConPTY supplies no stream-frame boundary: already buffered output can still
+  arrive after publication. See docs/IMPLEMENTATION.md and termio.h for the
+  contract, alternatives and limitations.
+- Same-size TermIO resize is now a genuine no-op, including pending wrap,
+  selection, namespace and mode2026. Tests intended to release synchronized
+  output or exercise keyboard state across resize must use a real size change.
+  The new native fixture delegates to actual ConPTY and waits for an autonomous
+  grow/shrink repaint in primary/alternate banks before allowing resize to return.
+- Configuration rejects opacity=. without partial publication. PORTABLE.md now
+  identifies the existing workspace format4; the persisted format is unchanged.
+- Verification on the Linux review host: four complete text-focused TinyTest
+  suites pass through CTest (192 cases,10576 assertions, no skipped/filtered
+  cases). Before the production edits, the added regressions gave74 expected
+  failures. The focused rerun builds the pinned Unicode/TinyTest/URI sources with
+  canonical re2c4.6 Unicode17 tables, but retains available Core/SIMD libraries,
+  Core/CMeta headers and abort/assert-guarded image/OSC52 isolation helpers; it
+  does not qualify those paths or the full native SDK. Evidence: vt_probe's
+  before/after/pinned CTest logs. The actual numeric helper passes9 cases;
+  its pre-fix source fails the single-dot rejection. The full config suite was
+  not run. The permanent regressions remain in the existing formal test files.
+- CMake4.4.5 preset parsing and an actual CMake/Ninja launch fixture pass, including
+  preset environment inheritance, argument preservation, child failure and the
+  cross-compiling guard (build/review-build-validation.log). Windows product
+  configure/build/CTest, ConPTY, Praktor and full SDK production were NOT run;
+  historical native results below are not validation of this patch. No installer
+  or consumer tests were run. Keep the change unmerged until the relevant native
+  graph and ConPTY regressions pass on the exact revision being reviewed.
+
 ## Apache-2.0 project licensing (2026-11-04)
 
 - The user selected Apache License 2.0 for ClearTTY's project-owned material.

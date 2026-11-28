@@ -31,7 +31,8 @@
         "BUILD_TESTS": false,
         "BUILD_EXAMPLES": false,
         "BUILD_BENCHMARKS": false,
-        "VCPKG_OVERLAY_PORTS": "$penv{CLEARTTY_PORTS_ROOT}"
+        "VCPKG_OVERLAY_PORTS": "$penv{CLEARTTY_PORTS_ROOT}",
+        "VCPKG_OVERLAY_TRIPLETS": "$penv{CLEARTTY_PORTS_ROOT}/../cmake/triplets"
       },
       "condition": {
         "type": "allOf",
@@ -47,6 +48,17 @@
             "rhs": ""
           }
         ]
+      }
+    },
+    {
+      "name": "win-llvm-mingw-sdk-ci",
+      "inherits": "win-llvm-mingw-sdk-user",
+      "binaryDir": "${sourceDir}/build/LlvmMingw-CI",
+      "environment": {
+        "VCPKG_BINARY_SOURCES": "$penv{VCPKG_BINARY_SOURCES}",
+        "VCPKG_OVERLAY_PORTS": null,
+        "VCPKG_OVERLAY_TRIPLETS": null,
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/windows-llvm-mingw-ci"
       }
     },
     {
@@ -114,6 +126,10 @@
     }
   ],
   "buildPresets": [
+    {
+      "name": "win-llvm-mingw-sdk-ci",
+      "configurePreset": "win-llvm-mingw-sdk-ci"
+    },
     {
       "name": "win-llvm-mingw-sdk-user",
       "configurePreset": "win-llvm-mingw-sdk-user"

@@ -342,10 +342,11 @@ gty_status gty_screen_init(stl_allocator allocator, gty_screen *screen, uint32_t
  * Full history evicts its oldest row. All storage is allocated at init. */
 gty_status gty_screen_init_with_history(stl_allocator allocator, gty_screen *screen, uint32_t rows, uint32_t cols,
                                         uint32_t history_rows);
-/* Copies into an independently initialized destination of another size.
+/* Copies into an independently initialized destination of any size.
  * Retains newest history up to destination capacity, clips wide pairs at the
  * right edge in both grids, clamps current/saved cursors, resets margins to the
  * full height and returns to live bottom. No reflow; URL table is deep-copied.
+ * Identical dimensions preserve current/saved pending-wrap columns in both banks.
  * Allocation failure leaves destination intact. Clone metadata uses the
  * destination allocator; shared immutable image pixels/budgets retain their
  * original allocator. Both contexts/code outlive all derived image references,
@@ -363,7 +364,7 @@ gty_status gty_screen_copy_resized(const gty_screen *source, gty_screen *destina
  * unused live rows are omitted during width packing; view returns to bottom and selection expires.
  * Height-only shrink moves displaced whole primary rows into bounded history;
  * growth adds blanks, keeping history browsable and the live origin unchanged.
- * Identical dimensions delegate to legacy clipping. Width packing uses two
+ * Identical dimensions use copy_resized and preserve pending-wrap columns. Width packing uses two
  * O(source cells + destination cells) passes after validation; height-only copies
  * admitted rows. Bounded stack, no extra allocation beyond URL clone. Invalid
  * metadata returns INVALID_DATA without mutation. Example: soft-wrapped ABCDEF

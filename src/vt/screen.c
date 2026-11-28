@@ -552,6 +552,7 @@ gty_status gty_screen_copy_resized(const gty_screen *source, gty_screen *destina
     gty_status status;
     if (source == NULL || destination == NULL || source == destination ||
         source->cells == NULL || destination->cells == NULL) return GTY_INVALID_ARGUMENT;
+    bool same_size = source->rows == destination->rows && source->cols == destination->cols;
     if (!gty_shell_directory_valid(&source->shell_directory)) return GTY_INVALID_STATE;
     if (!gty_progress_valid(&source->progress)) return GTY_INVALID_STATE;
     if (!gty_screen_semantic_valid(source)) return GTY_INVALID_STATE;
@@ -594,7 +595,9 @@ gty_status gty_screen_copy_resized(const gty_screen *source, gty_screen *destina
     memcpy(destination->tab_stops, source->tab_stops, sizeof(destination->tab_stops));
     destination->cursor_row = source->cursor_row < destination->rows ?
         source->cursor_row : destination->rows - 1u;
-    destination->cursor_col = source->cursor_col < destination->cols ?
+    /* At identical dimensions, col == cols is a pending wrap, not overflow. */
+    destination->cursor_col = source->cursor_col < destination->cols ||
+        (same_size && source->cursor_col == destination->cols) ?
         source->cursor_col : destination->cols - 1u;
     destination->cursor_visible = source->cursor_visible;
     destination->cursor_style = source->cursor_style;
@@ -624,7 +627,8 @@ gty_status gty_screen_copy_resized(const gty_screen *source, gty_screen *destina
         destination->saved_cursor[bank] = source->saved_cursor[bank];
         if (destination->saved_cursor[bank].row >= destination->rows)
             destination->saved_cursor[bank].row = destination->rows - 1u;
-        if (destination->saved_cursor[bank].col >= destination->cols)
+        if (destination->saved_cursor[bank].col > destination->cols ||
+            (!same_size && destination->saved_cursor[bank].col == destination->cols))
             destination->saved_cursor[bank].col = destination->cols - 1u;
     }
     history = source->history_count < destination->history_capacity ?

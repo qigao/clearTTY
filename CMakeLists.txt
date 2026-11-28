@@ -48,6 +48,16 @@ if(WIN32)
   endif()
 endif()
 
+# Explicit local launch after the requested build graph. Invoking this target
+# through a build preset retains that profile's SDK/vendor runtime environment.
+add_custom_target(run-program
+  COMMAND "${CMAKE_COMMAND}" -DLOCAL_ACTION=run
+    "-DTURBOAGENT_CROSSCOMPILING=${CMAKE_CROSSCOMPILING}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunLocal.cmake"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+  USES_TERMINAL VERBATIM)
+set_target_properties(run-program PROPERTIES FOLDER "ClearTTY/tools")
+
 include(CTest)
 if(BUILD_TESTING AND CLEARTTY_BUILD_TESTS)
   add_subdirectory(tests)

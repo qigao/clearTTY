@@ -112,6 +112,8 @@ gty_status gty_vt_parser_set_clipboard(gty_vt_parser *parser, unsigned permissio
  * Example: gty_vt_parser_set_image_source(parser, owner, read_image_source). */
 gty_status gty_vt_parser_set_image_source(gty_vt_parser *parser, void *context, gty_image_read_fn reader);
 /* bytes are borrowed only for this synchronous call; partial UTF-8 state is retained.
+ * Malformed UTF-8 and unsupported UTF-8-encoded C1 controls return INVALID_DATA
+ * before insertion into the screen. Existing C0/DEL and 7-bit escape handling applies.
  * A sink failure stops after the failed query, returns its status and discards
  * the unprocessed suffix of this call. Earlier screen edits/replies stay committed;
  * do not retry the whole input. Recursive feed is rejected. */

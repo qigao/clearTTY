@@ -139,15 +139,17 @@ static bool gty_parse_float(vstr value, float *out) {
     size_t index = 0u;
     double number = 0.0;
     double fraction = 0.1;
-    bool decimal = false;
+    bool decimal = false, digit = false;
     if (value.len == 0u) return false;
     for (; index < value.len; ++index) {
         const char byte = value.data[index];
         if (byte == '.' && !decimal) { decimal = true; continue; }
         if (!isdigit((unsigned char)byte)) return false;
+        digit = true;
         if (!decimal) number = number * 10.0 + (double)(byte - '0');
         else { number += (double)(byte - '0') * fraction; fraction *= 0.1; }
     }
+    if (!digit) return false;
     *out = (float)number;
     return true;
 }
