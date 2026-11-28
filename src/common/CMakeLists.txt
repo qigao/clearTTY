@@ -1,6 +1,5 @@
 find_package(JPEG REQUIRED)
 find_package(PNG CONFIG REQUIRED)
-find_package(ZLIB CONFIG REQUIRED)
 find_package(base64 CONFIG REQUIRED)
 add_library(cleartty_common STATIC status.c drop.c font_axes.c font_families.c image_codec.c image_sender.c allocation.c owned_bytes.c base64.c gpu_budget.c)
 add_library(ClearTTY::Common ALIAS cleartty_common)
