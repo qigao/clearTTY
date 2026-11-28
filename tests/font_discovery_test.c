@@ -2,7 +2,7 @@
 #include <cleartty/font_discovery.h>
 #include <cleartty/terminal.h>
 #include <tinytest.h>
-#include <cmeta_fs.h>
+#include <file/fs.h>
 #include <windows.h>
 #include <string.h>
 #include <limits.h>
@@ -96,12 +96,12 @@ suite("Windows physical font discovery") {
         char windows_path[MAX_PATH], path[MAX_PATH];
         UINT length = GetWindowsDirectoryA(windows_path, MAX_PATH);
         check_true(length > 0u && length < MAX_PATH);
-        check_equal(cmeta_fs_path_join(path, sizeof(path), windows_path, "Fonts/consola.ttf"), 0);
+        check_equal(fs_path_join(path, sizeof(path), windows_path, "Fonts/consola.ttf"), 0);
         check_equal(gty_font_asset_file(gty_heap_allocator(), path, 700u, &regular), GTY_INVALID_DATA);
         check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,700u,18u,&regular),GTY_INVALID_DATA);
         check_equal(regular.weight, 0u);
         check_equal(regular.face_index, 0u);
-        check_equal(cmeta_fs_path_join(path, sizeof(path), windows_path, "Fonts/msyh.ttc"), 0);
+        check_equal(fs_path_join(path, sizeof(path), windows_path, "Fonts/msyh.ttc"), 0);
         check_equal(gty_font_asset_file(gty_heap_allocator(), path, 400u, &cjk), GTY_OK);
         check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,18u,&regular),GTY_OK);
         check_equal(regular.face_index,cjk.face_index); check_equal(regular.weight,cjk.weight);
@@ -171,7 +171,7 @@ suite("selected font discovery allocation") {
         gty_ft_memory_init(&memory, allocation_probe_allocator(&probe));
         char windows_path[MAX_PATH]; UINT length = GetWindowsDirectoryA(windows_path, MAX_PATH);
         check_true(length > 0u && length < MAX_PATH);
-        check_equal(cmeta_fs_path_join(path, sizeof(path), windows_path, "Fonts/consola.ttf"), 0);
+        check_equal(fs_path_join(path, sizeof(path), windows_path, "Fonts/consola.ttf"), 0);
     }
     after_each() {
         gty_ft_free(&memory.memory, candidate); candidate = NULL;

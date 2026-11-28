@@ -3,9 +3,9 @@
 #include <cleartty/font.h>
 #include <cleartty/terminal.h>
 #include <cleartty/nerd_font.h>
-#include <cmeta_fs.h>
+#include <file/fs.h>
 #include <cmeta_crypto.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <tinytest.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -139,7 +139,7 @@ suite("Nerd Font golden PNGs") {
     static gty_font *font;
     static gty_terminal terminal, caption;
     static gty_render_state state, caption_state;
-    static cmeta_fs_buf_t source, symbols;
+    static fs_buf_t source, symbols;
     static uint8_t *actual, *expected;
     static FT_Library reference_library;
     static FT_Face reference_face;
@@ -159,7 +159,7 @@ suite("Nerd Font golden PNGs") {
         gty_render_state_destroy(&state); gty_render_state_destroy(&caption_state);
         gty_terminal_destroy(&terminal); gty_terminal_destroy(&caption);
         gty_font_destroy(font); font = NULL;
-        cmeta_fs_buf_free(&source); cmeta_fs_buf_free(&symbols);
+        fs_buf_free(&source); fs_buf_free(&symbols);
         if (factory != NULL) IWICImagingFactory_Release(factory);
         factory = NULL;
         if (SUCCEEDED(com_status)) CoUninitialize();
@@ -193,14 +193,14 @@ suite("Nerd Font golden PNGs") {
                 size_t covered, length, differing = 0u, first = 0u, i;
                 char actual_path[2048], expected_path[2048];
                 int path_length;
-                check_equal(cmeta_fs_read_file(kind == 0u ? CLEARTTY_UNPATCHED_FONT_PATH :
+                check_equal(fs_read_file(kind == 0u ? CLEARTTY_UNPATCHED_FONT_PATH :
                     CLEARTTY_NERD_FONT_PATH, &source), 0);
                 if (kind == 0u) {
                     uint8_t digest[32];
                     check_equal(cmeta_sha256(source.base, source.len, digest), 0);
                     check_equal(memcmp(digest, primary_digest, sizeof(digest)), 0);
                 }
-                check_equal(cmeta_fs_read_file(CLEARTTY_SYMBOLS_FONT_PATH, &symbols), 0);
+                check_equal(fs_read_file(CLEARTTY_SYMBOLS_FONT_PATH, &symbols), 0);
                 check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(source.base, source.len), &options, &font), GTY_OK);
                 metrics = test_font_metrics(font);
                 width = SHEET_COLUMNS * 3u * (CONTEXT_COLUMNS * metrics.cell_width + 2u * MARGIN);

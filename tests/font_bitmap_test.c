@@ -5,8 +5,8 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_PARAMETER_TAGS_H
-#include <cmeta_fs.h>
-#include <fmt.h>
+#include <file/fs.h>
+#include <core/fmt.h>
 #include <windows.h>
 #include "bitmap_font_fixture.h"
 #include "sbix_overlay_fixture.h"
@@ -40,7 +40,7 @@ suite("exact OpenType bitmap strikes") {
         tstr_free(atlas_copy); atlas_copy = NULL;
         tstr_free(transport); transport = NULL;
         gty_font_asset_destroy(&asset);
-        if (file_created) { check_equal(cmeta_fs_unlink(path), 0); file_created = false; }
+        if (file_created) { check_equal(fs_unlink(path), 0); file_created = false; }
         if (face != NULL) (void)FT_Done_Face(face); face = NULL;
         if (library != NULL) (void)FT_Done_FreeType(library); library = NULL;
         gty_font_destroy(candidate); candidate = NULL; gty_font_destroy(font); font = NULL;
@@ -52,7 +52,7 @@ suite("exact OpenType bitmap strikes") {
         blob = kind >= 10u ? test_pe_font(kind == 11u,true,3u,TEST_PE_REGULAR) : kind == 0u ? test_bdf_font(TEST_BDF_REGULAR) : kind == 1u ? test_bdf_depth_font(4u,3u,2u,TEST_BDF_DEPTH_GOOD) : kind == 2u ? test_pcf_font(63u,true,true,TEST_PCF_REGULAR) : kind == 3u ? test_fnt_font(false,TEST_FNT_REGULAR) : kind == 4u ? test_fnt_font(true,TEST_FNT_REGULAR) : kind == 5u ? test_fon_font(true,TEST_FON_REGULAR) : kind == 9u ? test_sbix_overlay_font(TEST_SBIX_OVERLAY) : test_bitmap_font(kind-6u,false,false); check_not_null(blob);
         unsigned length; const char *bytes = hb_blob_get_data(blob,&length); transport = test_font_transport(vstr_from_buf(bytes,length),layout,header); check_not_null(transport); unsigned index = kind == 5u || kind >= 10u ? 1u : 0u,weight = index ? 700u : 400u; const gty_font_axes axes = {0}; const gty_font_options options = {16u,256u,256u,8u,true}; gty_font_source source = {vstr_from_buf(bytes,length),index}; check_equal(gty_font_create_configured(gty_heap_allocator(), source,&options,1.f,&axes,weight,&candidate),GTY_OK);
         if (route) {
-            int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/gzip-font-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init(transport,tstr_len(transport)); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true;
+            int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/gzip-font-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init(transport,tstr_len(transport)); check_equal(fs_write_file(path,&file),0); file_created = true;
             check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,weight,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,weight,&asset),GTY_OK); check_equal(asset.face_index,index); check_equal(asset.weight,weight); check_equal(asset.bytes.len,(size_t)length); check_equal(asset.bytes.data,bytes,length); source = (gty_font_source){asset.bytes,asset.face_index};
         } else source.bytes = tstr_to_v(transport);
         check_equal(gty_font_create_configured(gty_heap_allocator(), source,&options,1.f,&axes,weight,&font),GTY_OK); hb_blob_destroy(blob); blob = NULL; tstr_free(transport); transport = NULL; gty_font_asset_destroy(&asset);
@@ -76,7 +76,7 @@ suite("exact OpenType bitmap strikes") {
         else if (fault == 1u) { if (layout < 3u) transport[2] = 0; else if (layout < 6u) transport[3] = '0'; else transport[2] |= 32; }
         else { tstr nested = test_font_transport(tstr_to_v(transport),layout,1u); check_not_null(nested); tstr_free(transport); transport = nested; }
         if (!route) { const gty_font_options options = {16u,256u,256u,8u,true}; check_equal(gty_font_create(gty_heap_allocator(), tstr_to_v(transport),&options,&font),GTY_INVALID_DATA); check_null(font); }
-        else { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-gzip-font-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init(transport,tstr_len(transport)); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data); check_equal(asset.face_index,0u); check_equal(asset.weight,0u); }
+        else { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-gzip-font-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init(transport,tstr_len(transport)); check_equal(fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data); check_equal(asset.face_index,0u); check_equal(asset.weight,0u); }
     }
     }
     for (unsigned layout = 0; layout < 9u; ++layout) for (unsigned fault = 0; fault < 4u; ++fault) {
@@ -159,13 +159,13 @@ suite("exact OpenType bitmap strikes") {
         }
         gty_status expected = fault == 4u || fault == 17u || fault == 24u ? GTY_CAPACITY_EXCEEDED : GTY_INVALID_DATA; gty_fnt_container directory = {.count = 91u}; check_equal(gty_font_collect_winfont(gty_heap_allocator(),tstr_to_v(transport),&directory),expected); check_equal(directory.count,91u);
         const gty_font_options options = {16u,256u,256u,8u,true}; check_equal(gty_font_create(gty_heap_allocator(), tstr_to_v(transport),&options,&font),expected); check_null(font);
-        int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-pe-font-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init(transport,tstr_len(transport)); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true;
+        int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-pe-font-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init(transport,tstr_len(transport)); check_equal(fs_write_file(path,&file),0); file_created = true;
         check_equal(gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),expected); check_null(asset.bytes.data); check_equal(asset.face_index,0u); check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset),expected); check_null(asset.bytes.data); check_equal(asset.face_index,0u);
     }
     }
     for (unsigned pe64 = 0; pe64 < 2u; ++pe64) for (unsigned profile = TEST_PE_SIZES; profile <= TEST_PE_SHARED; ++profile) for (unsigned request = 0; request < 3u; ++request) {
     it("selects exact PE weight size and language leaf or reports ambiguity pe64=%u profile=%u request=%u",pe64,profile,request) {
-        blob = test_pe_font(pe64 != 0u,true,7u,profile); check_not_null(blob); unsigned length; const char *bytes = hb_blob_get_data(blob,&length); int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/sized-pe-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init((char *)bytes,length); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true;
+        blob = test_pe_font(pe64 != 0u,true,7u,profile); check_not_null(blob); unsigned length; const char *bytes = hb_blob_get_data(blob,&length); int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/sized-pe-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init((char *)bytes,length); check_equal(fs_write_file(path,&file),0); file_created = true;
         unsigned weight = request == 2u ? 700u : 400u,pixels = request == 1u ? 20u : 16u;
         bool valid = profile == TEST_PE_SIZES ? request != 2u : profile == TEST_PE_MULTILINGUAL ? request != 0u : false;
         check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,weight,pixels,&asset),valid ? GTY_OK : GTY_INVALID_DATA);
@@ -197,7 +197,7 @@ suite("exact OpenType bitmap strikes") {
         hb_blob_t *reference = test_pcf_font_charset(format,layout%2u != 0u,layout != 0u,TEST_PCF_REGULAR,"ISO10646","1",entry->scalar,strcmp(entry->registry,"JISX0201.1976") == 0 ? 0x203eu : 0x7eu); check_not_null(reference);
         unsigned reference_length; const char *reference_bytes = hb_blob_get_data(reference,&reference_length); const gty_font_options options = {16u,256u,256u,8u,true}; gty_status made = gty_font_create(gty_heap_allocator(), vstr_from_buf(reference_bytes,reference_length),&options,&candidate); hb_blob_destroy(reference); check_equal(made,GTY_OK);
         gty_font_source source = {vstr_from_buf(bytes,length),0u}; const gty_font_axes axes = {0};
-        if (route) { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/charset-pcf-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init((char *)bytes,length); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_OK); check_equal(asset.face_index,0u); check_equal(asset.bytes.data,bytes,length); source.bytes = asset.bytes; }
+        if (route) { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/charset-pcf-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init((char *)bytes,length); check_equal(fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_OK); check_equal(asset.face_index,0u); check_equal(asset.bytes.data,bytes,length); source.bytes = asset.bytes; }
         check_equal(gty_font_create_configured(gty_heap_allocator(), source,&options,1.f,&axes,400u,&font),GTY_OK); hb_blob_destroy(blob); blob = NULL; gty_font_asset_destroy(&asset);
         bool present; check_equal(gty_font_has_codepoint(font,entry->scalar,&present),GTY_OK); check_true(present); if (entry->raw != entry->scalar && entry->raw != 0x7eu) { bool surrogate = entry->raw >= 0xd800u && entry->raw <= 0xdfffu; check_equal(gty_font_has_codepoint(font,entry->raw,&present),surrogate ? GTY_INVALID_ARGUMENT : GTY_OK); check_equal(present,surrogate); }
         gty_font_metrics actual,expected; check_equal(gty_font_get_metrics(font,&actual),GTY_OK); check_equal(gty_font_get_metrics(candidate,&expected),GTY_OK); check_equal(actual.cell_width,expected.cell_width); check_equal(actual.cell_height,expected.cell_height); check_equal(actual.baseline,expected.baseline);
@@ -214,7 +214,7 @@ suite("exact OpenType bitmap strikes") {
     it("keeps compressed legacy PCF charset mapping exact through direct and file paths sample=%u layout=%u flavor=%u route=%u",sample,layout,flavor,route) {
         static const unsigned choices[] = {3u,6u,15u,17u,32u,44u}; const test_charset_case *entry = &test_charsets[choices[sample]]; blob = test_pcf_font_charset(63u,true,true,TEST_PCF_REGULAR,entry->registry,entry->encoding,entry->raw,0x7eu); check_not_null(blob); unsigned length; const char *bytes = hb_blob_get_data(blob,&length);
         transport = test_font_transport(vstr_from_buf(bytes,length),layout,flavor); check_not_null(transport); gty_font_source source = {tstr_to_v(transport),0u}; const gty_font_options options = {16u,256u,256u,8u,true}; const gty_font_axes axes = {0};
-        if (route) { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/compressed-charset-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init(transport,tstr_len(transport)); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_OK); check_equal(asset.bytes.data,bytes,length); source.bytes = asset.bytes; }
+        if (route) { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/compressed-charset-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init(transport,tstr_len(transport)); check_equal(fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_OK); check_equal(asset.bytes.data,bytes,length); source.bytes = asset.bytes; }
         check_equal(gty_font_create_configured(gty_heap_allocator(), source,&options,1.f,&axes,400u,&font),GTY_OK); tstr_free(transport); transport = NULL; gty_font_asset_destroy(&asset); hb_blob_destroy(blob); blob = NULL; bool present; check_equal(gty_font_has_codepoint(font,entry->scalar,&present),GTY_OK); check_true(present);
         check_equal(gty_screen_put(&terminal.screen,'A'),GTY_OK); check_equal(gty_screen_put(&terminal.screen,entry->scalar),GTY_OK); size_t copied,count; gty_cell_text cells[8]; check_equal(gty_render_state_sync(&state,&terminal.screen,&copied),GTY_OK); check_equal(gty_font_build_row(font,&state,0u,cells,8u,&count),GTY_OK); check_greater(count,(size_t)0u);
     }
@@ -231,7 +231,7 @@ suite("exact OpenType bitmap strikes") {
         const char *encoding = fault == 2u ? "1//IGNORE" : fault == 3u ? "CP1252" : fault == 4u ? "3" : fault == 6u ? "CP932" : fault == 7u ? "12" : "2";
         uint32_t code = fault == 3u || fault == 6u ? 0x81u : fault == 4u ? 0xa5u : fault == 5u ? 0x100u : 0xa1u;
         blob = test_pcf_font_charset(order ? 63u : 0u,true,true,TEST_PCF_REGULAR,registry,encoding,code,0x7eu); check_not_null(blob); unsigned length; const char *bytes = hb_blob_get_data(blob,&length); const gty_font_options options = {16u,256u,256u,8u,true}; check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(bytes,length),&options,&font),GTY_INVALID_DATA); check_null(font);
-        int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-charset-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init((char *)bytes,length); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true;
+        int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-charset-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init((char *)bytes,length); check_equal(fs_write_file(path,&file),0); file_created = true;
         bool metadata_bad = fault < 3u || fault == 7u; check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset),metadata_bad ? GTY_INVALID_DATA : GTY_OK);
         if (metadata_bad) check_null(asset.bytes.data); else { gty_font_source source = {asset.bytes,asset.face_index}; const gty_font_axes axes = {0}; check_equal(gty_font_create_configured(gty_heap_allocator(), source,&options,1.f,&axes,400u,&font),GTY_INVALID_DATA); check_null(font); check_equal(asset.bytes.data,bytes,length); }
     }
@@ -242,7 +242,7 @@ suite("exact OpenType bitmap strikes") {
         unsigned length; const char *bytes = hb_blob_get_data(blob,&length); unsigned index = !form ? 0u : form == 1u ? 1u : 2u,weight = form ? 700u : 400u; bool proportional = form ? version == 0u : version != 0u;
         if (compression) { transport = test_font_transport(vstr_from_buf(bytes,length),compression-1u,sample%3u); check_not_null(transport); }
         gty_font_source source = {compression ? tstr_to_v(transport) : vstr_from_buf(bytes,length),index};
-        if (route) { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/fnt-charset-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init((char *)source.bytes.data,source.bytes.len); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,weight,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,weight,&asset),GTY_OK); check_equal(asset.face_index,index); check_equal(asset.weight,weight); check_equal(asset.bytes.len,(size_t)length); check_equal(asset.bytes.data,bytes,length); source = (gty_font_source){asset.bytes,asset.face_index}; }
+        if (route) { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/fnt-charset-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init((char *)source.bytes.data,source.bytes.len); check_equal(fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,weight,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,weight,&asset),GTY_OK); check_equal(asset.face_index,index); check_equal(asset.weight,weight); check_equal(asset.bytes.len,(size_t)length); check_equal(asset.bytes.data,bytes,length); source = (gty_font_source){asset.bytes,asset.face_index}; }
         const gty_font_options options = {16u,256u,256u,8u,true}; const gty_font_axes axes = {0}; check_equal(gty_font_create_configured(gty_heap_allocator(), source,&options,1.f,&axes,weight,&font),GTY_OK); hb_blob_destroy(blob); blob = NULL; tstr_free(transport); transport = NULL; gty_font_asset_destroy(&asset);
         bool present; check_equal(gty_font_has_codepoint(font,entry->scalar,&present),GTY_OK); check_true(present); check_equal(gty_font_has_codepoint(font,0x10ffffu,&present),GTY_OK); check_false(present);
         gty_font_metrics metrics; check_equal(gty_font_get_metrics(font,&metrics),GTY_OK); check_equal(metrics.cell_width,8u); check_equal(metrics.cell_height,16u); check_equal(metrics.baseline,12);
@@ -272,7 +272,7 @@ suite("exact OpenType bitmap strikes") {
         blob = !form ? test_fnt_font_charset(version != 0u,fnt_kind,entry->id,probe) : form == 1u ? test_fon_font_charset(version != 0u,fon_kind,entry->id,probe) : test_pe_font_charset(form == 3u,version != 0u,3u,pe_kind,entry->id,probe); check_not_null(blob); unsigned length; const char *bytes = hb_blob_get_data(blob,&length);
         const gty_font_options options = {16u,256u,256u,8u,true}; check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(bytes,length),&options,&font),GTY_INVALID_DATA); check_null(font);
         transport = test_font_transport(vstr_from_buf(bytes,length),fault == 0u ? 0u : fault == 1u ? 3u : fault == 2u ? 6u : 8u,sample%3u); check_not_null(transport); check_equal(gty_font_create(gty_heap_allocator(), tstr_to_v(transport),&options,&font),GTY_INVALID_DATA); check_null(font);
-        int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-fnt-charset-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init(transport,tstr_len(transport)); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true;
+        int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-fnt-charset-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init(transport,tstr_len(transport)); check_equal(fs_write_file(path,&file),0); file_created = true;
         check_equal(gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data); check_equal(asset.face_index,0u); check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data); check_equal(asset.face_index,0u);
     }
     }
@@ -484,8 +484,8 @@ suite("exact OpenType bitmap strikes") {
         const gty_font_options options = {16u,256u,256u,8u,true};
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(data,length),&options,&font),GTY_INVALID_DATA); check_null(font);
         int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-fon-{}-{}.fon",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path));
-        cmeta_fs_buf_t file_bytes = cmeta_fs_buf_init((char *)data,length);
-        check_equal(cmeta_fs_write_file(path,&file_bytes),0); file_created = true;
+        fs_buf_t file_bytes = fs_buf_init((char *)data,length);
+        check_equal(fs_write_file(path,&file_bytes),0); file_created = true;
         check_equal(gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data);
     }
     }
@@ -494,8 +494,8 @@ suite("exact OpenType bitmap strikes") {
         blob = test_fon_font(true,reverse != 0u ? TEST_FON_REVERSED_SIZES : TEST_FON_SAME_WEIGHT_SIZES); check_not_null(blob);
         unsigned length; const char *data = hb_blob_get_data(blob,&length);
         int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/sized-fon-{}-{}.fon",GetCurrentProcessId(),GetTickCount64());
-        check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file_bytes = cmeta_fs_buf_init((char *)data,length);
-        check_equal(cmeta_fs_write_file(path,&file_bytes),0); file_created = true;
+        check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file_bytes = fs_buf_init((char *)data,length);
+        check_equal(fs_write_file(path,&file_bytes),0); file_created = true;
         check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,pixels,&asset),GTY_OK);
         check_equal(asset.face_index,reverse != 0u ? (pixels == 20u ? 0u : 1u) : (pixels == 20u ? 1u : 0u));
         check_equal(asset.weight,400u); check_equal(asset.bytes.len,(size_t)length); check_equal(asset.bytes.data,data,length);
@@ -516,8 +516,8 @@ suite("exact OpenType bitmap strikes") {
     it("rejects ambiguous FON sizes and family style or weight substitutions kind=%u",kind) {
         blob = test_fon_font(true,kind); check_not_null(blob); unsigned length; const char *data = hb_blob_get_data(blob,&length);
         int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/sized-fon-reject-{}-{}.fon",GetCurrentProcessId(),GetTickCount64());
-        check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file_bytes = cmeta_fs_buf_init((char *)data,length);
-        check_equal(cmeta_fs_write_file(path,&file_bytes),0); file_created = true;
+        check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file_bytes = fs_buf_init((char *)data,length);
+        check_equal(fs_write_file(path,&file_bytes),0); file_created = true;
         check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,kind == TEST_FON_DUPLICATE_SIZE ? 16u : 20u,&asset),GTY_INVALID_DATA);
         check_null(asset.bytes.data); check_equal(asset.face_index,0u); check_equal(asset.weight,0u);
         if (kind == TEST_FON_WEIGHTED_SIZES) {
@@ -540,8 +540,8 @@ suite("exact OpenType bitmap strikes") {
     it("rejects duplicate exact strikes within a file face during sized selection") {
         blob = test_bitmap_font(TEST_BITMAP_SBIX,false,true); check_not_null(blob); unsigned length; const char *data = hb_blob_get_data(blob,&length);
         int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/ambiguous-strike-{}-{}.ttf",GetCurrentProcessId(),GetTickCount64());
-        check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file_bytes = cmeta_fs_buf_init((char *)data,length);
-        check_equal(cmeta_fs_write_file(path,&file_bytes),0); file_created = true;
+        check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file_bytes = fs_buf_init((char *)data,length);
+        check_equal(fs_write_file(path,&file_bytes),0); file_created = true;
         check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset),GTY_INVALID_DATA);
         check_null(asset.bytes.data); check_equal(asset.face_index,0u); check_equal(asset.weight,0u);
     }
@@ -658,7 +658,7 @@ suite("exact OpenType bitmap strikes") {
     it("admits exact decimal scalable BDF source metrics without altering authored device coverage profile=%u depth=%u variant=%u",profile,depth,variant) {
         const gty_font_options options = {16u,128u,128u,8u,true}; blob = test_bdf_decimal_base(1u<<depth,profile); check_not_null(blob); unsigned length; const char *data = hb_blob_get_data(blob,&length); check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(data,length),&options,&candidate),GTY_OK); hb_blob_destroy(blob);
         blob = test_bdf_decimal_font(1u<<depth,profile,variant); check_not_null(blob); data = hb_blob_get_data(blob,&length); unsigned envelope = (profile+depth+variant)%10u,route = (profile+depth+variant)%3u; transport = envelope ? test_font_transport(vstr_from_buf(data,length),envelope-1u,variant%3u) : tstr_new_len(data,length); check_not_null(transport); gty_font_source source = {tstr_to_v(transport),0u}; const gty_font_axes axes = {0};
-        if (route) { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/decimal-bdf-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init(transport,tstr_len(transport)); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_OK); check_equal(asset.bytes.data,data,length); check_equal(asset.bytes.len,(size_t)length); source.bytes = asset.bytes; }
+        if (route) { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/decimal-bdf-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init(transport,tstr_len(transport)); check_equal(fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_OK); check_equal(asset.bytes.data,data,length); check_equal(asset.bytes.len,(size_t)length); source.bytes = asset.bytes; }
         check_equal(gty_font_create_configured(gty_heap_allocator(), source,&options,1.f,&axes,400u,&font),GTY_OK); if (route) check_equal(asset.bytes.data,data,length); else if (!envelope) check_equal(transport,data,length); hb_blob_destroy(blob); blob = NULL; tstr_free(transport); transport = NULL; gty_font_asset_destroy(&asset);
         gty_font_metrics actual,reference; check_equal(gty_font_get_metrics(font,&actual),GTY_OK); check_equal(gty_font_get_metrics(candidate,&reference),GTY_OK); check_equal(actual.cell_width,8u); check_equal(actual.cell_height,16u); check_equal(actual.cell_width,reference.cell_width); check_equal(actual.baseline,reference.baseline);
         for (unsigned stage = 0u; stage < 3u; ++stage) { gty_screen_carriage_return(&terminal.screen); terminal.screen.current.flags &= (uint8_t)~(GTY_CELL_FG_INDEXED|GTY_CELL_FG_DEFAULT); terminal.screen.current.foreground = stage ? UINT32_C(0x8040c080) : UINT32_C(0xffff00ff); terminal.screen.current.attrs = stage == 2u ? GTY_ATTR_INVERSE : 0u; check_equal(gty_screen_put(&terminal.screen,'A'),GTY_OK); check_equal(gty_screen_put(&terminal.screen,0x301u),GTY_OK); check_equal(gty_screen_put(&terminal.screen,0x4e00u),GTY_OK); check_equal(gty_screen_put(&terminal.screen,0x1f600u),GTY_OK);
@@ -691,14 +691,14 @@ suite("exact OpenType bitmap strikes") {
         if (!where && !bad_decimal_bdf[i].grammar) continue;
     it("rejects malformed exact decimal BDF metrics before font or source asset publication case=%u where=%u",i,where) {
         blob = test_bdf_decimal_fault(bad_decimal_bdf[i].line,bad_decimal_bdf[i].vertical,where); check_not_null(blob); unsigned length; const char *data = hb_blob_get_data(blob,&length); transport = where&1u ? test_font_transport(vstr_from_buf(data,length),3u,0u) : tstr_new_len(data,length); check_not_null(transport); const gty_font_options options = {16u,128u,128u,8u,true}; gty_font *out = (gty_font *)(uintptr_t)0x1234u; check_equal(gty_font_create(gty_heap_allocator(), tstr_to_v(transport),&options,&out),GTY_INVALID_DATA); check_null(out);
-        int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-decimal-bdf-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init(transport,tstr_len(transport)); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true; check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data); check_equal(gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data);
+        int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-decimal-bdf-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init(transport,tstr_len(transport)); check_equal(fs_write_file(path,&file),0); file_created = true; check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data); check_equal(gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data);
     }
     }
     for (unsigned depth = 0; depth < 4u; ++depth) for (unsigned version = 2u; version <= 3u; ++version) for (unsigned layout = 0; layout < 9u; ++layout) for (unsigned envelope = 0; envelope < 10u; ++envelope) for (unsigned route = 0; route < 3u; ++route) {
     it("uses explicit horizontal BDF metrics while validating dual-writing global and local vectors depth=%u version=%u layout=%u envelope=%u route=%u",depth,version,layout,envelope,route) {
         const gty_font_options options = {16u,128u,128u,8u,true}; blob = test_bdf_depth_font(1u<<depth,version,layout%4u,TEST_BDF_DEPTH_GOOD); check_not_null(blob); unsigned length; const char *data = hb_blob_get_data(blob,&length); check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(data,length),&options,&candidate),GTY_OK); hb_blob_destroy(blob);
         blob = test_bdf_dual_font(1u<<depth,version,layout,TEST_BDF_DUAL_GOOD); check_not_null(blob); data = hb_blob_get_data(blob,&length); transport = envelope ? test_font_transport(vstr_from_buf(data,length),envelope-1u,layout%3u) : tstr_new_len(data,length); check_not_null(transport); gty_font_source source = {tstr_to_v(transport),0u}; const gty_font_axes axes = {0};
-        if (route) { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/dual-bdf-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init(transport,tstr_len(transport)); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_OK); check_equal(asset.face_index,0u); check_equal(asset.weight,400u); check_equal(asset.bytes.data,data,length); check_equal(asset.bytes.len,(size_t)length); source.bytes = asset.bytes; }
+        if (route) { int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/dual-bdf-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init(transport,tstr_len(transport)); check_equal(fs_write_file(path,&file),0); file_created = true; check_equal(route == 1u ? gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset) : gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_OK); check_equal(asset.face_index,0u); check_equal(asset.weight,400u); check_equal(asset.bytes.data,data,length); check_equal(asset.bytes.len,(size_t)length); source.bytes = asset.bytes; }
         check_equal(gty_font_create_configured(gty_heap_allocator(), source,&options,1.f,&axes,400u,&font),GTY_OK); hb_blob_destroy(blob); blob = NULL; tstr_free(transport); transport = NULL; gty_font_asset_destroy(&asset);
         gty_font_metrics a,b; check_equal(gty_font_get_metrics(font,&a),GTY_OK); check_equal(gty_font_get_metrics(candidate,&b),GTY_OK); check_equal(a.cell_width,8u); check_equal(a.cell_height,16u); check_equal(a.baseline,12); check_equal(a.cell_width,b.cell_width); check_equal(a.cell_height,b.cell_height); check_equal(a.baseline,b.baseline);
         for (unsigned stage = 0u; stage < 3u; ++stage) { gty_screen_carriage_return(&terminal.screen); terminal.screen.current.flags &= (uint8_t)~(GTY_CELL_FG_INDEXED|GTY_CELL_FG_DEFAULT); terminal.screen.current.foreground = stage ? UINT32_C(0x8040c080) : UINT32_C(0xffff00ff); terminal.screen.current.flags &= (uint8_t)~(GTY_CELL_BG_INDEXED|GTY_CELL_BG_DEFAULT); terminal.screen.current.background = UINT32_C(0x00ffffff); terminal.screen.current.attrs = stage == 2u ? GTY_ATTR_INVERSE : 0u; check_equal(gty_screen_put(&terminal.screen,'A'),GTY_OK); check_equal(gty_screen_put(&terminal.screen,0x301u),GTY_OK); check_equal(gty_screen_put(&terminal.screen,0x4e00u),GTY_OK); check_equal(gty_screen_put(&terminal.screen,0x1f600u),GTY_OK);
@@ -717,7 +717,7 @@ suite("exact OpenType bitmap strikes") {
     for (unsigned version = 2u; version <= 3u; ++version) for (unsigned fault = TEST_BDF_DUAL_MISSING_SCALABLE; fault <= TEST_BDF_DUAL_BAD_VERSION; ++fault) for (unsigned envelope = 0u; envelope < 2u; ++envelope) {
     it("rejects incomplete malformed and undeclared BDF vertical metrics before publishing a font or file asset version=%u fault=%u envelope=%u",version,fault,envelope) {
         unsigned layout = fault == TEST_BDF_DUAL_PARTIAL_OVERRIDE ? 7u : fault == TEST_BDF_DUAL_BAD_GLOBAL ? 8u : 0u; blob = test_bdf_dual_font(4u,version,layout,fault); check_not_null(blob); unsigned length; const char *data = hb_blob_get_data(blob,&length); transport = envelope ? test_font_transport(vstr_from_buf(data,length),3u,0u) : tstr_new_len(data,length); check_not_null(transport); const gty_font_options options = {16u,128u,128u,8u,true}; gty_font *sentinel = (gty_font *)(uintptr_t)0x1234u,*out = sentinel; check_equal(gty_font_create(gty_heap_allocator(), tstr_to_v(transport),&options,&out),GTY_INVALID_DATA); check_null(out);
-        int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-dual-bdf-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); cmeta_fs_buf_t file = cmeta_fs_buf_init(transport,tstr_len(transport)); check_equal(cmeta_fs_write_file(path,&file),0); file_created = true; check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data); check_equal(gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data);
+        int n = fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/bad-dual-bdf-{}-{}.bin",GetCurrentProcessId(),GetTickCount64()); check_true(n > 0 && (size_t)n < sizeof(path)); fs_buf_t file = fs_buf_init(transport,tstr_len(transport)); check_equal(fs_write_file(path,&file),0); file_created = true; check_equal(gty_font_asset_file_sized(gty_heap_allocator(), path,400u,16u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data); check_equal(gty_font_asset_file(gty_heap_allocator(), path,400u,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data);
     }
     }
     for (unsigned depth = 0; depth < 4u; ++depth) for (unsigned version = 1; version <= 3u; ++version) for (unsigned layout = 0; layout < (version == 1u ? 1u : 4u); ++layout) {
@@ -830,8 +830,8 @@ suite("exact OpenType bitmap strikes") {
         unsigned length; const char *data = hb_blob_get_data(blob, &length);
         int n = fmt(path, sizeof(path), CLEARTTY_TEST_DUMP_DIR "/bitmap-{}-{}.ttf", GetCurrentProcessId(), GetTickCount64());
         check_true(n > 0 && (size_t)n < sizeof(path));
-        cmeta_fs_buf_t file_bytes = cmeta_fs_buf_init((char *)data, length);
-        check_equal(cmeta_fs_write_file(path, &file_bytes), 0); file_created = true;
+        fs_buf_t file_bytes = fs_buf_init((char *)data, length);
+        check_equal(fs_write_file(path, &file_bytes), 0); file_created = true;
         uint32_t weight = native_kind == 3u || native_kind == 5u || native_kind == 7u || native_kind == 9u ? 700u : 400u,other = weight == 700u ? 400u : 700u;
         if (native_kind < 8u || native_kind >= 10u) { check_equal(gty_font_asset_file(gty_heap_allocator(), path,other,&asset),GTY_INVALID_DATA); check_null(asset.bytes.data); }
         check_equal(gty_font_asset_file(gty_heap_allocator(), path, weight, &asset), GTY_OK); check_equal(asset.weight, weight);

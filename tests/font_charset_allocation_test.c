@@ -6,8 +6,8 @@
 #include "allocation_fixture.h"
 #include "font_compression_fixture.h"
 #include <tinytest.h>
-#include <cmeta_fs.h>
-#include <fmt.h>
+#include <file/fs.h>
+#include <core/fmt.h>
 #include <windows.h>
 
 static hb_blob_t *charset_font_blob(unsigned kind) {
@@ -28,8 +28,8 @@ static gty_status charset_font_operation(unsigned discovery,stl_allocator alloca
 static void charset_font_file(hb_blob_t *blob,char path[1024],bool *created) {
     check_true(fmt(path,1024,CLEARTTY_TEST_DUMP_DIR "/charset-owner-{}-{}.bin",GetCurrentProcessId(),GetTickCount64())>0);
     unsigned length; char *data=hb_blob_get_data_writable(blob,&length); check_not_null(data);
-    cmeta_fs_buf_t buffer=cmeta_fs_buf_init(data,length);
-    check_equal(cmeta_fs_write_file(path,&buffer),0); *created=true;
+    fs_buf_t buffer=fs_buf_init(data,length);
+    check_equal(fs_write_file(path,&buffer),0); *created=true;
 }
 
 suite("compressed font constructor and discovery storage") {
@@ -43,7 +43,7 @@ suite("compressed font constructor and discovery storage") {
     before_each() { memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}; }
     after_each() {
         gty_font_destroy(font); font=NULL; gty_font_asset_destroy(&asset);
-        if (created) { check_equal(cmeta_fs_unlink(path),0); created=false; }
+        if (created) { check_equal(fs_unlink(path),0); created=false; }
         tstr_free(encoded); encoded=NULL; hb_blob_destroy(blob); blob=NULL;
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
@@ -56,8 +56,8 @@ suite("compressed font constructor and discovery storage") {
         check_not_null(encoded);
         int length=fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/transport-owner-{}-{}.bin",GetCurrentProcessId(),GetTickCount64());
         check_true(length>0 && (size_t)length<sizeof(path));
-        cmeta_fs_buf_t buffer=cmeta_fs_buf_init(encoded,tstr_len(encoded));
-        check_equal(cmeta_fs_write_file(path,&buffer),0); created=true;
+        fs_buf_t buffer=fs_buf_init(encoded,tstr_len(encoded));
+        check_equal(fs_write_file(path,&buffer),0); created=true;
         stl_allocator allocator=allocation_probe_allocator(&memory);
         check_equal(charset_font_operation(discovery,allocator,tstr_to_v(encoded),path,&font,&asset),GTY_OK);
         size_t calls=memory.calls; check_true(calls>1u);
@@ -79,8 +79,8 @@ suite("compressed font constructor and discovery storage") {
         check_not_null(encoded);
         int length=fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/transport-peak-{}-{}.bin",GetCurrentProcessId(),GetTickCount64());
         check_true(length>0 && (size_t)length<sizeof(path));
-        cmeta_fs_buf_t buffer=cmeta_fs_buf_init(encoded,tstr_len(encoded));
-        check_equal(cmeta_fs_write_file(path,&buffer),0); created=true;
+        fs_buf_t buffer=fs_buf_init(encoded,tstr_len(encoded));
+        check_equal(fs_write_file(path,&buffer),0); created=true;
         stl_allocator allocator=allocation_probe_allocator(&memory);
         check_equal(charset_font_operation(discovery,allocator,tstr_to_v(encoded),path,&font,&asset),GTY_OK);
         size_t peak=memory.peak;
@@ -100,13 +100,13 @@ suite("compressed font constructor and discovery storage") {
         check_not_null(encoded);
         int length=fmt(path,sizeof(path),CLEARTTY_TEST_DUMP_DIR "/asset-transport-{}-{}.bin",GetCurrentProcessId(),GetTickCount64());
         check_true(length>0 && (size_t)length<sizeof(path));
-        cmeta_fs_buf_t buffer=cmeta_fs_buf_init(encoded,tstr_len(encoded)); check_equal(cmeta_fs_write_file(path,&buffer),0); created=true;
+        fs_buf_t buffer=fs_buf_init(encoded,tstr_len(encoded)); check_equal(fs_write_file(path,&buffer),0); created=true;
         stl_allocator allocator=allocation_probe_allocator(&memory);
         check_equal(charset_font_operation(1u,allocator,tstr_to_v(encoded),path,&font,&asset),GTY_OK);
         allocator=(stl_allocator){0}; check_null(allocator.allocate);
         check_equal(asset.bytes.len,input.len); check_equal(asset.bytes.data,input.data,input.len);
         check_equal(memory.used,input.len+1u); check_equal(memory.live,(size_t)1u);
-        check_equal(cmeta_fs_unlink(path),0); created=false;
+        check_equal(fs_unlink(path),0); created=false;
         tstr_free(encoded); encoded=NULL; hb_blob_destroy(blob); blob=NULL;
         check_equal(charset_font_operation(0u,gty_heap_allocator(),asset.bytes,path,&font,&asset),GTY_OK);
         gty_font_asset_destroy(&asset); check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
@@ -126,7 +126,7 @@ suite("legacy charset constructor and discovery admission") {
     before_each() { memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}; }
     after_each() {
         gty_font_destroy(font); font=NULL; gty_font_asset_destroy(&asset);
-        if (created) { check_equal(cmeta_fs_unlink(path),0); created=false; }
+        if (created) { check_equal(fs_unlink(path),0); created=false; }
         hb_blob_destroy(blob); blob=NULL;
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
@@ -166,7 +166,7 @@ suite("legacy charset constructor and discovery admission") {
         check_equal(charset_font_operation(1u,allocation_probe_allocator(&memory),charset_font_bytes(blob),path,&font,&asset),GTY_OK);
         vstr input=charset_font_bytes(blob); check_equal(asset.bytes.len,input.len); check_equal(asset.bytes.data,input.data,input.len);
         check_equal(memory.used,input.len+1u); check_equal(memory.live,(size_t)1u);
-        check_equal(cmeta_fs_unlink(path),0); created=false; hb_blob_destroy(blob); blob=NULL;
+        check_equal(fs_unlink(path),0); created=false; hb_blob_destroy(blob); blob=NULL;
         check_equal(charset_font_operation(0u,gty_heap_allocator(),asset.bytes,path,&font,&asset),GTY_OK);
         gty_font_asset_destroy(&asset); check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
         bool present=false; check_equal(gty_font_has_codepoint(font,kind==0u?0x4e2du:'M',&present),GTY_OK); check_true(present);

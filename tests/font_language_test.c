@@ -3,7 +3,7 @@
 #include <cleartty/font.h>
 #include <cleartty/font_language.h>
 #include <cleartty/terminal.h>
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 typedef struct font_lang_parent {allocation_probe memory;cmeta_mutex_t mutex;allocation_probe *font;size_t font_calls_at_failure;} font_lang_parent;
@@ -16,7 +16,7 @@ static stl_allocator font_lang_allocator(font_lang_parent *parent){return (stl_a
 static hb_language_storage_status_t font_lang_native_allocate(void *context,size_t bytes,void **out) {
     stl_status status=font_lang_allocate(context,bytes,out);return status==STL_OK?HB_LANGUAGE_STORAGE_OK:status==STL_CAPACITY_EXCEEDED?HB_LANGUAGE_STORAGE_CAPACITY_EXCEEDED:HB_LANGUAGE_STORAGE_OUT_OF_MEMORY;
 }
-typedef struct font_lang_worker {gty_font_language_owner *owner;cmeta_thread_t thread;gty_status status;} font_lang_worker;
+typedef struct font_lang_worker {gty_font_language_owner *owner;sync_thread_t thread;gty_status status;} font_lang_worker;
 static void font_lang_close_thread(void *context){font_lang_worker *worker=context;worker->status=gty_font_language_close(worker->owner);}
 
 suite("actual Font process language admission") {
@@ -29,7 +29,7 @@ suite("actual Font process language admission") {
         check_equal(gty_terminal_init(gty_heap_allocator(),&terminal,1u,8u),GTY_OK);check_equal(gty_render_state_init(gty_heap_allocator(),&state,1u,8u),GTY_OK);
         check_equal(gty_terminal_feed(&terminal,(const uint8_t *)"AAAAA",5u),GTY_OK);size_t copied=0u;check_equal(gty_render_state_sync(&state,&terminal.screen,&copied),GTY_OK);
         native=(hb_language_allocator_t){&parent,font_lang_native_allocate,font_lang_free};}
-    after_each(){if(worker.thread!=NULL){check_equal(cmeta_thread_join(&worker.thread),SALTS_OK);cmeta_thread_destroy(&worker.thread);}gty_font_destroy(clone);clone=NULL;gty_font_destroy(font);font=NULL;
+    after_each(){if(worker.thread!=NULL){check_equal(sync_thread_join(&worker.thread),SALTS_OK);sync_thread_destroy(&worker.thread);}gty_font_destroy(clone);clone=NULL;gty_font_destroy(font);font=NULL;
         if(native_active){check_equal(hb_language_storage_close(&native),HB_LANGUAGE_STORAGE_OK);native_active=false;}check_equal(gty_font_language_close(&owner),GTY_OK);
         gty_render_state_destroy(&state);gty_terminal_destroy(&terminal);hb_blob_destroy(source);source=NULL;
         check_equal(parent.memory.used,(size_t)0u);check_equal(parent.memory.live,(size_t)0u);check_equal(fonts.used,(size_t)0u);check_equal(clones.used,(size_t)0u);cmeta_mutex_destroy(&parent.mutex);}
@@ -76,7 +76,7 @@ suite("actual Font process language admission") {
     }}
     it("closes the language scope on another thread after all Font borrowers finish") {
         check_equal(gty_font_language_open(font_lang_allocator(&parent),&owner),GTY_OK);check_equal(gty_font_create(allocation_probe_allocator(&fonts),bytes,&options,&font),GTY_OK);gty_font_destroy(font);font=NULL;
-        worker=(font_lang_worker){.owner=&owner};check_equal(cmeta_thread_create(&worker.thread,font_lang_close_thread,&worker),SALTS_OK);check_equal(cmeta_thread_join(&worker.thread),SALTS_OK);cmeta_thread_destroy(&worker.thread);
+        worker=(font_lang_worker){.owner=&owner};check_equal(sync_thread_create(&worker.thread,font_lang_close_thread,&worker),SALTS_OK);check_equal(sync_thread_join(&worker.thread),SALTS_OK);sync_thread_destroy(&worker.thread);
         check_equal(worker.status,GTY_OK);check_false(gty_font_language_active(&owner));check_equal(parent.memory.used,(size_t)0u);check_equal(gty_font_language_status(),GTY_INVALID_STATE);
     }
 }

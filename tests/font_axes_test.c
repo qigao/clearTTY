@@ -3,7 +3,7 @@
 #include <cleartty/terminal.h>
 #include <cleartty/config.h>
 #include <tinytest.h>
-#include <cmeta_fs.h>
+#include <file/fs.h>
 #include <windows.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -13,11 +13,11 @@
 #include <math.h>
 #include <string.h>
 
-static int axes_read_font(const char *name, cmeta_fs_buf_t *bytes) {
+static int axes_read_font(const char *name, fs_buf_t *bytes) {
     char directory[MAX_PATH], path[MAX_PATH];
     UINT length = GetWindowsDirectoryA(directory, MAX_PATH);
-    if (length == 0u || length >= MAX_PATH || cmeta_fs_path_join(path, sizeof(path), directory, name) != 0) return -1;
-    return cmeta_fs_read_file(path, bytes);
+    if (length == 0u || length >= MAX_PATH || fs_path_join(path, sizeof(path), directory, name) != 0) return -1;
+    return fs_read_file(path, bytes);
 }
 
 static const gty_font_axes no_axes = {0};
@@ -67,7 +67,7 @@ suite("bounded font coordinate values") {
 }
 
 suite("immutable FreeType HarfBuzz variable fonts") {
-    static cmeta_fs_buf_t source, fixed;
+    static fs_buf_t source, fixed;
     static gty_font *font, *other;
     static FT_Library library;
     static FT_Face face;
@@ -108,7 +108,7 @@ suite("immutable FreeType HarfBuzz variable fonts") {
         if (axes != NULL) (void)FT_Done_MM_Var(library, axes); axes = NULL;
         if (face != NULL) (void)FT_Done_Face(face); face = NULL;
         if (library != NULL) (void)FT_Done_FreeType(library); library = NULL;
-        cmeta_fs_buf_free(&fixed); cmeta_fs_buf_free(&source);
+        fs_buf_free(&fixed); fs_buf_free(&source);
     }
     it("keeps legacy default coordinates and an empty explicit request byte identical") {
         const gty_font_options options = {18u, 4096u, 4096u, 40u, true};
