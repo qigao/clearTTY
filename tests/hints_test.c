@@ -1,7 +1,7 @@
 #include <cleartty/hints.h>
 #include <tinytest.h>
 #include <string.h>
-#include <tstr.h>
+#include <core/tstr.h>
 #include "allocation_fixture.h"
 
 static gty_hint_config hint_config(void) {

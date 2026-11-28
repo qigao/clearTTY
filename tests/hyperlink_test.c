@@ -2,7 +2,7 @@
 #include <cleartty/hyperlink.h>
 #include <cleartty/render.h>
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 #include "allocation_fixture.h"
 

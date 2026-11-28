@@ -1,7 +1,7 @@
 #include "allocation_fixture.h"
 #include "set_font_fixture.h"
 #include <hb.h>
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 static void *so_allocate(void *context,size_t bytes) {stl_allocator allocator=allocation_probe_allocator(context);void *storage=NULL;
@@ -49,7 +49,7 @@ static bool so_prepare(hb_set_t **set,hb_set_t **right,allocation_probe *memory,
     return operation==SO_ADD || operation==SO_SORTED || so_fill(*set,false);
 }
 static void so_drop(hb_set_t **set,hb_set_t **right) {hb_set_destroy(*right);*right=NULL;hb_set_destroy(*set);*set=NULL;}
-typedef struct so_worker {allocation_probe memory;hb_set_t *retained;cmeta_thread_t thread;bool success;} so_worker;
+typedef struct so_worker {allocation_probe memory;hb_set_t *retained;sync_thread_t thread;bool success;} so_worker;
 static void so_run(void *context) {so_worker *worker=context;worker->success=true;hb_set_allocator_t allocator=so_allocator(&worker->memory);
     for(unsigned i=0u;i<16u;++i){hb_set_t *set=hb_set_create_with_allocator(&allocator);
         if(set==NULL || !so_fill(set,false) || !so_valid(set,SO_ADD))worker->success=false;hb_set_destroy(set);}}
@@ -63,7 +63,7 @@ static void so_nested_deallocate(void *context,void *storage,size_t bytes) {so_n
 suite("selected HB set storage") {
     static allocation_probe memory,other;static hb_set_t *set,*right,*copy;static so_worker workers[4];
     before_each(){memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};other=memory;}
-    after_each(){for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}
+    after_each(){for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
             hb_set_destroy(workers[i].retained);workers[i].retained=NULL;}
         hb_set_destroy(copy);copy=NULL;so_drop(&set,&right);check_equal(memory.used,(size_t)0u);check_equal(memory.live,(size_t)0u);check_equal(other.used,(size_t)0u);check_equal(other.live,(size_t)0u);}
     for(unsigned invalid=0u;invalid<3u;++invalid){
@@ -124,13 +124,13 @@ suite("selected HB set storage") {
         check_false(hb_set_allocation_successful(right));check_equal(other.calls,calls);
     }
     it("supports independent concurrent mutation owners"){
-        for(unsigned i=0u;i<4u;++i){workers[i]=(so_worker){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};check_equal(cmeta_thread_create(&workers[i].thread,so_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);check_true(workers[i].success);check_equal(workers[i].memory.used,(size_t)0u);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(so_worker){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};check_equal(sync_thread_create(&workers[i].thread,so_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);check_true(workers[i].success);check_equal(workers[i].memory.used,(size_t)0u);}
     }
     it("releases a retained set on a different thread through the original descriptor"){
         hb_set_allocator_t allocator=so_allocator(&memory);set=hb_set_create_with_allocator(&allocator);check_not_null(set);check_true(so_fill(set,false));
-        workers[0]=(so_worker){.retained=hb_set_reference(set)};hb_set_destroy(set);set=NULL;check_equal(cmeta_thread_create(&workers[0].thread,so_release,&workers[0]),SALTS_OK);
-        check_equal(cmeta_thread_join(&workers[0].thread),SALTS_OK);cmeta_thread_destroy(&workers[0].thread);check_true(workers[0].success);check_equal(memory.used,(size_t)0u);
+        workers[0]=(so_worker){.retained=hb_set_reference(set)};hb_set_destroy(set);set=NULL;check_equal(sync_thread_create(&workers[0].thread,so_release,&workers[0]),SALTS_OK);
+        check_equal(sync_thread_join(&workers[0].thread),SALTS_OK);sync_thread_destroy(&workers[0].thread);check_true(workers[0].success);check_equal(memory.used,(size_t)0u);
     }
     for(unsigned refusal=0u;refusal<5u;++refusal){
     it("isolates a nested selected owner and its admission refusal=%u",refusal){static so_nested nested;nested=(so_nested){.outer=&memory,.inner=&other};other.fail_at=refusal;

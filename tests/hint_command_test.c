@@ -2,7 +2,7 @@
 #include "hint_command_fixture.h"
 #include "allocation_fixture.h"
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 
 suite("explicit native hint command execution") {
     static allocation_probe memory;
