@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_TEST_SVG_CLIP_FIXTURE_H
 #define CLEARTTY_TEST_SVG_CLIP_FIXTURE_H
 #include "svg_font_fixture.h"
-#include <fmt.h>
+#include <core/fmt.h>
 
 /* Independent single-outline regions. All sibling lists deliberately require
  * Boolean geometry, including opposite winding, overlapping curves and clips

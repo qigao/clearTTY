@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_SVG_MASK_FIXTURE_H
 #define CLEARTTY_SVG_MASK_FIXTURE_H
 #include "svg_font_fixture.h"
-#include <fmt.h>
+#include <core/fmt.h>
 
 #define TEST_MASK_RECT "x='64' y='-768' width='128' height='128'"
 #define TEST_MASK_DYNAMIC "<mask id='m' maskContentUnits='objectBoundingBox'><rect width='1' height='1' fill='currentColor'/></mask>"
