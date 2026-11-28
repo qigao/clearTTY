@@ -6,18 +6,144 @@
       "name": "base-windows-release",
       "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/Msvc-Release",
+      "toolchainFile": "$env{VCPKG_CACHE_REPOSITORY_ROOT}/cmake/QigaoVcpkgToolchain.cmake",
+      "environment": {
+        "VCPKG_ROOT": "$penv{VCPKG_ROOT}",
+        "VCPKG_CACHE_REPOSITORY_ROOT": "$penv{VCPKG_CACHE_REPOSITORY_ROOT}",
+        "VCPKG_BINARY_SOURCES": "clear;default,readwrite;nugettimeout,1800;nugetconfig,${sourceDir}/cmake/vcpkg-cache.nuget.config,read"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "BUILD_TESTING": true,
         "CLEARTTY_BUILD_TESTS": true,
-        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/install/windows-release"
+        "CLEARTTY_BUILD_APP": true,
+        "CLEARTTY_BUILD_PACKAGE": true,
+        "CLEARTTY_BUILD_FUZZERS": false,
+        "ENABLE_SANITIZER_ADDRESS": false,
+        "ENABLE_SANITIZER_UNDEFINED": false,
+        "ENABLE_SANITIZER_LEAK": false,
+        "ENABLE_SANITIZER_THREAD": false,
+        "ENABLE_SANITIZER_MEMORY": false,
+        "VCPKG_INSTALLED_DIR": "$env{VCPKG_INSTALLED_DIR}",
+        "VCPKG_TARGET_TRIPLET": "$env{VCPKG_TARGET_TRIPLET}",
+        "VCPKG_HOST_TRIPLET": "$env{VCPKG_TARGET_TRIPLET}",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
       },
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
         "rhs": "Windows"
       }
+    },
+    {
+      "name": "win-llvm-mingw-release-user",
+      "displayName": "Windows x64 LLVM-MinGW Release",
+      "inherits": "base-windows-release",
+      "binaryDir": "${sourceDir}/build/LlvmMingw-Release",
+      "environment": {
+        "SALTS_ROOT": "$penv{SALTS_LLVM_MINGW_ROOT}",
+        "LLVM_MINGW_ROOT": "$penv{LLVM_MINGW_ROOT}",
+        "VCPKG_TARGET_TRIPLET": "x64-mingw-dynamic-release",
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/windows-llvm-mingw-release",
+        "PATH": "$env{LLVM_MINGW_ROOT}/bin${pathListSep}$env{SALTS_ROOT}/bin${pathListSep}$env{VCPKG_INSTALLED_DIR}/$env{VCPKG_TARGET_TRIPLET}/bin${pathListSep}$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CLEARTTY_WINDOWS_TOOLCHAIN": "llvm-mingw",
+        "CMAKE_C_COMPILER": "$env{LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang.exe",
+        "CMAKE_RC_COMPILER": "$env{LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-windres.exe",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/install/windows-llvm-mingw-release",
+        "CLEARTTY_PACKAGE_BUILD_PRESET": "package-win-llvm-mingw-release-user"
+      }
+    },
+    {
+      "name": "win-msvc-release-user",
+      "displayName": "Windows x64 MSVC Release",
+      "inherits": "base-windows-release",
+      "binaryDir": "${sourceDir}/build/Msvc2022-Release",
+      "environment": {
+        "SALTS_ROOT": "$penv{SALTS_MSVC_ROOT}",
+        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/windows-msvc-release",
+        "PATH": "$env{SALTS_ROOT}/bin${pathListSep}$env{VCPKG_INSTALLED_DIR}/$env{VCPKG_TARGET_TRIPLET}/bin${pathListSep}$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CLEARTTY_WINDOWS_TOOLCHAIN": "msvc",
+        "CMAKE_C_COMPILER": "$penv{VCToolsInstallDir}/bin/Hostx64/x64/cl.exe",
+        "CMAKE_C_FLAGS_INIT": "/utf-8",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/install/windows-msvc-release",
+        "CLEARTTY_PACKAGE_BUILD_PRESET": "package-win-msvc-release-user"
+      }
+    },
+    {
+      "name": "win-msvc-asan-user",
+      "displayName": "Windows x64 MSVC ASan VT qualification",
+      "inherits": "win-msvc-release-user",
+      "binaryDir": "${sourceDir}/build/Msvc2022-Asan",
+      "environment": {
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/windows-msvc-asan"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/install/windows-msvc-asan",
+        "CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO": "/debug /INCREMENTAL:NO",
+        "CMAKE_SHARED_LINKER_FLAGS_RELWITHDEBINFO": "/debug /INCREMENTAL:NO",
+        "CLEARTTY_BUILD_APP": false,
+        "CLEARTTY_BUILD_PACKAGE": false,
+        "CLEARTTY_PACKAGE_BUILD_PRESET": "",
+        "ENABLE_SANITIZER_ADDRESS": true
+      }
+    },
+    {
+      "name": "win-msvc-fuzz-user",
+      "displayName": "Windows x64 MSVC ASan libFuzzer campaign",
+      "inherits": "win-msvc-asan-user",
+      "binaryDir": "${sourceDir}/build/Msvc2022-Fuzz",
+      "environment": {
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/windows-msvc-fuzz"
+      },
+      "cacheVariables": {
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/install/windows-msvc-fuzz",
+        "CLEARTTY_BUILD_TESTS": false,
+        "CLEARTTY_BUILD_FUZZERS": true
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "win-llvm-mingw-release-user", "configurePreset": "win-llvm-mingw-release-user" },
+    { "name": "win-msvc-release-user", "configurePreset": "win-msvc-release-user" },
+    { "name": "win-msvc-asan-user", "configurePreset": "win-msvc-asan-user" },
+    { "name": "win-msvc-fuzz-user", "configurePreset": "win-msvc-fuzz-user" },
+    {
+      "name": "package-win-llvm-mingw-release-user",
+      "configurePreset": "win-llvm-mingw-release-user",
+      "targets": ["package"]
+    },
+    {
+      "name": "package-win-msvc-release-user",
+      "configurePreset": "win-msvc-release-user",
+      "targets": ["package"]
+    },
+    {
+      "name": "install-win-llvm-mingw-release-user",
+      "configurePreset": "win-llvm-mingw-release-user",
+      "targets": ["install"]
+    },
+    {
+      "name": "install-win-msvc-release-user",
+      "configurePreset": "win-msvc-release-user",
+      "targets": ["install"]
+    },
+    {
+      "name": "install-win-msvc-asan-user",
+      "configurePreset": "win-msvc-asan-user",
+      "targets": ["install"]
+    },
+    {
+      "name": "install-win-msvc-fuzz-user",
+      "configurePreset": "win-msvc-fuzz-user",
+      "targets": ["install"]
     }
   ],
   "testPresets": [
@@ -25,7 +151,33 @@
       "name": "base-test",
       "hidden": true,
       "output": { "outputOnFailure": true },
-      "execution": { "noTestsAction": "error" }
+      "execution": { "jobs": 1, "noTestsAction": "error" }
+    },
+    {
+      "name": "win-llvm-mingw-release-user",
+      "inherits": "base-test",
+      "configurePreset": "win-llvm-mingw-release-user"
+    },
+    {
+      "name": "win-msvc-release-user",
+      "inherits": "base-test",
+      "configurePreset": "win-msvc-release-user"
+    },
+    {
+      "name": "win-msvc-asan-user",
+      "inherits": "base-test",
+      "configurePreset": "win-msvc-asan-user",
+      "filter": {
+        "include": {
+          "name": "^cleartty_(vt(_(modes|color|reply|charset|tab_reset|title|fuzz))?|screen_allocation|transcript|reflow|grapheme)_test$"
+        }
+      }
+    },
+    {
+      "name": "win-msvc-fuzz-user",
+      "inherits": "base-test",
+      "configurePreset": "win-msvc-fuzz-user",
+      "filter": { "include": { "name": "^cleartty_vt_coverage_fuzz_test$" } }
     }
   ]
 }

@@ -31,7 +31,8 @@
         "BUILD_TESTS": false,
         "BUILD_EXAMPLES": false,
         "BUILD_BENCHMARKS": false,
-        "VCPKG_OVERLAY_PORTS": "$penv{CLEARTTY_PORTS_ROOT}"
+        "VCPKG_OVERLAY_PORTS": "$penv{CLEARTTY_PORTS_ROOT}",
+        "VCPKG_OVERLAY_TRIPLETS": "$penv{CLEARTTY_PORTS_ROOT}/../cmake/triplets"
       },
       "condition": {
         "type": "allOf",

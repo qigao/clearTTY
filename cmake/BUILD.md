@@ -1,5 +1,21 @@
 # ClearTTY native Windows builds
 
+The configure, build and test profiles below are committed in
+`CMakePresets.json`. They provide public entry points for a fresh checkout with
+the explicit inputs listed below; `CMakeUserPresets.json` is optional local configuration. The
+existing `-user` names are the public entry points. Use CMake3.25 or newer and
+Ninja. These are native Windows x64 profiles, not Linux/macOS or ARM64 builds.
+
+Existing developer checkouts may already define these names in
+`CMakeUserPresets.json`. CMake rejects duplicate names across the two files.
+Remove or rename those local definitions before using the public profiles;
+retain personal overrides under distinct names and keep machine inputs local.
+No local user preset is modified automatically. Fresh clones need no migration.
+
+```powershell
+cmake --list-presets=all
+```
+
 ## VT mutation regression
 
 Both compiler profiles include the headless mutation/property test:
@@ -9,7 +25,7 @@ ctest --preset win-llvm-mingw-release-user -R '^cleartty_vt_fuzz_test$'
 # Or --preset win-msvc-release-user.
 ```
 
-TinyTest runs ten authored seeds plus1000 deterministic mutations each. Inputs
+TinyTest runs the authored seed corpus plus1000 deterministic mutations each. Inputs
 cover UTF-8/graphemes, CSI/SGR, OSC/title/links, banks/history, reports, charsets
 and Kitty chunks. The oracle compares contiguous/chunked processing, checks
 state bounds and selected allocation retirement. Source seeds are never changed
@@ -23,26 +39,68 @@ compiler never substitutes another compiler or SDK after failure.
 
 | Configure/build/test preset | Build directory | Salts root input |
 | --- | --- | --- |
-| `win-msvc-release-user` | `build/Msvc2022-Release` | `SALTS_MSVC_ROOT` |
 | `win-llvm-mingw-release-user` | `build/LlvmMingw-Release` | `SALTS_LLVM_MINGW_ROOT` |
+| `win-msvc-release-user` | `build/Msvc2022-Release` | `SALTS_MSVC_ROOT` |
+| `win-msvc-asan-user` | `build/Msvc2022-Asan` | `SALTS_MSVC_ROOT` |
+| `win-msvc-fuzz-user` | `build/Msvc2022-Fuzz` | `SALTS_MSVC_ROOT` |
 
-The MSVC installation supplied for this host is VS2022 Build Tools, compiler
-19.44.35217.0. It is not VS18. llvm-mingw23.1.4 is the other tested compiler.
-Both public profiles have matching `package-<profile>` and `install-<profile>`
-build presets. Old `win-release-user` entry points are withdrawn.
+The recorded native qualification used VS2022 Build Tools/compiler
+19.44.35217.0 and llvm-mingw23.1.4. Those are historical results, not compiler
+versions selected or verified by the presets. Both Release profiles have matching
+`package-<profile>` build presets; all four profiles have `install-<profile>`.
+Each profile has a separate vcpkg installation and installation prefix. The
+withdrawn `win-release-user` entry point is not present.
 
 ## Inputs and SDKs
 
-Provide `VCPKG_ROOT` and `VCPKG_CACHE_REPOSITORY_ROOT` from the selected shared
-checkout/cache setup. Presets preserve the read-only shared NuGet feed and
-writable local binary cache. Credentials stay in the parent environment.
+Provide these inputs in the parent environment, using forward slashes in paths:
 
-Set `SALTS_MSVC_ROOT` and/or `SALTS_LLVM_MINGW_ROOT` to the matching installed
-SDK. Set `LLVM_MINGW_ROOT` for the GNU profile. A missing root fails configuration;
-there is no SDK search or compiler substitution. The pinned source SDK build,
+| Input | Required contents |
+| --- | --- |
+| `VCPKG_ROOT` | vcpkg checkout able to resolve the existing `vcpkg.json` baseline and versions |
+| `VCPKG_CACHE_REPOSITORY_ROOT` | shared cache checkout containing `cmake/QigaoVcpkgToolchain.cmake` |
+| `SALTS_LLVM_MINGW_ROOT` | installed x64 Windows GNU Salts SDK for the LLVM-MinGW profile |
+| `LLVM_MINGW_ROOT` | LLVM-MinGW installation containing the `x86_64-w64-mingw32-*` tools and runtime DLLs |
+| `SALTS_MSVC_ROOT` | installed x64 MSVC `/MD` Salts SDK for the MSVC profiles |
+| `VSDEVCMD_BAT` | selected Visual Studio `VsDevCmd.bat` when using the MSVC Praktor wrapper |
+
+Set the inputs for the selected compiler; configuring one profile does not
+require the other compiler's SDK. Each profile maps its SDK input to `SALTS_ROOT`.
+Direct MSVC CMake/CTest commands require the already initialized native x64
+VsDevCmd environment. Praktor's MSVC wrapper initializes it explicitly.
+
+Presets select the tracked `ports/` overlays and
+`cmake/triplets/x64-mingw-dynamic-release.cmake`. That triplet retains the SDK's
+x64 MinGW dynamic-CRT/dynamic-library ABI and builds Release dependencies only;
+MSVC uses `x64-windows`. Runtime lookup includes the selected SDK and dependency
+`bin` directories, and LLVM-MinGW includes its compiler `bin` first.
+
+The read-only shared NuGet feed is configured by
+`cmake/vcpkg-cache.nuget.config`; its `GITHUB_TOKEN` value comes from the parent
+environment. The local binary cache remains writable. No credentials or machine
+installation paths belong in the committed presets.
+
+A missing root fails configuration; there is no SDK search or compiler
+substitution. The pinned source SDK build,
 its stored patch and its formal C/C++ test presets are documented in
 [IMPLEMENTATION.md](../docs/IMPLEMENTATION.md#rebuilding-the-two-native-sdks).
-Only SDK producers need re2c and `CLEARTTY_PORTS_ROOT`.
+The historical Salts source is now hosted at
+[qigao/cmeta](https://github.com/qigao/cmeta); the SDK protocol uses commit
+`6cf093dc053db98bb21b1788eb2fc1ada4df195e`, not that repository's current HEAD.
+For a new source checkout:
+
+```powershell
+git clone https://github.com/qigao/cmeta.git C:/src/cleartty-salts-source
+$env:SALTS_SOURCE_REPOSITORY = 'C:/src/cleartty-salts-source'
+git -C $env:SALTS_SOURCE_REPOSITORY fetch origin 6cf093dc053db98bb21b1788eb2fc1ada4df195e
+git -C $env:SALTS_SOURCE_REPOSITORY cat-file -e 6cf093dc053db98bb21b1788eb2fc1ada4df195e
+```
+
+Use that source checkout with the stored alignment patch and SDK presets in the
+linked protocol. Only SDK producers need re2c and `CLEARTTY_PORTS_ROOT`. Set the
+latter to this checkout's `ports` directory; the SDK preset also locates the
+adjacent tracked triplet directory through that path. The application and SDK
+must select the same dependency ABI.
 
 The existing `.env` is local machine configuration. Direct CMake does not load
 it. Praktor loads it, so stale values there can override the parent environment.
@@ -50,6 +108,15 @@ Keep the compiler/SDK/vcpkg roots aligned with the graph being tested; do not
 reset or modify shared cache checkouts as part of an ordinary build.
 
 ## Configure, build and test
+
+LLVM-MinGW is the default for the optional Praktor entry point. Direct CMake
+always selects a profile explicitly:
+
+```powershell
+cmake --preset win-llvm-mingw-release-user
+cmake --build --preset win-llvm-mingw-release-user --parallel 1
+ctest --preset win-llvm-mingw-release-user -LE e2e -E "^cleartty_gl_renderer_test$" --output-on-failure
+```
 
 For MSVC, initialize the explicitly selected native x64 `VsDevCmd.bat`
 environment before invoking the presets. The C compiler is its exact
@@ -59,14 +126,6 @@ environment before invoking the presets. The C compiler is its exact
 cmake --preset win-msvc-release-user
 cmake --build --preset win-msvc-release-user --parallel 1
 ctest --preset win-msvc-release-user -LE e2e -E "^cleartty_gl_renderer_test$" --output-on-failure
-```
-
-llvm-mingw uses the named compiler installation directly:
-
-```powershell
-cmake --preset win-llvm-mingw-release-user
-cmake --build --preset win-llvm-mingw-release-user --parallel 1
-ctest --preset win-llvm-mingw-release-user -LE e2e -E "^cleartty_gl_renderer_test$" --output-on-failure
 ```
 
 The filters above cover the ordinary regression graph while the raw GL renderer
@@ -83,6 +142,33 @@ serial CMake builds and `VCPKG_MAX_CONCURRENCY=1` avoid the observed compiler/
 linker memory exhaustion. These are build settings, not product limits.
 The local vcpkg-tool-meson1.9.0#1 overlay also forwards vcpkg's selected
 concurrency to its direct Ninja install command, including HarfBuzz builds.
+
+## Instrumented VT profiles
+
+`win-msvc-asan-user` builds the complete first-party graph with ASan,
+RelWithDebInfo, `/MD`, and nonincremental linking. The GUI and packaging are
+disabled. Its test preset selects the existing twelve VT/core CTests.
+`win-msvc-fuzz-user` keeps those compiler settings in another isolated tree,
+disables the ordinary tests, and enables only the existing coverage-guided VT
+campaign. Both consume the selected Release SDK; SDK/vendor instrumentation is
+not implied.
+
+From the selected native x64 VsDevCmd environment:
+
+```powershell
+cmake --preset win-msvc-asan-user
+cmake --build --preset win-msvc-asan-user --parallel 1
+ctest --preset win-msvc-asan-user --verbose
+cmake --preset win-msvc-fuzz-user
+cmake --build --preset win-msvc-fuzz-user --parallel 1
+ctest --preset win-msvc-fuzz-user --verbose
+```
+
+The fuzzer retains its writable corpus and artifacts under
+`build/Msvc2022-Fuzz/tests/fuzz`; the tracked source corpus remains read-only.
+Use the selected compiler's runtime environment. These profiles do not produce
+portable terminal archives, and their install presets use isolated development
+prefixes rather than either Release installation.
 
 ## Portable archives and installation
 
@@ -108,7 +194,7 @@ supplied; see [PORTABLE.md](../docs/PORTABLE.md) for configuration and launch.
 
 ## Optional Praktor entry point
 
-`build.yml` invokes the same presets. Its default is the MSVC profile. Windows
+`build.yml` invokes the same presets. Its default is the LLVM-MinGW profile. Windows
 MSVC tasks enter the configured `VSDEVCMD_BAT`; GNU tasks use the direct pipeline
 and require no Visual Studio initialization. The `.env` roots must be explicit.
 
@@ -122,3 +208,19 @@ praktor run -f build.yml -i HOST=windows -i PRESET=win-llvm-mingw-release-user -
 `TARGET` and `TEST_REGEX` inputs retain their validation; installation requires
 the complete graph. CI must build its complete configured graph and run formal
 tests through CTest. Praktor is optional and is not a product runtime dependency.
+
+`TASK=run` configures/builds the selected profile, then invokes `RUN_PROGRAM`
+through the explicit `run-program` target and the existing argument-preserving
+`RunLocal.cmake` action. The build-preset invocation preserves the selected
+SDK/vendor runtime environment, including for a single-target build or an
+instrumented profile. Program paths
+are absolute or relative to this repository; `RUN_ARGS` is a JSON array of
+strings. For example, validate an explicitly chosen configuration:
+
+```powershell
+praktor run -f build.yml -i TASK=run -i RUN_PROGRAM=build/LlvmMingw-Release/bin/cleartty-config.exe -i 'RUN_ARGS=["--config","examples/cleartty.ini"]'
+```
+
+The launch target is not part of the default build and does not perform an
+installation. It rejects cross-compiling configurations; the native program's
+nonzero exit status fails the action.
