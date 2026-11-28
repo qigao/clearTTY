@@ -28,6 +28,7 @@ jobs:
             preset: linux-clang-x64-ci
             build_dir: LinuxClangX64-CI
             artifact: linux-x64-clang-evidence
+            cache_prefix: native-linux-ubuntu24-x64-clang
           - name: Linux ARM64 Clang headless
             runner: ubuntu-24.04-arm
             triplet: arm64-linux
@@ -35,6 +36,7 @@ jobs:
             preset: linux-clang-arm64-ci
             build_dir: LinuxClangArm64-CI
             artifact: linux-arm64-clang-evidence
+            cache_prefix: native-linux-ubuntu24-arm64-clang
           - name: macOS ARM64 Clang headless
             runner: macos-15
             triplet: arm64-osx
@@ -42,6 +44,7 @@ jobs:
             preset: macos-clang-arm64-ci
             build_dir: MacOSClangArm64-CI
             artifact: macos-arm64-clang-evidence
+            cache_prefix: native-macos-15-arm64-clang
     timeout-minutes: 120
     defaults:
       run:
@@ -84,9 +87,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/vcpkg-binary-cache
-          key: native-core-${{ matrix.runner }}-${{ matrix.triplet }}-clang-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ matrix.cache_prefix }}-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            native-core-${{ matrix.runner }}-${{ matrix.triplet }}-clang-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}
+            ${{ matrix.cache_prefix }}-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}
 
       - name: Configure the complete headless ClearTTY graph
         run: |
