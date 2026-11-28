@@ -1,4 +1,3 @@
-find_package(ZLIB CONFIG REQUIRED)
 find_package(iniparser 4.3.2 EXACT CONFIG REQUIRED)
 add_library(cleartty_control STATIC config.c config_watch.c quick_terminal.c hints.c components.c actions.c input.c vi_input.c keyboard.c palette.c split_layout.c tab_topology.c window_tabs.c window.c window_reaper.c window_registry.c count_budget.c session.c session_registry.c tab_registry.c process.c bootstrap.c workspace.c workspace_capture.c workspace_restore.c workspace_save.c)
 add_library(ClearTTY::Control ALIAS cleartty_control)
