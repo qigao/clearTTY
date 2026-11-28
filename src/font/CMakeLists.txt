@@ -1,5 +1,5 @@
 find_package(Freetype REQUIRED)
-find_package(Iconv 1.19 REQUIRED)
+find_package(Iconv 1.19 EXACT MODULE REQUIRED)
 find_package(BZip2 1.0.8 REQUIRED)
 find_package(PNG CONFIG REQUIRED)
 find_package(harfbuzz CONFIG REQUIRED)
