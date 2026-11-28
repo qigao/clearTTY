@@ -3,7 +3,7 @@
 
 #include <cleartty/status.h>
 #include <stdint.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 enum { GTY_FONT_MAX_AXES = 16 };
 typedef struct gty_font_axis { uint32_t tag; float value; } gty_font_axis;
