@@ -170,3 +170,30 @@ SDK/cache identity. No MSVC CI, Mono, installer/consumer tests, probes or
 fallback. Record exact revision and actual tested platform, API, driver and
 environment. The headless core, real child, GPU readback, visible desktop,
 physical input and normal final process exit are separate acceptance scopes.
+
+## M1b: reusable Session provider and native service graph
+
+After #24, extract the actual typed native Session dispatch and required
+selection/link/IME facets from the private Win32 application component graph
+into Transport (session_native.h / session_native.c). The old app uses the
+same binding and lifetime; its injected fixtures retain the actual callbacks,
+not wrapper copies. A new host supplies its own stable borrowed identity and
+uses the existing Session admission/registry/count leases. Binding performs
+no allocations or I/O. Native construction, input, exit and retirement still
+use the original TermIO owner.
+
+Separate Win32Render (legacy renderer and native render worker) from Platform
+(native services) and Transport. The app and GPU tests explicitly link
+Win32Render. CLI/settings and native services no longer pull in that target.
+The full Windows graph still configures and compiles the old renderer until
+replacement parity. A new formal native_session_test uses real ConPTY and the
+extracted provider, without creating a window or linking the legacy renderer;
+it observes child titles, input and exit status, worker/session admission,
+registry expiry and selected allocation release. Run it in the existing
+native CTest gate; no new workflow or probe executable.
+
+The split SDK migration remains separate: the production component root still
+uses historical salts_component_context and native filesystem helpers use
+cmeta_fs.h. Current CMeta v0.1.7 and SaltsBase v0.1.8 need real API mapping,
+not target aliases. The source-level boundary change is not evidence that the
+SDK migration, POSIX PTY, gCanvas or FlexUI app has been implemented.
