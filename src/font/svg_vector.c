@@ -34,7 +34,7 @@ static gty_status scale_rows(gty_svg_matrix m,double x,double y,gty_svg_matrix *
 gty_status gty_svg_vector_device(gty_svg_font *o,const gty_svg_node *n,gty_svg_style s,gty_svg_matrix m,gty_svg_matrix *out) {
     if (!gty_svg_vector_coordinates(n,s)) { *out = m; return GTY_OK; }
     gty_status status = gty_svg_take_work(o,32u); if (status != GTY_OK) return status;
-    double sx = o->face->size->metrics.x_scale/(65536.*64.),sy = o->face->size->metrics.y_scale/(65536.*64.);
+    double sx = (double)o->face->size->metrics.x_scale/(65536.*64.),sy = (double)o->face->size->metrics.y_scale/(65536.*64.);
     if (!isfinite(sx) || !isfinite(sy) || sx <= 0. || sy <= 0.) return GTY_CAPACITY_EXCEEDED;
     gty_svg_matrix host,device; status = scale_rows(m,1./sx,1./sy,&host); if (status != GTY_OK) return status;
     status = gty_svg_vector_host(host,n->matrix,s.vector_effect,&host); if (status != GTY_OK) return status;
