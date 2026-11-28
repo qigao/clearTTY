@@ -222,7 +222,7 @@ SDK migration, not evidence that the new SaltsBase/CMeta SDK already builds.
 The remaining native filesystem publication APIs (cmeta_fs.h), Unicode
 names and current CMeta reflection/container contracts still need migration.
 
-## M1d work-in-progress: selected released SDK graph
+## M1d: selected released SDK graph (historical migration record)
 
 This migration branch starts from the M1c qualified file tree; do not merge it
 before all production and test sources and build profiles have been ported and
@@ -260,3 +260,15 @@ in a test-only helper, retaining the original expected digest bytes and error
 assertion. The old unregistered package test source is likewise adjusted but
 is not added to CTest. No new crypto library, installer/consumer test or
 alternate hash algorithm. Linux/macOS golden portability is separate work.
+
+### M1d native acceptance
+
+PR #27 merged as `7c9b4bc714e1937aad6b611da18c6474af2a62d3`. [Native Windows #21](https://github.com/qigao/clearTTY/actions/runs/46152564543) succeeded on `a5cd2f74ac785815f0b6a80d7737717ec2274441`: the released SaltsBase 0.1.8 / CMeta 0.1.7 archives, complete Windows build (507/507), and all 31 selected core/ConPTY tests (13.53 s). The previous source migration notes above are historical, not a current claim of missing Windows build evidence.
+
+## M1e: first Linux native headless profile
+
+M1 (#18) is not finished by the Windows migration. Select Linux x64 first, using the existing immutable linux-clang-x64 SDK profile and host Clang, with the product-owned allocator overlays and canonical curl/files vcpkg bootstrap (x64-linux). Configure and build all six production library targets and every registered headless test executable. Do not add fake transports, a graphics host, package or installer tests, or an SDK probe.
+
+The Linux application and native PTY are not implemented in this slice. The headless preset explicitly disables the application and package; requesting the existing Windows application outside Windows is an error. Linux libm dependencies and the static HarfBuzz C++ link closure must be expressed in real target exports, not supplied by test executables or a legacy compatibility library.
+
+The first Linux formal CTest selection contains 39 existing suites: the 26 portable suites in the Windows #21 gate, five workspace suites and eight render command/worker/ownership suites. The existing Windows 31-suite preset and complete Windows graph remain unchanged. The rest of the headless executables still build; execution of other suites, installed-font and full GPU qualification remain separate. No new probe tests or source-marker assertions. Record the actual exact-head SDK restore, full build and both formal CI results before merging. Linux ARM64 and macOS ARM64 follow after Linux x64 qualification; Windows ARM64 and macOS x64 require matching published SDKs. POSIX PTY remains #21 (M4); gCanvas TerminalCanvas remains #19 (M2).
