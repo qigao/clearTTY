@@ -1,24 +1,5 @@
-if(NOT DEFINED X_VCPKG_BUILD_GNU_LIBICONV)
-    set(X_VCPKG_BUILD_GNU_LIBICONV 0)
-    if(VCPKG_TARGET_IS_WINDOWS OR VCPKG_TARGET_IS_IOS OR VCPKG_TARGET_IS_BSD)
-        set(X_VCPKG_BUILD_GNU_LIBICONV 1)
-    elseif(VCPKG_TARGET_IS_ANDROID)
-        vcpkg_cmake_get_vars(cmake_vars_file)
-        include("${cmake_vars_file}")
-        if(VCPKG_DETECTED_CMAKE_SYSTEM_VERSION VERSION_LESS "28")
-            set(X_VCPKG_BUILD_GNU_LIBICONV 1)
-        endif()
-    endif()
-endif()
-
-if(NOT X_VCPKG_BUILD_GNU_LIBICONV)
-    message(STATUS "Not building GNU libiconv.")
-    set(VCPKG_POLICY_EMPTY_PACKAGE enabled)
-    file(MAKE_DIRECTORY "${CURRENT_PACKAGES_DIR}/share/iconv")
-    file(COPY "${CMAKE_CURRENT_LIST_DIR}/vcpkg-cmake-wrapper.cmake" DESTINATION "${CURRENT_PACKAGES_DIR}/share/iconv")
-    return()
-endif()
-
+# ClearTTY uses GNU iconv_open_into and caller-owned iconv_allocation_t.
+# The system iconv ABI cannot implement this ownership contract.
 vcpkg_download_distfile(ARCHIVE
     URLS "https://ftpmirror.gnu.org/gnu/libiconv/libiconv-${VERSION}.tar.gz"
          "https://ftp.gnu.org/gnu/libiconv/libiconv-${VERSION}.tar.gz"
@@ -79,7 +60,8 @@ vcpkg_copy_pdbs()
 vcpkg_copy_tool_dependencies("${CURRENT_PACKAGES_DIR}/tools/${PORT}/bin")
 vcpkg_copy_tool_dependencies("${CURRENT_PACKAGES_DIR}/tools/${PORT}/debug/bin")
 
-file(COPY "${CMAKE_CURRENT_LIST_DIR}/vcpkg-cmake-wrapper.cmake" DESTINATION "${CURRENT_PACKAGES_DIR}/share/iconv")
+configure_file("${CMAKE_CURRENT_LIST_DIR}/vcpkg-cmake-wrapper.cmake"
+    "${CURRENT_PACKAGES_DIR}/share/iconv/vcpkg-cmake-wrapper.cmake" @ONLY)
 
 set(VCPKG_POLICY_ALLOW_RESTRICTED_HEADERS enabled)
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/share")
