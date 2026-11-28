@@ -143,6 +143,51 @@ linker memory exhaustion. These are build settings, not product limits.
 The local vcpkg-tool-meson1.9.0#1 overlay also forwards vcpkg's selected
 concurrency to its direct Ninja install command, including HarfBuzz builds.
 
+## Native GitHub Actions verification
+
+`.github/workflows/native.yml` configures and builds the complete Windows x64
+LLVM-MinGW product graph on `windows-2025`, including the application, tools and
+ordinary test executables. Its `win-llvm-mingw-ci` preset disables packaging and
+uses separate build and dependency directories. It then runs 27 existing formal
+CTest suites covering configuration, VT/text state, selection, keyboard modes,
+real ConPTY/TermIO and render-thread lifecycle. The exact selector is in that
+test preset; CTest runs serially and fails if it selects no tests.
+
+This gate covers the reviewed core and resize regressions. It does not run GPU,
+desktop interaction, installed-font-dependent, installer or consumer tests.
+GPU, desktop and font test executables remain in the complete build graph, which
+checks their compilation and linking. Physical desktop/GPU qualification remains
+a separate acceptance step.
+
+The job builds its SDK from `qigao/cmeta` commit
+`6cf093dc053db98bb21b1788eb2fc1ada4df195e` plus the tracked alignment patch,
+using `win-llvm-mingw-sdk-ci`, then stages that producer output with
+`cmake --install`. It does not substitute the published MSVC SDK or a current
+CMeta release. The producer's library graph is complete; SDK tests, examples
+and benchmarks remain disabled. Its dependency runtime directory is added to
+the job's PATH for the subsequent product build and tests.
+
+Tool setup uses the pinned `qigao/vcpkg-cache` v0.1.9 actions. The LLVM-MinGW
+archive is the selected `20261020` UCRT x64 kit; no compiler-version probe is
+added. re2c comes directly from that release's public
+`Qigao.Re2c.Binary.4.6.7.nupkg`, verified against SHA256
+`fe3c64ef3c25a28a9e5143bf2e85e3a7f25691f9bf47bec490f3e6be8e461305` before
+extraction. Its Unicode 17 tables match the pinned SDK's generation contract.
+
+Both CI presets inherit the setup action's files-only binary-cache provider.
+They clear its environment-level overlay paths so the tracked ClearTTY overlay
+cache variables and the SDK's pinned registry versions determine dependencies.
+The shared action's published-ABI restore is explicitly disabled because this
+historical triplet and allocator overlay graph differs from its published
+`qigao-*` triplet. The normal CMake/vcpkg configure resolves and builds each
+manifest; Actions persists the resulting ABI files cache. No NuGet executable,
+Mono, compiler smoke test or replacement dependency graph is introduced.
+
+The workflow preserves source/patch identities, configure/build output and
+CTest results as `windows-x64-llvm-mingw-evidence`. A workflow definition is not
+a passing native result: inspect the run for the revision under review before
+claiming Windows verification.
+
 ## Instrumented VT profiles
 
 `win-msvc-asan-user` builds the complete first-party graph with ASan,

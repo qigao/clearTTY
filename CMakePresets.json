@@ -57,6 +57,23 @@
       }
     },
     {
+      "name": "win-llvm-mingw-ci",
+      "displayName": "Windows x64 LLVM-MinGW native CI",
+      "inherits": "win-llvm-mingw-release-user",
+      "binaryDir": "${sourceDir}/build/LlvmMingw-CI",
+      "environment": {
+        "VCPKG_BINARY_SOURCES": "$penv{VCPKG_BINARY_SOURCES}",
+        "VCPKG_OVERLAY_PORTS": null,
+        "VCPKG_OVERLAY_TRIPLETS": null,
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/windows-llvm-mingw-ci"
+      },
+      "cacheVariables": {
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/install/windows-llvm-mingw-ci",
+        "CLEARTTY_BUILD_PACKAGE": false,
+        "CLEARTTY_PACKAGE_BUILD_PRESET": ""
+      }
+    },
+    {
       "name": "win-msvc-release-user",
       "displayName": "Windows x64 MSVC Release",
       "inherits": "base-windows-release",
@@ -112,6 +129,7 @@
   ],
   "buildPresets": [
     { "name": "win-llvm-mingw-release-user", "configurePreset": "win-llvm-mingw-release-user" },
+    { "name": "win-llvm-mingw-ci", "configurePreset": "win-llvm-mingw-ci" },
     { "name": "win-msvc-release-user", "configurePreset": "win-msvc-release-user" },
     { "name": "win-msvc-asan-user", "configurePreset": "win-msvc-asan-user" },
     { "name": "win-msvc-fuzz-user", "configurePreset": "win-msvc-fuzz-user" },
@@ -157,6 +175,16 @@
       "name": "win-llvm-mingw-release-user",
       "inherits": "base-test",
       "configurePreset": "win-llvm-mingw-release-user"
+    },
+    {
+      "name": "win-llvm-mingw-ci",
+      "inherits": "base-test",
+      "configurePreset": "win-llvm-mingw-ci",
+      "filter": {
+        "include": {
+          "name": "^cleartty_(config|config_file_owner|config_storage|config_diagnostic|config_source|vt(_(modes|color|reply|charset|tab_reset|title|fuzz))?|screen_allocation|reflow|history|transcript|text_navigation|browse_cursor|grapheme|selection|synchronized_output|keyboard_protocol|keyboard_modes|pty|termio|render_thread)_test$"
+        }
+      }
     },
     {
       "name": "win-msvc-release-user",

@@ -51,6 +51,17 @@
       }
     },
     {
+      "name": "win-llvm-mingw-sdk-ci",
+      "inherits": "win-llvm-mingw-sdk-user",
+      "binaryDir": "${sourceDir}/build/LlvmMingw-CI",
+      "environment": {
+        "VCPKG_BINARY_SOURCES": "$penv{VCPKG_BINARY_SOURCES}",
+        "VCPKG_OVERLAY_PORTS": null,
+        "VCPKG_OVERLAY_TRIPLETS": null,
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/windows-llvm-mingw-ci"
+      }
+    },
+    {
       "name": "win-llvm-mingw-sdk-tests-user",
       "inherits": "win-llvm-mingw-sdk-user",
       "binaryDir": "${sourceDir}/build/LlvmMingw-Tests",
@@ -115,6 +126,10 @@
     }
   ],
   "buildPresets": [
+    {
+      "name": "win-llvm-mingw-sdk-ci",
+      "configurePreset": "win-llvm-mingw-sdk-ci"
+    },
     {
       "name": "win-llvm-mingw-sdk-user",
       "configurePreset": "win-llvm-mingw-sdk-user"
