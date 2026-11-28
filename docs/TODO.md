@@ -4,6 +4,11 @@ Status is based on runtime behavior and formal tests, not configuration fields.
 See [IMPLEMENTATION.md](IMPLEMENTATION.md) and [HANDOFF.md](../HANDOFF.md) for evidence
 and unresolved observations. Work proceeds in this order unless steered otherwise.
 
+The [resource completion and native acceptance design](RESOURCE-COMPLETION-DESIGN.md)
+maps the remaining work to the current owners and verified 2026-11-28 native
+baseline. It is an implementation proposal; its Map extension, CPU quota
+activation and expanded acceptance scopes are not completed features.
+
 ## Ghostty / Alacritty gap tracker (2026-11-02)
 
 Tracks the gaps from the user-requested comparison. Current execution priority
