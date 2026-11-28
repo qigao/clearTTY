@@ -25,6 +25,7 @@ typedef struct worker_fixture {
     bool pending, claimed, force, nested, exit_saw_failure, finish_saw_entered, entered_with_layout, retired;
     gty_status enter_error, ready_error, publish_error, resize_error, ack_error, frame_error, wait_error;
     gty_status failure, announced, startup, cancelled, ack_status, nested_status;
+    gty_status nested_tick_status, nested_end_status;
     gty_render_worker_phase stop_phase;
     gty_status fence_error, wake_error, join_error;
     uint32_t delay, waited, observed_clear;
@@ -38,8 +39,13 @@ static void worker_trace(worker_fixture *f, unsigned event) {
 static gty_status work_enter(void *self) {
     worker_fixture *f = self; worker_trace(f, WORK_ENTER); ++f->enters;
     f->entered_with_layout = f->scene.layout.count != 0u;
-    if (f->nested) f->nested_status = gty_render_worker_run(&f->worker, &f->pipeline,
-        &f->scene, NULL, 0u, f->port);
+    if (f->nested) {
+        gty_render_tick_result tick = {true, 123u};
+        f->nested_status = gty_render_worker_run(&f->worker, &f->pipeline, &f->scene, NULL, 0u, f->port);
+        f->nested_tick_status = gty_render_worker_tick(&f->worker, &tick);
+        f->nested_end_status = gty_render_worker_end(&f->worker, GTY_IO_ERROR);
+        check_true(tick.active); check_equal(tick.delay_ms, UINT32_C(123));
+    }
     return f->enter_error;
 }
 static void work_leave(void *self) {
@@ -300,6 +306,8 @@ suite("portable render worker lifecycle") {
     it("rejects reentry and restart without disturbing the admitted drive") {
         f.nested = true; check_equal(worker_run(&f, false), GTY_OK);
         check_equal(f.nested_status, GTY_INVALID_STATE);
+        check_equal(f.nested_tick_status, GTY_INVALID_STATE);
+        check_equal(f.nested_end_status, GTY_INVALID_STATE);
         size_t calls = f.count; check_equal(worker_run(&f, false), GTY_INVALID_STATE);
         check_equal(f.count, calls); check_equal(f.enters, (size_t)1u); check_equal(f.exits, (size_t)1u);
     }
