@@ -848,7 +848,7 @@ suite("native workspace capture and startup restoration") {
         check_equal(decoded->windows[0].config.generation, 4);
         check_true(f.app.config_source != other->config_source);
         check_null(f.app.tab_set.items[0].launch.title.bytes.data); check_null(f.app.tab_set.items[0].launch.id.bytes.data);
-        check_true(cmeta_fs_path_is_absolute(f.app.tab_set.items[0].launch.directory.bytes.data));
+        check_true(fs_path_is_absolute(f.app.tab_set.items[0].launch.directory.bytes.data));
         check_equal(workspace_wait_title(f.app.termio, "tab-blue"), GTY_OK);
         check_equal(gty_termio_copy_transcript(gty_heap_allocator(),f.app.termio, GTY_TRANSCRIPT_MAX_BYTES, &transcript), GTY_OK);
         check_not_null(strstr(transcript.bytes.data, "tab-red")); check_not_null(strstr(transcript.bytes.data, "tab-blue"));

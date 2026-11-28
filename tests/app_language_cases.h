@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_APP_LANGUAGE_CASES_H
 #define CLEARTTY_APP_LANGUAGE_CASES_H
 #include <hb.h>
-#include <salts/thread.h>
+#include <threads/threads.h>
 
 typedef struct app_lang_worker {cmeta_thread_t thread;unsigned index;bool success;} app_lang_worker;
 static void app_lang_run(void *context) {
