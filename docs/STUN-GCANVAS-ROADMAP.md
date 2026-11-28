@@ -1,0 +1,172 @@
+# ClearTTY: portable terminal core and Stun/gCanvas application
+
+Date: 2026-11-28. Status: migration design and first target-boundary change,
+not completed cross-platform product qualification.
+
+Tracking: [#16](https://github.com/qigao/clearTTY/issues/16).
+Reviewed ClearTTY [5c2d76d](https://github.com/qigao/clearTTY/tree/5c2d76d36e77aa4b81f59f19ab2e06802d6b9572)
+and Stun [765950a](https://github.com/qigao/stun/tree/765950a6d027db3f570a9e24692dd9b678191913).
+The verified existing Windows native baseline is PR #1's 27 selected CTests.
+It is not evidence for this new architecture.
+
+## Decision
+
+Retain the C11 terminal model and its actual ownership/behavior. Use gCanvas
+for the new backend-neutral terminal view, and FlexUI for the application
+shell once the linked Widget and SDK graph are qualified. Do not replace
+the terminal with a UI text control, nor create an Element per cell. Do not
+maintain a second independent GL/Vulkan/GLES renderer inside ClearTTY.
+
+```mermaid
+flowchart TD
+    H["Platform / FlexUI owner thread"] --> A["Application: tabs, layout, commands"]
+    A --> S["Session owner / stable identity"]
+    S --> T["TermIO: async read/write and resize"]
+    T --> P["ConPTY or POSIX PTY"]
+    T --> V["VT / Screen / history"]
+    V -->|"owned snapshots + damage"| B["TerminalCanvas CPU preparation"]
+    B -->|"positioned, bounded commands"| C["gCanvas Context on host owner thread"]
+    C --> G["GL / GLES / Vulkan"]
+    A -->|"one native input translator"| T
+```
+
+### Source facts and gaps
+
+| Boundary | Confirmed at the reviewed revisions | Migration decision |
+| --- | --- | --- |
+| Terminal libraries | Existing Common, VT, Term, Render, Font, Control static targets | Preserve their source and tests; no cosmetic directory rewrite |
+| Windows graphics | Platform links opengl32/GLAD and native WGL renderer; not a GLFW dependency in the inspected ClearTTY target | Retire private renderer after parity; keep native services that remain necessary |
+| Native I/O | pty_win32 and termio_win32 are independent of GL; TermIO also directly uses the Win32 local image-source service | M1a separates the real transport target; later replace native image-source callback and native synchronization as appropriate |
+| gCanvas | Core/GL/GLES/Vulkan/AndroidEGL and optional GLFW Window export; Context is owner-thread confined | Select backend explicitly, no fallback; use public Context/host contract |
+| Text | ClearTTY builds positioned shaped rows, multiple R8/RGBA8 atlases and layered/linear/COLR/SVG paint instructions; gCanvas Font currently has codepoint-based measurements | Keep ClearTTY Font owner and terminal glyph placement until qualified common equivalents; plain draw_text is not a replacement |
+| Images | gCanvas supports source rectangles and retained image pixels but public images/fonts live until Context teardown | Qualify bounded independent retirement and region batching, not Context recreation as normal cache eviction |
+| Tango | Stun #342 tracks GPU cell-grid work; #344/#374 were verified open Draft | Reuse common cell-grid and fence designs after merge; no direct dependency on Draft stacks or a second VT model |
+| FlexUI | Package config exposes PluginSDK/Services/PluginHost, not installed Core | M2 can use gCanvas directly. M3 uses actual linked native Widget and real export contract, tracked upstream |
+
+Sources:
+[ClearTTY render.h](../include/cleartty/render.h),
+[render backend](../include/cleartty/render_backend.h),
+[font API](../include/cleartty/font.h),
+[PTY API](../include/cleartty/pty.h),
+[gCanvas host protocol](https://github.com/qigao/stun/blob/765950a6d027db3f570a9e24692dd9b678191913/shared/gcanvas/docs/host-and-resource-protocol.md),
+[gCanvas Context](https://github.com/qigao/stun/blob/765950a6d027db3f570a9e24692dd9b678191913/shared/gcanvas/include/gcanvas/context.hpp),
+[FlexUI package config](https://github.com/qigao/stun/blob/765950a6d027db3f570a9e24692dd9b678191913/flexUI/cmake/FlexUIConfig.cmake.in).
+
+## M1: actual dependency migration, not target aliases
+
+Stun selects SaltsBase 0.1.8, CMeta 0.1.7 and SaltsUtils 0.1.4. ClearTTY
+currently consumes monolithic Salts from 6cf093dc plus its alignment patch.
+Do not link both graphs. The following table records source-confirmed target
+names and remaining migration work; it is not an ABI compatibility claim.
+
+| Historical dependency | Current target or candidate owner | Work |
+| --- | --- | --- |
+| Salts::Core | SaltsBase / Salts::Core | Update old flat vstr/tstr and other includes to canonical headers (e.g. core/vstr.h), audit ownership and signatures |
+| Salts::Unicode, Salts::TinyTest | SaltsBase / same targets | Preserve Unicode version and current strict terminal semantics, run real existing tests |
+| Salts::UriParser | SaltsBase / Salts::URI | Confirm actual URI parser header/API and replace old target |
+| Salts::Concurrency, Salts::Platform | SaltsBase Core and NativeIO are candidates | Map each used ring/atomic/thread/filesystem API and its actual export; no blind target alias |
+| Salts::CSTL | CMeta::CSTL | Use current allocator contract, audit Map/Vec and exact allocation extents |
+| Salts::CMeta | CMeta::CMeta | Migrate actual descriptor/projection callers |
+| Salts::Component | CMeta ACE/Provider | Rewrite or simplify actual component host/provider lifecycle, not a link-name change: src/control/components.c uses salts_component_context/deployment APIs |
+| SaltsUtils | Only if actual current application needs an exported module | Do not import all Stun dependencies into terminal core |
+
+Source references:
+[SaltsBase v0.1.8](https://github.com/qigao/salts-base/tree/v0.1.8),
+[URI target](https://github.com/qigao/salts-base/blob/v0.1.8/parser/uri/CMakeLists.txt),
+[CMeta v0.1.7](https://github.com/qigao/cmeta/tree/v0.1.7),
+[current CSTL allocator](https://github.com/qigao/cmeta/blob/v0.1.7/cstl/include/cstl/allocator.h),
+[current Map](https://github.com/qigao/cmeta/blob/v0.1.7/cstl/include/cstl/map.h).
+The inspected ordinary Map API still has no explicit allocator parameter.
+Whether a shared Map extension is necessary depends on retained font paths.
+
+M1a is deliberately small: build ClearTTY::Transport from pty_win32,
+termio_win32 and image_media_win32, link the existing Platform to it, and
+link existing real PTY/TermIO/notification/progress/image-media tests directly
+to Transport. Export the actual new static target. Condition the existing
+GLAD WGL dependency on Windows in the manifest. Keep the complete configured
+Windows graph and existing native workflow. This does not remove the Windows
+SDK/graphics configure dependencies from that full profile and does not
+implement POSIX transport or complete the SDK migration.
+
+Next: map the real source/header dependencies and update the actual SDK
+restore and CMake graph (including the exported config and existing tests).
+Enable explicit native headless library builds on Linux/macOS. Keep graphics
+and native provider dependencies at their target boundaries; do not add
+dummy native services or consumer/installer/probe projects.
+
+## TerminalCanvas and host lifecycle
+
+Screen is the authority for grapheme, wide-cell continuation, reflow, selection,
+history and VT attributes. Existing C11 font shaping/atlas and paint semantics
+are authoritative until the shared replacement is verified. The C++ bridge
+must expose real C linkage and correct ownership; current render.h contains
+std430 layout assertions and GPU-oriented packed records. Do not pass these as
+a new cross-library C++ ABI without a reviewed conversion and actual build.
+
+A frame carries immutable snapshot identity, logical grid metrics, positioned
+glyphs/atlas pages, bounded damage and ordered draw commands. CPU preparation
+may be asynchronous; only the owning host thread creates, uses, resizes,
+presents and destroys the gCanvas Context and Window. A coalesced wake and
+bounded snapshot/command handoff feed that thread. No second UI loop, no
+render worker accessing the same Context and no platform-independent sleep loop.
+One Screen damage consumer. A rejected preparation preserves current state;
+post-submit errors fence admission and retain the first error through retirement.
+
+Use gCanvas source-region draws as the first real integration primitive and
+extend shared positioned batches/page upload only where needed. The shared
+API must distinguish monochrome mask, intrinsic color, linear premultiplied
+and layered paint semantics; preserve clip/draw ordering and terminal cell
+position, not the ordinary UI text advances. Existing GL/GLES batch limits,
+glyph page admission and resource retirement require upstream work. A submitted
+or presented frame and actual GPU fence retirement are distinct; a native
+request ACK alone proves neither. Do not free a borrowed image/atlas merely
+because a new frame has been queued.
+
+First native proof: real Windows ConPTY child plus gCanvas GL, then Vulkan.
+Compare authored framebuffer pixels and child-observed bytes, including CJK,
+combining/wide glyphs, color attributes, cursor, selection, clipping, images,
+resize and resource replacement. Keep complex COLR/SVG/linear paint parity
+as an explicit renderer-removal gate. Use Linux GL/Vulkan with real POSIX PTY
+once available; macOS Vulkan needs a qualified portability implementation.
+Android uses GLES/EGL with a real Surface lifecycle; compile alone is not
+device qualification. Keep existing private WGL renderer only until equivalent
+behavior is qualified, then remove it and its obsolete dependencies.
+
+## Upstream reuse and roadmap
+
+- Stun [#342](https://github.com/qigao/stun/issues/342): Tango GPU cell-grid.
+- Stun [#74](https://github.com/qigao/stun/issues/74),
+  [#408](https://github.com/qigao/stun/issues/408),
+  [#409](https://github.com/qigao/stun/issues/409): shaped runs, bounded atlas
+  pages, ordered texture batches.
+- Stun [#159](https://github.com/qigao/stun/issues/159),
+  [#410](https://github.com/qigao/stun/issues/410): GPU lifetime and measurements.
+- Stun [#375](https://github.com/qigao/stun/issues/375),
+  [#31](https://github.com/qigao/stun/issues/31): linked widgets and Core SDK.
+- Stun [#403](https://github.com/qigao/stun/issues/403): native pointer capture.
+- Stun [#414](https://github.com/qigao/stun/issues/414): optional effects;
+  not a prerequisite for a terminal.
+
+| Stage | Issue | Completion gate |
+| --- | --- | --- |
+| M0 | #17 | Actual source/SDK/owner contract and initial integration evidence |
+| M1 | #18 | Canonical SDK, portable real C11 build/tests, independent native providers |
+| M2 | #19 | Real positioned gCanvas terminal frame and child bytes, resource and parity evidence |
+| M3 | #20 | One linked FlexUI TerminalCanvas, native commands, tabs, split and workspace |
+| M4 | #21 | Real POSIX PTY, argv/env/cwd, resize/cancel/exit; native host services |
+| M5 | #22 | Android GLES/EGL, touch/IME, real local or remote terminal and Surface replacement |
+| M6 | #23 | Same workload/backend performance and optional bounded visual effects |
+
+M4 can proceed alongside M2/M3 after the portable transport contract is ready.
+Keep #3 as resource acceptance tracker: #4–#6 conditional/deferred, #7–#15
+retained with the new shared boundaries. The old resource plan defines useful
+invariants, not an obligation to implement a renderer that will be replaced.
+CPU quota applies only to an explicitly proven accounting domain; no claim
+about whole RSS, driver-private allocations or shell memory.
+
+Use normal full configured builds and formal CTest tests; Windows LLVM-MinGW,
+Linux/macOS host Clang; curl for external downloads and selected immutable
+SDK/cache identity. No MSVC CI, Mono, installer/consumer tests, probes or
+fallback. Record exact revision and actual tested platform, API, driver and
+environment. The headless core, real child, GPU readback, visible desktop,
+physical input and normal final process exit are separate acceptance scopes.
