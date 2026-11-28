@@ -1,5 +1,5 @@
 #include <tinytest.h>
-#include <cmeta_fs.h>
+#include <file/fs.h>
 #include <stdint.h>
 #include <string.h>
 #include "vt_fuzz_oracle.h"
@@ -37,9 +37,9 @@ static size_t mutate(uint8_t *out,const uint8_t *seed,size_t length,uint32_t *st
 }
 
 suite("VT mutation and chunking equivalence") {
-    static cmeta_fs_buf_t source;
+    static fs_buf_t source;
     static uint8_t bytes[VT_MUTATION_BYTES];
-    after_each() { cmeta_fs_buf_free(&source); }
+    after_each() { fs_buf_free(&source); }
     static const char *const names[] = {"sgr","scroll","osc-links","osc-title","reports",
         "charset","alternate","kitty-chunks","unicode","invalid-utf8","osc52","dynamic-colors","synchronized-output","keyboard-modes","shell-directory","shell-semantics"};
     static const char *const paths[] = {
@@ -50,7 +50,7 @@ suite("VT mutation and chunking equivalence") {
         CLEARTTY_FUZZ_CORPUS_PATH "/unicode", CLEARTTY_FUZZ_CORPUS_PATH "/invalid-utf8",CLEARTTY_FUZZ_CORPUS_PATH "/osc52",CLEARTTY_FUZZ_CORPUS_PATH "/dynamic-colors",CLEARTTY_FUZZ_CORPUS_PATH "/synchronized-output",CLEARTTY_FUZZ_CORPUS_PATH "/keyboard-modes",CLEARTTY_FUZZ_CORPUS_PATH "/shell-directory",CLEARTTY_FUZZ_CORPUS_PATH "/shell-semantics"};
     for (size_t seed = 0u; seed < sizeof(names)/sizeof(*names); ++seed) {
     it("preserves complete-feed semantics for authored seed %s and1000 mutations",names[seed]) {
-        check_equal(cmeta_fs_read_file(paths[seed],&source),0);
+        check_equal(fs_read_file(paths[seed],&source),0);
         check_true(source.len >= 3u && source.len <= VT_MUTATION_BYTES);
         check_equal(gty_test_vt_fuzz_case((const uint8_t *)source.base,source.len),0);
         uint32_t state = UINT32_C(0x6d2b79f5) ^ (uint32_t)seed;

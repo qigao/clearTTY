@@ -1,7 +1,7 @@
 #include "../src/font/svg_tiles.h"
 #include "../src/font/svg_css.h"
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
