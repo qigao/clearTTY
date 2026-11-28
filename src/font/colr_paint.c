@@ -88,8 +88,8 @@ static void gty_colr_center(gty_colr_transform *m, double x, double y) {
     m->dx = x-m->xx*x-m->xy*y; m->dy = y-m->yx*x-m->yy*y;
 }
 static gty_status gty_colr_point(const gty_colr_plan *plan, gty_colr_transform m, FT_Vector *point) {
-    double x = m.xx*point->x+m.xy*point->y*plan->sx/plan->sy+m.dx*plan->sx;
-    double y = m.yx*point->x*plan->sy/plan->sx+m.yy*point->y+m.dy*plan->sy;
+    double x = m.xx*(double)point->x+m.xy*(double)point->y*plan->sx/plan->sy+m.dx*plan->sx;
+    double y = m.yx*(double)point->x*plan->sy/plan->sx+m.yy*(double)point->y+m.dy*plan->sy;
     if (!isfinite(x) || !isfinite(y) || x < INT16_MIN*64. || x > INT16_MAX*64. || y < INT16_MIN*64. || y > INT16_MAX*64.)
         return GTY_CAPACITY_EXCEEDED;
     point->x = (FT_Pos)round(x); point->y = (FT_Pos)round(y); return GTY_OK;
@@ -119,7 +119,7 @@ static gty_status gty_colr_colorline_add(gty_colr_plan *plan, FT_ColorLine line,
     for (unsigned i = 0u; i < gradient->count; ++i) {
         FT_ColorStop stop; gty_colr_stop entry;
         if (!FT_Get_Colorline_Stops(plan->face,&stop,&iterator)) return GTY_INVALID_DATA;
-        entry.offset = stop.stop_offset/65536.;
+        entry.offset = (double)stop.stop_offset/65536.;
         gty_status status = gty_colr_color(plan,stop.color,false,&entry.color); if (status != GTY_OK) return status;
         if (stop.color.palette_index == 0xffffu) gradient->foreground = true;
         /* Stable insertion keeps the specified first/last color at duplicate offsets. */
@@ -139,7 +139,7 @@ static gty_status gty_colr_linear_add(gty_colr_plan *plan, FT_PaintLinearGradien
     gty_colr_gradient *gradient = &plan->gradients[*out];
     FT_Vector points[] = {paint.p0,paint.p1,paint.p2}; double x[3],y[3];
     for (unsigned i = 0u; i < 3u; ++i) {
-        double px = points[i].x/65536., py = points[i].y/65536.;
+        double px = (double)points[i].x/65536., py = (double)points[i].y/65536.;
         x[i] = (m.xx*px+m.xy*py+m.dx)*plan->sx/64.;
         y[i] = (m.yx*px+m.yy*py+m.dy)*plan->sy/64.;
         if (!isfinite(x[i]) || !isfinite(y[i]) || x[i] < INT16_MIN || x[i] > INT16_MAX || y[i] < INT16_MIN || y[i] > INT16_MAX)
@@ -173,9 +173,9 @@ static gty_status gty_colr_radial_add(gty_colr_plan *plan, FT_PaintRadialGradien
     gty_status status = gty_colr_colorline_add(plan,paint.colorline,out); if (status != GTY_OK) return status;
     gty_colr_gradient *gradient = &plan->gradients[*out];
     gradient->geometry = GTY_COLR_RADIAL; plan->gradient_work += 16u;
-    gradient->cx = paint.c0.x/65536.; gradient->cy = paint.c0.y/65536.;
-    gradient->dx = paint.c1.x/65536.-gradient->cx; gradient->dy = paint.c1.y/65536.-gradient->cy;
-    gradient->radius = paint.r0/65536.; gradient->dr = paint.r1/65536.-gradient->radius;
+    gradient->cx = (double)paint.c0.x/65536.; gradient->cy = (double)paint.c0.y/65536.;
+    gradient->dx = (double)paint.c1.x/65536.-gradient->cx; gradient->dy = (double)paint.c1.y/65536.-gradient->cy;
+    gradient->radius = (double)paint.r0/65536.; gradient->dr = (double)paint.r1/65536.-gradient->radius;
     gradient->quadratic = gradient->dx*gradient->dx+gradient->dy*gradient->dy-gradient->dr*gradient->dr;
     gty_colr_transform device = {m.xx*plan->sx/64.,m.xy*plan->sx/64.,m.yx*plan->sy/64.,m.yy*plan->sy/64.,m.dx*plan->sx/64.,m.dy*plan->sy/64.};
     for (unsigned i = 0u; i < 2u; ++i) {
@@ -209,11 +209,11 @@ static gty_status gty_colr_sweep_add(gty_colr_plan *plan, FT_PaintSweepGradient 
     gty_status status = gty_colr_colorline_add(plan,paint.colorline,out); if (status != GTY_OK) return status;
     gty_colr_gradient *gradient = &plan->gradients[*out];
     gradient->geometry = GTY_COLR_SWEEP; plan->gradient_work += 16u;
-    gradient->cx = paint.center.x/65536.; gradient->cy = paint.center.y/65536.;
+    gradient->cx = (double)paint.center.x/65536.; gradient->cy = (double)paint.center.y/65536.;
     /* The matching FT decoder preserves COLR's +1 half-turn encoding bias. */
     const double pi = 3.14159265358979323846;
-    gradient->start_angle = (paint.start_angle/65536.+1.)*pi;
-    gradient->angle_span = (paint.end_angle/65536.-paint.start_angle/65536.)*pi;
+    gradient->start_angle = ((double)paint.start_angle/65536.+1.)*pi;
+    gradient->angle_span = ((double)paint.end_angle/65536.-(double)paint.start_angle/65536.)*pi;
     gty_colr_transform device = {m.xx*plan->sx/64.,m.xy*plan->sx/64.,m.yx*plan->sy/64.,m.yy*plan->sy/64.,m.dx*plan->sx/64.,m.dy*plan->sy/64.};
     double x = device.xx*gradient->cx+device.xy*gradient->cy+device.dx;
     double y = device.yx*gradient->cx+device.yy*gradient->cy+device.dy;
@@ -332,20 +332,20 @@ static gty_status gty_colr_walk(gty_colr_plan *plan, FT_OpaquePaint opaque, gty_
     gty_colr_transform local = gty_colr_identity(), next; FT_OpaquePaint child;
     if (paint.format == FT_COLR_PAINTFORMAT_TRANSFORM) {
         FT_Affine23 a = paint.u.transform.affine;
-        local = (gty_colr_transform){a.xx/65536.,a.xy/65536.,a.yx/65536.,a.yy/65536.,a.dx/65536.,a.dy/65536.}; child = paint.u.transform.paint;
+        local = (gty_colr_transform){(double)a.xx/65536.,(double)a.xy/65536.,(double)a.yx/65536.,(double)a.yy/65536.,(double)a.dx/65536.,(double)a.dy/65536.}; child = paint.u.transform.paint;
     } else if (paint.format == FT_COLR_PAINTFORMAT_TRANSLATE) {
-        local.dx = paint.u.translate.dx/65536.; local.dy = paint.u.translate.dy/65536.; child = paint.u.translate.paint;
+        local.dx = (double)paint.u.translate.dx/65536.; local.dy = (double)paint.u.translate.dy/65536.; child = paint.u.translate.paint;
     } else if (paint.format == FT_COLR_PAINTFORMAT_SCALE) {
-        local.xx = paint.u.scale.scale_x/65536.; local.yy = paint.u.scale.scale_y/65536.;
-        gty_colr_center(&local,paint.u.scale.center_x/65536.,paint.u.scale.center_y/65536.); child = paint.u.scale.paint;
+        local.xx = (double)paint.u.scale.scale_x/65536.; local.yy = (double)paint.u.scale.scale_y/65536.;
+        gty_colr_center(&local,(double)paint.u.scale.center_x/65536.,(double)paint.u.scale.center_y/65536.); child = paint.u.scale.paint;
     } else if (paint.format == FT_COLR_PAINTFORMAT_ROTATE) {
-        double angle = paint.u.rotate.angle/65536.*3.14159265358979323846;
+        double angle = (double)paint.u.rotate.angle/65536.*3.14159265358979323846;
         local.xx = local.yy = cos(angle); local.xy = -sin(angle); local.yx = sin(angle);
-        gty_colr_center(&local,paint.u.rotate.center_x/65536.,paint.u.rotate.center_y/65536.); child = paint.u.rotate.paint;
+        gty_colr_center(&local,(double)paint.u.rotate.center_x/65536.,(double)paint.u.rotate.center_y/65536.); child = paint.u.rotate.paint;
     } else if (paint.format == FT_COLR_PAINTFORMAT_SKEW) {
-        local.xy = -tan(paint.u.skew.x_skew_angle/65536.*3.14159265358979323846);
-        local.yx = tan(paint.u.skew.y_skew_angle/65536.*3.14159265358979323846);
-        gty_colr_center(&local,paint.u.skew.center_x/65536.,paint.u.skew.center_y/65536.); child = paint.u.skew.paint;
+        local.xy = -tan((double)paint.u.skew.x_skew_angle/65536.*3.14159265358979323846);
+        local.yx = tan((double)paint.u.skew.y_skew_angle/65536.*3.14159265358979323846);
+        gty_colr_center(&local,(double)paint.u.skew.center_x/65536.,(double)paint.u.skew.center_y/65536.); child = paint.u.skew.paint;
     } else return GTY_INVALID_DATA;
     gty_status status = gty_colr_multiply(m,local,&next);
     return status == GTY_OK ? gty_colr_walk(plan,child,next,depth+1u,clip_depth,out) : status;
@@ -368,7 +368,7 @@ static gty_status gty_colr_outline(gty_colr_plan *plan, const gty_colr_mask *cli
 static gty_colr_bounds gty_colr_outline_bounds(const FT_Outline *outline) {
     FT_BBox box; if (outline->n_points == 0) return (gty_colr_bounds){0};
     FT_Outline_Get_CBox(outline,&box);
-    gty_colr_bounds bounds = {(int)floor(box.xMin/64.),(int)floor(box.yMin/64.),(int)ceil(box.xMax/64.),(int)ceil(box.yMax/64.),true,false};
+    gty_colr_bounds bounds = {(int)floor((double)box.xMin/64.),(int)floor((double)box.yMin/64.),(int)ceil((double)box.xMax/64.),(int)ceil((double)box.yMax/64.),true,false};
     bounds.ink = bounds.left < bounds.right && bounds.bottom < bounds.top; return bounds;
 }
 static gty_colr_bounds gty_colr_intersect(gty_colr_bounds a, gty_colr_bounds b) {
@@ -561,7 +561,7 @@ gty_status gty_colr_rasterize(stl_allocator allocator, FT_Face face, const gty_c
     gty_status status = gty_array_allocate(allocator, 1u, sizeof(gty_colr_plan), &storage, &plan_bytes);
     if (status != GTY_OK) return status;
     gty_colr_plan *plan = storage; uint8_t *pixels = NULL, *masks = NULL;
-    plan->face = face; plan->directory = directory; plan->sx = face->size->metrics.x_scale/65536.; plan->sy = face->size->metrics.y_scale/65536.;
+    plan->face = face; plan->directory = directory; plan->sx = (double)face->size->metrics.x_scale/65536.; plan->sy = (double)face->size->metrics.y_scale/65536.;
     FT_Palette_Data palette; status = GTY_INVALID_DATA;
     if (plan->sx <= 0. || plan->sy <= 0. || FT_Palette_Data_Get(face,&palette) != 0 || palette.num_palettes == 0u ||
         FT_Palette_Select(face,0u,&plan->palette) != 0 || (palette.num_palette_entries != 0u && plan->palette == NULL)) goto cleanup;
