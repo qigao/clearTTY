@@ -5,6 +5,9 @@ include(cmake/WindowsToolchain.cmake)
 project(ClearTTY VERSION 0.1.0 LANGUAGES C)
 
 cleartty_check_windows_compiler()
+if(NOT WIN32 AND CLEARTTY_BUILD_APP)
+  message(FATAL_ERROR "The native application currently requires Windows; select the headless library profile")
+endif()
 include(cmake/Sanitizers.cmake)
 
 set(CMAKE_C_STANDARD 11)
@@ -45,13 +48,15 @@ endif()
 
 # Explicit local launch after the requested build graph. Invoking this target
 # through a build preset retains that profile's SDK/vendor runtime environment.
-add_custom_target(run-program
-  COMMAND "${CMAKE_COMMAND}" -DLOCAL_ACTION=run
-    "-DTURBOAGENT_CROSSCOMPILING=${CMAKE_CROSSCOMPILING}"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunLocal.cmake"
-  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-  USES_TERMINAL VERBATIM)
-set_target_properties(run-program PROPERTIES FOLDER "ClearTTY/tools")
+if(WIN32 AND CLEARTTY_BUILD_APP)
+  add_custom_target(run-program
+    COMMAND "${CMAKE_COMMAND}" -DLOCAL_ACTION=run
+      "-DTURBOAGENT_CROSSCOMPILING=${CMAKE_CROSSCOMPILING}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunLocal.cmake"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    USES_TERMINAL VERBATIM)
+  set_target_properties(run-program PROPERTIES FOLDER "ClearTTY/tools")
+endif()
 
 include(CTest)
 if(BUILD_TESTING AND CLEARTTY_BUILD_TESTS)
