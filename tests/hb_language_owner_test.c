@@ -1,17 +1,17 @@
 #include <hb.h>
 #include <hb-ot.h>
 #include "allocation_fixture.h"
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 #include <locale.h>
 
 typedef struct lang_parent {
-    allocation_probe memory;cmeta_mutex_t mutex;cmeta_cond_t condition;
+    allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;
     size_t first_request,gate_bytes;unsigned entered;
     bool gate,refuse,nested,nested_entered,nested_ok,nil_success,closing_probe,closing_seen;
 } lang_parent;
 static hb_language_storage_status_t lang_allocate(void *context,size_t bytes,void **out) {
-    lang_parent *parent=context;cmeta_mutex_lock(&parent->mutex);*out=NULL;
+    lang_parent *parent=context;sync_mutex_lock(&parent->mutex);*out=NULL;
     if(parent->first_request==0u)parent->first_request=bytes;
     bool gated=parent->gate && bytes==parent->gate_bytes;
     if(gated && parent->refuse && parent->entered==0u)parent->memory.fail_at=parent->memory.calls+1u;
@@ -19,28 +19,28 @@ static hb_language_storage_status_t lang_allocate(void *context,size_t bytes,voi
     if(parent->nil_success){++parent->memory.calls;status=STL_OK;}
     else {stl_allocator allocator=allocation_probe_allocator(&parent->memory);status=allocator.allocate(allocator.context,bytes,out);}
     if(gated){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
-    bool nested=parent->nested && !parent->nested_entered;if(nested)parent->nested_entered=true;cmeta_mutex_unlock(&parent->mutex);
+    bool nested=parent->nested && !parent->nested_entered;if(nested)parent->nested_entered=true;sync_mutex_unlock(&parent->mutex);
     if(nested)parent->nested_ok=hb_language_from_string("nested-from-allocator",-1)!=HB_LANGUAGE_INVALID;
     if(status==STL_OK)return HB_LANGUAGE_STORAGE_OK;
     return status==STL_CAPACITY_EXCEEDED?HB_LANGUAGE_STORAGE_CAPACITY_EXCEEDED:HB_LANGUAGE_STORAGE_OUT_OF_MEMORY;
 }
 static void lang_deallocate(void *context,void *storage,size_t bytes) {
-    lang_parent *parent=context;cmeta_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);
-    bool probe=parent->closing_probe && !parent->closing_seen;if(probe)parent->closing_seen=true;cmeta_mutex_unlock(&parent->mutex);
+    lang_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);
+    bool probe=parent->closing_probe && !parent->closing_seen;if(probe)parent->closing_seen=true;sync_mutex_unlock(&parent->mutex);
     if(probe)parent->nested_ok=hb_language_from_string("must-not-admit-during-close",-1)==HB_LANGUAGE_INVALID && hb_language_storage_status()==HB_LANGUAGE_STORAGE_INVALID_STATE;
 }
 static hb_language_allocator_t lang_allocator(lang_parent *parent){return (hb_language_allocator_t){parent,lang_allocate,lang_deallocate};}
-typedef struct lang_worker {cmeta_thread_t thread;hb_language_t language;hb_language_allocator_t allocator;bool close;hb_language_storage_status_t status;} lang_worker;
+typedef struct lang_worker {sync_thread_t thread;hb_language_t language;hb_language_allocator_t allocator;bool close;hb_language_storage_status_t status;} lang_worker;
 static void lang_run(void *context){lang_worker *worker=context;if(worker->close)worker->status=hb_language_storage_close(&worker->allocator);else worker->language=hb_language_from_string("same-race-key",-1);}
 
 suite("selected process language storage") {
     group("selected process language storage") {
     static lang_parent parent;static hb_language_allocator_t allocator;static bool active;static lang_worker workers[4];
-    before_each(){parent=(lang_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};cmeta_mutex_init(&parent.mutex);check_not_null(parent.mutex);cmeta_cond_init(&parent.condition);check_not_null(parent.condition);
+    before_each(){parent=(lang_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parent.mutex);check_not_null(parent.mutex);cmeta_cond_init(&parent.condition);check_not_null(parent.condition);
         allocator=lang_allocator(&parent);check_equal(hb_language_storage_open(&allocator),HB_LANGUAGE_STORAGE_OK);active=true;}
-    after_each(){if(parent.mutex!=NULL){cmeta_mutex_lock(&parent.mutex);parent.gate=false;if(parent.condition!=NULL)cmeta_cond_broadcast(&parent.condition);cmeta_mutex_unlock(&parent.mutex);}
-        for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}
-        if(active){check_equal(hb_language_storage_close(&allocator),HB_LANGUAGE_STORAGE_OK);active=false;}check_equal(parent.memory.used,(size_t)0u);check_equal(parent.memory.live,(size_t)0u);cmeta_cond_destroy(&parent.condition);cmeta_mutex_destroy(&parent.mutex);}
+    after_each(){if(parent.mutex!=NULL){sync_mutex_lock(&parent.mutex);parent.gate=false;if(parent.condition!=NULL)cmeta_cond_broadcast(&parent.condition);sync_mutex_unlock(&parent.mutex);}
+        for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
+        if(active){check_equal(hb_language_storage_close(&allocator),HB_LANGUAGE_STORAGE_OK);active=false;}check_equal(parent.memory.used,(size_t)0u);check_equal(parent.memory.live,(size_t)0u);cmeta_cond_destroy(&parent.condition);sync_mutex_destroy(&parent.mutex);}
     it("opens without allocation and preserves empty-input semantics") {
         check_equal(parent.memory.calls,(size_t)0u);check_equal(hb_language_storage_status(),HB_LANGUAGE_STORAGE_OK);
         check_null(hb_language_from_string(NULL,-1));check_null(hb_language_from_string("",-1));check_null(hb_language_from_string("en",0));check_equal(parent.memory.calls,(size_t)0u);
@@ -157,8 +157,8 @@ suite("selected process language storage") {
         check_equal(hb_language_storage_close(&allocator),HB_LANGUAGE_STORAGE_OK);active=false;check_true(parent.closing_seen);check_true(parent.nested_ok);check_equal(parent.memory.calls,calls);check_equal(parent.memory.used,(size_t)0u);
     }
     it("retains the context through off-thread exclusive shutdown") {
-        check_not_null(hb_language_get_default());workers[0]=(lang_worker){.allocator=allocator,.close=true};check_equal(cmeta_thread_create(&workers[0].thread,lang_run,&workers[0]),SALTS_OK);
-        check_equal(cmeta_thread_join(&workers[0].thread),SALTS_OK);cmeta_thread_destroy(&workers[0].thread);check_equal(workers[0].status,HB_LANGUAGE_STORAGE_OK);active=false;check_equal(parent.memory.used,(size_t)0u);
+        check_not_null(hb_language_get_default());workers[0]=(lang_worker){.allocator=allocator,.close=true};check_equal(sync_thread_create(&workers[0].thread,lang_run,&workers[0]),SALTS_OK);
+        check_equal(sync_thread_join(&workers[0].thread),SALTS_OK);sync_thread_destroy(&workers[0].thread);check_equal(workers[0].status,HB_LANGUAGE_STORAGE_OK);active=false;check_equal(parent.memory.used,(size_t)0u);
     }
     it("keeps nested admission and CAS-losing outer candidate cleanup independent") {
         parent.nested=true;hb_language_t outer=hb_language_from_string("outer-from-allocator",-1);check_not_null(outer);check_true(parent.nested_entered);check_true(parent.nested_ok);
@@ -169,8 +169,8 @@ suite("selected process language storage") {
         check_not_null(hb_language_from_string("same-race-key",-1));size_t node_bytes=parent.first_request;check_equal(hb_language_storage_close(&allocator),HB_LANGUAGE_STORAGE_OK);active=false;
         parent.memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_CAPACITY_EXCEEDED};parent.first_request=0u;parent.gate_bytes=node_bytes;parent.entered=0u;parent.refuse=refusal!=0u;parent.gate=true;
         check_equal(hb_language_storage_open(&allocator),HB_LANGUAGE_STORAGE_OK);active=true;
-        for(unsigned i=0u;i<4u;++i){workers[i]=(lang_worker){0};check_equal(cmeta_thread_create(&workers[i].thread,lang_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(lang_worker){0};check_equal(sync_thread_create(&workers[i].thread,lang_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
         check_equal(parent.entered,4u);
         if(refusal==0u){check_not_null(workers[0].language);for(unsigned i=1u;i<4u;++i)check_equal((const void *)workers[i].language,(const void *)workers[0].language);check_equal(parent.memory.calls,(size_t)8u);check_equal(parent.memory.live,(size_t)2u);}
         else {check_equal(hb_language_storage_status(),HB_LANGUAGE_STORAGE_CAPACITY_EXCEEDED);size_t calls=parent.memory.calls;check_null(hb_language_from_string("after-refusal",-1));check_equal(parent.memory.calls,calls);}

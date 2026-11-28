@@ -2,19 +2,19 @@
 #include "arabic_owner_font_fixture.h"
 #include "allocation_fixture.h"
 #include <limits.h>
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 static bool ar_nested_query(void *context);
-typedef struct ar_parent {allocation_probe memory;cmeta_mutex_t mutex;cmeta_cond_t condition;bool gate,measure,refuse_gated;size_t gate_bytes,first_request;unsigned entered;void *nested;bool nested_entered,nested_ok;} ar_parent;
-static void *ar_allocate(void *context,size_t bytes) {ar_parent *parent=context;cmeta_mutex_lock(&parent->mutex);void *storage=NULL;
+typedef struct ar_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool gate,measure,refuse_gated;size_t gate_bytes,first_request;unsigned entered;void *nested;bool nested_entered,nested_ok;} ar_parent;
+static void *ar_allocate(void *context,size_t bytes) {ar_parent *parent=context;sync_mutex_lock(&parent->mutex);void *storage=NULL;
     if(parent->gate && bytes==parent->gate_bytes && parent->entered==0u && parent->refuse_gated)parent->memory.fail_at=parent->memory.calls+1u;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
     if(parent->measure && parent->first_request==0u)parent->first_request=bytes;
     if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
-    cmeta_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ar_nested_query(nested);return status==STL_OK?storage:NULL;}
-static void ar_deallocate(void *context,void *storage,size_t bytes) {ar_parent *parent=context;cmeta_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);cmeta_mutex_unlock(&parent->mutex);}
+    sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ar_nested_query(nested);return status==STL_OK?storage:NULL;}
+static void ar_deallocate(void *context,void *storage,size_t bytes) {ar_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
 static hb_face_allocator_t ar_allocator(ar_parent *parent) {return (hb_face_allocator_t){parent,ar_allocate,ar_deallocate};}
 typedef struct ar_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;hb_shape_plan_t *plan;hb_buffer_t *buffer;unsigned profile,mode;hb_feature_t feature;hb_segment_properties_t properties;} ar_graph;
 static void ar_destroy(ar_graph *graph) {hb_shape_plan_destroy(graph->plan);hb_buffer_destroy(graph->buffer);hb_font_destroy(graph->font);hb_face_destroy(graph->face);hb_blob_destroy(graph->source);*graph=(ar_graph){0};}
@@ -53,16 +53,16 @@ typedef struct ar_nested {unsigned profile,refusal;ar_parent *parent;} ar_nested
 static bool ar_nested_query(void *context) {ar_nested *nested=context;ar_graph graph={0};bool ok=ar_create(&graph,nested->profile,0u,true,false,nested->parent,nested->parent);
     if(ok && nested->refusal!=0u){nested->parent->memory.fail_at=nested->parent->memory.calls+1u;nested->parent->memory.failure=nested->refusal==1u?STL_OUT_OF_MEMORY:STL_CAPACITY_EXCEEDED;}
     if(ok)ok=ar_shape(&graph,graph.buffer,4u);ar_destroy(&graph);return ok;}
-typedef struct ar_worker {ar_graph *graph;hb_buffer_t *buffer;cmeta_thread_t thread;bool success,release;} ar_worker;
+typedef struct ar_worker {ar_graph *graph;hb_buffer_t *buffer;sync_thread_t thread;bool success,release;} ar_worker;
 static void ar_run(void *context) {ar_worker *worker=context;if(worker->release){worker->success=strcmp(hb_shape_plan_get_shaper(worker->graph->plan),"ot")==0;ar_destroy(worker->graph);return;}
     worker->success=ar_shape(worker->graph,worker->buffer,4u);for(unsigned i=0u;i<7u && worker->success;++i)worker->success=ar_shape(worker->graph,worker->buffer,4u);}
 
 suite("selected Arabic synthesized lookup owners") {
     static ar_parent parents[2];static ar_graph graph;static ar_worker workers[4];
-    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ar_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};cmeta_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){cmeta_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);cmeta_mutex_unlock(&parents[i].mutex);}
-        for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}hb_buffer_destroy(workers[i].buffer);workers[i].buffer=NULL;}
-        ar_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);cmeta_mutex_destroy(&parents[i].mutex);}}
+    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ar_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+        for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_buffer_destroy(workers[i].buffer);workers[i].buffer=NULL;}
+        ar_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     for(unsigned profile=0u;profile<TEST_ARABIC_PROFILES;++profile){
     for(unsigned mode=0u;mode<2u;++mode){for(unsigned rtl=0u;rtl<2u;++rtl){for(unsigned length=1u;length<=4u;length*=2u){for(unsigned cached=0u;cached<2u;++cached){
     it("preserves actual forms ligatures empty and static font data profile=%u mode=%u rtl=%u length=%u cached=%u",profile,mode,rtl,length,cached) {
@@ -102,8 +102,8 @@ suite("selected Arabic synthesized lookup owners") {
         check_true(ar_create(&graph,profile,0u,true,true,&parents[0],&parents[1]));parents[0].measure=true;check_true(ar_shape(&graph,graph.buffer,4u));size_t candidate=parents[0].first_request,retained=parents[0].memory.used;check_greater(candidate,(size_t)0u);ar_destroy(&graph);
         parents[0].memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};parents[1].memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};check_true(ar_create(&graph,profile,0u,true,true,&parents[0],&parents[1]));
         parents[0].measure=false;parents[0].gate_bytes=candidate;parents[0].gate=true;parents[0].refuse_gated=refusal!=0u;
-        for(unsigned i=0u;i<4u;++i){workers[i]=(ar_worker){.graph=&graph,.buffer=hb_buffer_create()};check_true(workers[i].buffer!=hb_buffer_get_empty());check_equal(cmeta_thread_create(&workers[i].thread,ar_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(ar_worker){.graph=&graph,.buffer=hb_buffer_create()};check_true(workers[i].buffer!=hb_buffer_get_empty());check_equal(sync_thread_create(&workers[i].thread,ar_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
         check_equal(parents[0].entered,4u);check_equal(hb_face_allocation_successful(graph.face)!=0,refusal==0u);if(refusal==0u)check_equal(parents[0].memory.used,retained);
         size_t calls=parents[0].memory.calls;check_equal(ar_shape(&graph,graph.buffer,4u),refusal==0u);check_equal(parents[0].memory.calls,calls);
     }
@@ -112,7 +112,7 @@ suite("selected Arabic synthesized lookup owners") {
     it("releases synthesized lookups after source Font Face retirement profile=%u thread=%u",profile,release_thread) {
         check_true(ar_create(&graph,profile,0u,true,true,&parents[0],&parents[1]));check_true(ar_shape(&graph,graph.buffer,4u));hb_font_destroy(graph.font);graph.font=NULL;hb_face_destroy(graph.face);graph.face=NULL;hb_blob_destroy(graph.source);graph.source=NULL;
         check_greater(parents[0].memory.used,(size_t)0u);
-        if(release_thread!=0u){workers[0]=(ar_worker){.graph=&graph,.release=true};check_equal(cmeta_thread_create(&workers[0].thread,ar_run,&workers[0]),SALTS_OK);check_equal(cmeta_thread_join(&workers[0].thread),SALTS_OK);cmeta_thread_destroy(&workers[0].thread);check_true(workers[0].success);}
+        if(release_thread!=0u){workers[0]=(ar_worker){.graph=&graph,.release=true};check_equal(sync_thread_create(&workers[0].thread,ar_run,&workers[0]),SALTS_OK);check_equal(sync_thread_join(&workers[0].thread),SALTS_OK);sync_thread_destroy(&workers[0].thread);check_true(workers[0].success);}
         else ar_destroy(&graph);check_equal(parents[0].memory.used,(size_t)0u);
     }
     }

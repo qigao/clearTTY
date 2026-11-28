@@ -1,21 +1,21 @@
 #include "ot_cache_font_fixture.h"
 #include "glyf_storage_font_fixture.h"
 #include "allocation_fixture.h"
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
-typedef struct oc_parent {allocation_probe memory;cmeta_mutex_t mutex;cmeta_cond_t condition;bool gate;unsigned entered;} oc_parent;
+typedef struct oc_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool gate;unsigned entered;} oc_parent;
 static void *oc_allocate(void *context,size_t bytes) {
-    oc_parent *parent=context;cmeta_mutex_lock(&parent->mutex);
+    oc_parent *parent=context;sync_mutex_lock(&parent->mutex);
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);void *storage=NULL;
     stl_status status=allocator.allocate(allocator.context,bytes,&storage);
     if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}
         while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
-    cmeta_mutex_unlock(&parent->mutex);return status==STL_OK?storage:NULL;
+    sync_mutex_unlock(&parent->mutex);return status==STL_OK?storage:NULL;
 }
 static void oc_deallocate(void *context,void *storage,size_t bytes) {
-    oc_parent *parent=context;cmeta_mutex_lock(&parent->mutex);
-    allocation_probe_deallocate(&parent->memory,storage,bytes);cmeta_mutex_unlock(&parent->mutex);
+    oc_parent *parent=context;sync_mutex_lock(&parent->mutex);
+    allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);
 }
 static hb_face_allocator_t oc_allocator(oc_parent *parent) {return (hb_face_allocator_t){parent,oc_allocate,oc_deallocate};}
 typedef struct oc_trace {unsigned calls;float xmax,ymax;} oc_trace;
@@ -72,7 +72,7 @@ static bool oc_storage_value(unsigned kind,unsigned operation,oc_result result) 
     if(operation==OC_ORIGIN)return result.x==(compound?1024:288) && result.y==896;
     return result.trace.calls>0u && result.trace.xmax==(compound?1600.0f:576.0f) && result.trace.ymax==768.0f;
 }
-typedef struct oc_worker {oc_graph *graph;unsigned operation,profile;bool success,sparse;cmeta_thread_t thread;} oc_worker;
+typedef struct oc_worker {oc_graph *graph;unsigned operation,profile;bool success,sparse;sync_thread_t thread;} oc_worker;
 static void oc_run(void *context) {
     oc_worker *worker=context;worker->success=true;
     for(unsigned i=0u;i<16u;++i){oc_result result=oc_query(worker->graph,worker->operation);
@@ -84,16 +84,16 @@ suite("HarfBuzz selected native OT cache leases") {
     static oc_parent parents[3];static oc_graph graph;static oc_worker workers[4];
     before_each() {
         for(unsigned i=0u;i<3u;++i){parents[i]=(oc_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};
-            cmeta_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);
+            sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);
             cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}
     }
     after_each() {
-        for(unsigned i=0u;i<3u;++i)if(parents[i].mutex!=NULL){cmeta_mutex_lock(&parents[i].mutex);parents[i].gate=false;
-            if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);cmeta_mutex_unlock(&parents[i].mutex);}
-        for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}
+        for(unsigned i=0u;i<3u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;
+            if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+        for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
         oc_destroy(&graph);
         for(unsigned i=0u;i<3u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);
-            cmeta_cond_destroy(&parents[i].condition);cmeta_mutex_destroy(&parents[i].mutex);}
+            cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}
     }
     for(unsigned profile=0u;profile<TEST_OT_CACHE_PROFILES;++profile){for(unsigned operation=0u;operation<OC_OPERATIONS;++operation){
     it("uses authored variable metrics and stable idle cache ownership profile=%u operation=%u",profile,operation) {
@@ -167,8 +167,8 @@ suite("HarfBuzz selected native OT cache leases") {
         size_t retained=parents[1].memory.used;hb_font_destroy(graph.font);graph.font=NULL;check_equal(parents[1].memory.used,(size_t)0u);
         check_true(oc_font(&graph,&parents[1]));hb_font_make_immutable(graph.font);parents[1].gate=true;parents[1].entered=0u;
         for(unsigned i=0u;i<4u;++i){workers[i]=(oc_worker){.graph=&graph,.profile=profile,.operation=operation};
-            check_equal(cmeta_thread_create(&workers[i].thread,oc_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
+            check_equal(sync_thread_create(&workers[i].thread,oc_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
         check_equal(parents[1].entered,4u);check_equal(parents[1].memory.used,retained);
     }
     }
@@ -179,8 +179,8 @@ suite("HarfBuzz selected native OT cache leases") {
         parents[1].memory.limit=capacity;parents[1].memory.peak=parents[1].memory.used;parents[1].memory.failure=STL_CAPACITY_EXCEEDED;
         parents[1].gate=true;parents[1].entered=0u;
         for(unsigned i=0u;i<4u;++i){workers[i]=(oc_worker){.graph=&graph,.profile=TEST_OT_STORE_ONE,.operation=OC_HORIZONTAL};
-            check_equal(cmeta_thread_create(&workers[i].thread,oc_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}
+            check_equal(sync_thread_create(&workers[i].thread,oc_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
         check_equal(parents[1].entered,4u);check_false(hb_font_allocation_successful(graph.font));check_less_equal(parents[1].memory.peak,capacity);
         size_t calls=parents[1].memory.calls;check_false(oc_query(&graph,OC_HORIZONTAL).success);check_equal(parents[1].memory.calls,calls);
     }
@@ -270,8 +270,8 @@ suite("HarfBuzz selected native OT cache leases") {
         hb_font_destroy(graph.font);graph.font=NULL;check_true(oc_font(&graph,&parents[1]));if(kind==TEST_GLYF_COMPOUND)graph.glyph=4u;
         hb_font_make_immutable(graph.font);parents[1].gate=true;parents[1].entered=0u;
         for(unsigned i=0u;i<4u;++i){workers[i]=(oc_worker){.graph=&graph,.operation=OC_DRAW,.profile=kind,.sparse=true};
-            check_equal(cmeta_thread_create(&workers[i].thread,oc_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
+            check_equal(sync_thread_create(&workers[i].thread,oc_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
         check_equal(parents[1].entered,4u);check_equal(parents[0].memory.used,retained);
     }
     }

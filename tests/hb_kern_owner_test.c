@@ -2,19 +2,19 @@
 #include "kern_owner_font_fixture.h"
 #include "allocation_fixture.h"
 #include <limits.h>
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 static bool ko_nested_query(void *context);
-typedef struct ko_parent {allocation_probe memory;cmeta_mutex_t mutex;cmeta_cond_t condition;bool gate,measure,refuse_gated;size_t gate_bytes,max_request;unsigned entered;void *nested;bool nested_entered,nested_ok;} ko_parent;
-static void *ko_allocate(void *context,size_t bytes) {ko_parent *parent=context;cmeta_mutex_lock(&parent->mutex);void *storage=NULL;
+typedef struct ko_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool gate,measure,refuse_gated;size_t gate_bytes,max_request;unsigned entered;void *nested;bool nested_entered,nested_ok;} ko_parent;
+static void *ko_allocate(void *context,size_t bytes) {ko_parent *parent=context;sync_mutex_lock(&parent->mutex);void *storage=NULL;
     if(parent->gate && bytes==parent->gate_bytes && parent->entered==0u && parent->refuse_gated)parent->memory.fail_at=parent->memory.calls+1u;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
     if(parent->measure && bytes>parent->max_request)parent->max_request=bytes;
     if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
-    cmeta_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ko_nested_query(nested);return status==STL_OK?storage:NULL;}
-static void ko_deallocate(void *context,void *storage,size_t bytes) {ko_parent *parent=context;cmeta_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);cmeta_mutex_unlock(&parent->mutex);}
+    sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ko_nested_query(nested);return status==STL_OK?storage:NULL;}
+static void ko_deallocate(void *context,void *storage,size_t bytes) {ko_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
 static hb_face_allocator_t ko_allocator(ko_parent *parent) {return (hb_face_allocator_t){parent,ko_allocate,ko_deallocate};}
 typedef struct ko_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;hb_shape_plan_t *plan;hb_buffer_t *buffer;unsigned profile,records,mode;hb_feature_t feature;hb_segment_properties_t properties;} ko_graph;
 static void ko_destroy(ko_graph *graph) {hb_shape_plan_destroy(graph->plan);hb_buffer_destroy(graph->buffer);hb_font_destroy(graph->font);hb_face_destroy(graph->face);hb_blob_destroy(graph->source);*graph=(ko_graph){0};}
@@ -45,17 +45,17 @@ typedef struct ko_nested {unsigned profile,refusal;ko_parent *parent;} ko_nested
 static bool ko_nested_query(void *context) {ko_nested *nested=context;ko_graph graph={0};bool ok=ko_create(&graph,nested->profile,3u,true,0u,false,nested->parent,nested->parent);
     if(ok && nested->refusal!=0u){nested->parent->memory.fail_at=nested->parent->memory.calls+1u;nested->parent->memory.failure=nested->refusal==1u?STL_OUT_OF_MEMORY:STL_CAPACITY_EXCEEDED;}
     if(ok)ok=ko_plan(&graph,false) && ko_shape(&graph,graph.plan,graph.buffer,4u);ko_destroy(&graph);return ok;}
-typedef struct ko_worker {ko_graph *graph;hb_buffer_t *buffer;cmeta_thread_t thread;bool success,release;} ko_worker;
+typedef struct ko_worker {ko_graph *graph;hb_buffer_t *buffer;sync_thread_t thread;bool success,release;} ko_worker;
 static void ko_run(void *context) {ko_worker *worker=context;if(worker->release){worker->success=strcmp(hb_shape_plan_get_shaper(worker->graph->plan),"ot")==0;ko_destroy(worker->graph);return;}
     hb_shape_plan_t *plan=ko_new_plan(worker->graph,true);worker->success=plan!=hb_shape_plan_get_empty() && hb_face_allocation_successful(worker->graph->face);
     for(unsigned i=0u;i<8u && worker->success;++i)worker->success=ko_shape(worker->graph,plan,worker->buffer,4u);hb_shape_plan_destroy(plan);}
 
 suite("selected kern kerx subtable and glyph-set owners") {
     static ko_parent parents[2];static ko_graph graph;static ko_worker workers[4];const unsigned counts[]={0u,1u,9u,65u};
-    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ko_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};cmeta_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){cmeta_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);cmeta_mutex_unlock(&parents[i].mutex);}
-        for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}hb_buffer_destroy(workers[i].buffer);workers[i].buffer=NULL;}
-        ko_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);cmeta_mutex_destroy(&parents[i].mutex);}}
+    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ko_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+        for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_buffer_destroy(workers[i].buffer);workers[i].buffer=NULL;}
+        ko_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     for(unsigned profile=0u;profile<TEST_KERN_PROFILES;++profile){
     for(unsigned ci=0u;ci<4u;++ci){for(unsigned large=0u;large<2u;++large){for(unsigned mode=0u;mode<2u;++mode){for(unsigned rtl=0u;rtl<2u;++rtl){for(unsigned length=1u;length<=4u;length+=3u){
     it("preserves exact pair state and format3 positioning profile=%u count=%u large=%u mode=%u rtl=%u length=%u",profile,counts[ci],large,mode,rtl,length) {
@@ -93,8 +93,8 @@ suite("selected kern kerx subtable and glyph-set owners") {
         check_true(ko_prepare(&graph,profile,KO_PLAN,&parents[0],&parents[1]));parents[0].measure=true;check_true(ko_query(&graph,KO_PLAN));size_t candidate=parents[0].max_request;check_true(ko_shape(&graph,graph.plan,graph.buffer,4u));size_t retained=parents[0].memory.used;check_greater(candidate,(size_t)1024u);ko_destroy(&graph);
         parents[0].memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};parents[1].memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};check_true(ko_prepare(&graph,profile,KO_PLAN,&parents[0],&parents[1]));
         parents[0].measure=false;parents[0].gate_bytes=candidate;parents[0].gate=true;parents[0].refuse_gated=refusal!=0u;
-        for(unsigned i=0u;i<4u;++i){workers[i]=(ko_worker){.graph=&graph,.buffer=hb_buffer_create()};check_true(workers[i].buffer!=hb_buffer_get_empty());check_equal(cmeta_thread_create(&workers[i].thread,ko_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(ko_worker){.graph=&graph,.buffer=hb_buffer_create()};check_true(workers[i].buffer!=hb_buffer_get_empty());check_equal(sync_thread_create(&workers[i].thread,ko_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
         check_equal(parents[0].entered,4u);check_equal(hb_face_allocation_successful(graph.face)!=0,refusal==0u);if(refusal==0u)check_equal(parents[0].memory.used,retained);
         size_t calls=parents[0].memory.calls;check_equal(ko_query(&graph,KO_PLAN),refusal==0u);check_equal(parents[0].memory.calls,calls);
     }
@@ -103,7 +103,7 @@ suite("selected kern kerx subtable and glyph-set owners") {
     it("releases plan owners after constructed Face records retire profile=%u thread=%u",profile,release_thread) {
         check_true(ko_prepare(&graph,profile,KO_APPLY,&parents[0],&parents[1]));check_true(ko_query(&graph,KO_APPLY));hb_font_destroy(graph.font);graph.font=NULL;hb_face_destroy(graph.face);graph.face=NULL;hb_blob_destroy(graph.source);graph.source=NULL;
         check_greater(parents[0].memory.used,(size_t)0u);
-        if(release_thread!=0u){workers[0]=(ko_worker){.graph=&graph,.release=true};check_equal(cmeta_thread_create(&workers[0].thread,ko_run,&workers[0]),SALTS_OK);check_equal(cmeta_thread_join(&workers[0].thread),SALTS_OK);cmeta_thread_destroy(&workers[0].thread);check_true(workers[0].success);}
+        if(release_thread!=0u){workers[0]=(ko_worker){.graph=&graph,.release=true};check_equal(sync_thread_create(&workers[0].thread,ko_run,&workers[0]),SALTS_OK);check_equal(sync_thread_join(&workers[0].thread),SALTS_OK);sync_thread_destroy(&workers[0].thread);check_true(workers[0].success);}
         else ko_destroy(&graph);check_equal(parents[0].memory.used,(size_t)0u);
     }
     }

@@ -1,6 +1,6 @@
 #include "colr_font_fixture.h"
 #include "allocation_fixture.h"
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 static void *face_probe_allocate(void *context,size_t bytes) {
@@ -48,23 +48,23 @@ static void face_nested_deallocate(void *context,void *storage,size_t bytes) {
     face_nested_probe *probe=context;allocation_probe_deallocate(probe->outer,storage,bytes);
 }
 typedef struct face_race_probe {
-    allocation_probe memory;cmeta_mutex_t mutex;cmeta_cond_t condition;unsigned entered;bool gate;
+    allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;unsigned entered;bool gate;
 } face_race_probe;
 static void *face_race_allocate(void *context,size_t bytes) {
-    face_race_probe *probe=context;cmeta_mutex_lock(&probe->mutex);void *storage=NULL;
+    face_race_probe *probe=context;sync_mutex_lock(&probe->mutex);void *storage=NULL;
     stl_status status=allocation_probe_allocate(&probe->memory,bytes,&storage);
     if(probe->gate) {
         ++probe->entered;
         if(probe->entered==4u){probe->gate=false;cmeta_cond_broadcast(&probe->condition);}
         while(probe->gate)cmeta_cond_wait(&probe->condition,&probe->mutex);
     }
-    cmeta_mutex_unlock(&probe->mutex);return status==STL_OK?storage:NULL;
+    sync_mutex_unlock(&probe->mutex);return status==STL_OK?storage:NULL;
 }
 static void face_race_deallocate(void *context,void *storage,size_t bytes) {
-    face_race_probe *probe=context;cmeta_mutex_lock(&probe->mutex);
-    allocation_probe_deallocate(&probe->memory,storage,bytes);cmeta_mutex_unlock(&probe->mutex);
+    face_race_probe *probe=context;sync_mutex_lock(&probe->mutex);
+    allocation_probe_deallocate(&probe->memory,storage,bytes);sync_mutex_unlock(&probe->mutex);
 }
-typedef struct face_thread_probe {hb_face_t *face;cmeta_thread_t thread;bool success;} face_thread_probe;
+typedef struct face_thread_probe {hb_face_t *face;sync_thread_t thread;bool success;} face_thread_probe;
 static void face_thread_run(void *context) {
     face_thread_probe *probe=context;probe->success=face_warm(probe->face,true);
 }
@@ -83,16 +83,16 @@ suite("HarfBuzz selected face metadata") {
     }
     after_each() {
         if(race.mutex!=NULL) {
-            cmeta_mutex_lock(&race.mutex);race.gate=false;
+            sync_mutex_lock(&race.mutex);race.gate=false;
             if(race.condition!=NULL)cmeta_cond_broadcast(&race.condition);
-            cmeta_mutex_unlock(&race.mutex);
+            sync_mutex_unlock(&race.mutex);
         }
         for(size_t i=0u;i<4u;++i)if(workers[i].thread!=NULL) {
-            check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);
+            check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);
         }
         hb_shape_plan_destroy(second);second=NULL;hb_shape_plan_destroy(plan);plan=NULL;
         hb_face_destroy(reference);reference=NULL;hb_face_destroy(face);face=NULL;hb_blob_destroy(source);source=NULL;
-        cmeta_cond_destroy(&race.condition);cmeta_mutex_destroy(&race.mutex);
+        cmeta_cond_destroy(&race.condition);sync_mutex_destroy(&race.mutex);
         check_equal(memory.used,(size_t)0u);check_equal(memory.live,(size_t)0u);
         check_equal(other.used,(size_t)0u);check_equal(other.live,(size_t)0u);
         check_equal(race.memory.used,(size_t)0u);check_equal(race.memory.live,(size_t)0u);
@@ -201,7 +201,7 @@ suite("HarfBuzz selected face metadata") {
         face=hb_face_create(source,0u);check_true(face_warm(face,true));check_equal(memory.calls,(size_t)0u);
     }
     it("frees forced lazy-publication losers and cache contenders in the original concurrent domain") {
-        cmeta_mutex_init(&race.mutex);check_not_null(race.mutex);cmeta_cond_init(&race.condition);check_not_null(race.condition);
+        sync_mutex_init(&race.mutex);check_not_null(race.mutex);cmeta_cond_init(&race.condition);check_not_null(race.condition);
         race.memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
         const hb_face_allocator_t allocator={&race,face_race_allocate,face_race_deallocate};
         face=hb_face_create_with_allocator(source,0u,&allocator);check_not_null(face);check_true(face_warm(face,true));
@@ -210,10 +210,10 @@ suite("HarfBuzz selected face metadata") {
         race.entered=0u;race.gate=true;
         for(size_t i=0u;i<4u;++i) {
             workers[i]=(face_thread_probe){.face=face};
-            check_equal(cmeta_thread_create(&workers[i].thread,face_thread_run,&workers[i]),SALTS_OK);
+            check_equal(sync_thread_create(&workers[i].thread,face_thread_run,&workers[i]),SALTS_OK);
         }
         for(size_t i=0u;i<4u;++i) {
-            check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);check_true(workers[i].success);
+            check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);check_true(workers[i].success);
         }
         check_equal(race.entered,4u);check_greater_equal(race.memory.calls,calls+3u);check_equal(race.memory.used,retained);
     }

@@ -1,6 +1,6 @@
 #include "context_owner_font_fixture.h"
 #include "allocation_fixture.h"
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 typedef struct cx_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;hb_buffer_t *buffer;hb_shape_plan_t *plan;unsigned n,expansion,rounds;bool chain,position;} cx_graph;
@@ -24,7 +24,7 @@ static bool cx_create_impl(cx_graph *graph,bool chain,unsigned n,unsigned expans
     return graph->plan!=hb_shape_plan_get_empty() && cx_shape(graph);}
 static bool cx_create_rounds(cx_graph *graph,bool chain,unsigned n,unsigned expansion,unsigned rounds,allocation_probe *probe){return cx_create_impl(graph,chain,n,expansion,rounds,false,probe);}
 static bool cx_create(cx_graph *graph,bool chain,unsigned n,unsigned expansion,allocation_probe *probe){return cx_create_rounds(graph,chain,n,expansion,1u,probe);}
-typedef struct cx_worker {cx_graph *graph;cmeta_thread_t thread;bool release,success;} cx_worker;
+typedef struct cx_worker {cx_graph *graph;sync_thread_t thread;bool release,success;} cx_worker;
 static void cx_run(void *context){cx_worker *worker=context;worker->success=true;if(worker->release){cx_destroy(worker->graph);return;}for(unsigned i=0u;i<16u && worker->success;++i)worker->success=cx_shape(worker->graph);}
 typedef struct cx_nested {allocation_probe outer,inner;bool armed,entered,success;cx_graph graph;} cx_nested;
 static void *cx_nested_allocate(void *context,size_t bytes){cx_nested *nested=context;if(nested->armed && !nested->entered){nested->entered=true;nested->success=cx_create(&nested->graph,true,9u,2u,&nested->inner);cx_destroy(&nested->graph);}return cx_allocate(&nested->outer,bytes);}
@@ -33,7 +33,7 @@ static void cx_nested_free(void *context,void *storage,size_t bytes){cx_nested *
 suite("selected contextual match-position scratch owners") {
     static cx_graph graph,parallel;static allocation_probe memory,other;static cx_worker workers[2];static hb_buffer_t *retained;static cx_nested nested;
     before_each(){memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};other=memory;nested=(cx_nested){.outer=memory,.inner=memory};}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}hb_buffer_destroy(retained);retained=NULL;
+    after_each(){for(unsigned i=0u;i<2u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_buffer_destroy(retained);retained=NULL;
         cx_destroy(&graph);cx_destroy(&parallel);cx_destroy(&nested.graph);check_equal(memory.used,(size_t)0u);check_equal(other.used,(size_t)0u);check_equal(nested.outer.used,(size_t)0u);check_equal(nested.inner.used,(size_t)0u);}
     const unsigned sizes[]={1u,4u,5u,9u,64u,65u};
     for(unsigned chain=0u;chain<2u;++chain){for(unsigned ni=0u;ni<6u;++ni){
@@ -64,10 +64,10 @@ suite("selected contextual match-position scratch owners") {
         memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_CAPACITY_EXCEEDED};check_true(cx_create(&graph,chain!=0u,5u,2u,&memory));memory.limit=peak;check_true(cx_shape(&graph));cx_destroy(&graph);
         memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_CAPACITY_EXCEEDED};check_true(cx_create(&graph,chain!=0u,5u,2u,&memory));memory.limit=peak-1u;check_false(cx_shape(&graph));}
     it("keeps retained buffers and last-reference cleanup on another thread chain=%u",chain){check_true(cx_create(&graph,chain!=0u,9u,2u,&memory));retained=hb_buffer_reference(graph.buffer);hb_buffer_destroy(graph.buffer);graph.buffer=retained;retained=NULL;
-        check_true(cx_shape(&graph));workers[0]=(cx_worker){.graph=&graph,.release=true};check_equal(cmeta_thread_create(&workers[0].thread,cx_run,&workers[0]),SALTS_OK);check_equal(cmeta_thread_join(&workers[0].thread),SALTS_OK);cmeta_thread_destroy(&workers[0].thread);check_true(workers[0].success);check_equal(memory.used,(size_t)0u);}
+        check_true(cx_shape(&graph));workers[0]=(cx_worker){.graph=&graph,.release=true};check_equal(sync_thread_create(&workers[0].thread,cx_run,&workers[0]),SALTS_OK);check_equal(sync_thread_join(&workers[0].thread),SALTS_OK);sync_thread_destroy(&workers[0].thread);check_true(workers[0].success);check_equal(memory.used,(size_t)0u);}
     it("isolates concurrent distinct Buffer owners chain=%u",chain){check_true(cx_create(&graph,chain!=0u,5u,2u,&memory));check_true(cx_create(&parallel,chain==0u,9u,2u,&other));
-        workers[0]=(cx_worker){.graph=&graph};workers[1]=(cx_worker){.graph=&parallel};for(unsigned i=0u;i<2u;++i)check_equal(cmeta_thread_create(&workers[i].thread,cx_run,&workers[i]),SALTS_OK);
-        for(unsigned i=0u;i<2u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);check_true(workers[i].success);}}
+        workers[0]=(cx_worker){.graph=&graph};workers[1]=(cx_worker){.graph=&parallel};for(unsigned i=0u;i<2u;++i)check_equal(sync_thread_create(&workers[i].thread,cx_run,&workers[i]),SALTS_OK);
+        for(unsigned i=0u;i<2u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);check_true(workers[i].success);}}
     it("preserves independent allocator mode chain=%u",chain){check_true(cx_create(&graph,chain!=0u,9u,2u,NULL));check_true(cx_shape(&graph));check_equal(memory.calls,(size_t)0u);}
     }
     it("allows nested shaping admission without sharing scratch or allocator state"){check_true(cx_create(&graph,false,5u,2u,NULL));hb_buffer_destroy(graph.buffer);hb_buffer_allocator_t allocator={&nested,cx_nested_allocate,cx_nested_free};graph.buffer=hb_buffer_create_with_allocator(&allocator);check_not_null(graph.buffer);check_true(hb_buffer_pre_allocate(graph.buffer,512u));nested.armed=true;check_true(cx_shape(&graph));check_true(nested.entered);check_true(nested.success);cx_destroy(&graph);check_equal(nested.outer.used,(size_t)0u);}

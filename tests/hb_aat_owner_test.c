@@ -3,19 +3,19 @@
 #include "aat_owner_font_fixture.h"
 #include "allocation_fixture.h"
 #include <limits.h>
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 static bool ao_nested_query(void *context);
-typedef struct ao_parent {allocation_probe memory;cmeta_mutex_t mutex;cmeta_cond_t condition;bool gate,measure,refuse_gated;size_t gate_bytes,max_request;unsigned entered;void *nested;bool nested_entered,nested_ok;} ao_parent;
-static void *ao_allocate(void *context,size_t bytes) {ao_parent *parent=context;cmeta_mutex_lock(&parent->mutex);void *storage=NULL;
+typedef struct ao_parent {allocation_probe memory;sync_mutex_t mutex;cmeta_cond_t condition;bool gate,measure,refuse_gated;size_t gate_bytes,max_request;unsigned entered;void *nested;bool nested_entered,nested_ok;} ao_parent;
+static void *ao_allocate(void *context,size_t bytes) {ao_parent *parent=context;sync_mutex_lock(&parent->mutex);void *storage=NULL;
     if(parent->gate && bytes==parent->gate_bytes && parent->entered==0u && parent->refuse_gated)parent->memory.fail_at=parent->memory.calls+1u;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
     if(parent->measure && bytes>parent->max_request)parent->max_request=bytes;
     if(parent->gate && bytes==parent->gate_bytes){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
-    cmeta_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ao_nested_query(nested);return status==STL_OK?storage:NULL;}
-static void ao_deallocate(void *context,void *storage,size_t bytes) {ao_parent *parent=context;cmeta_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);cmeta_mutex_unlock(&parent->mutex);}
+    sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ao_nested_query(nested);return status==STL_OK?storage:NULL;}
+static void ao_deallocate(void *context,void *storage,size_t bytes) {ao_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
 static hb_face_allocator_t ao_allocator(ao_parent *parent) {return (hb_face_allocator_t){parent,ao_allocate,ao_deallocate};}
 typedef struct ao_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;hb_shape_plan_t *plan;hb_buffer_t *buffer;unsigned kind,chains,subtables,mode,feature_count;hb_feature_t features[129];hb_segment_properties_t properties;} ao_graph;
 static void ao_destroy(ao_graph *graph) {hb_shape_plan_destroy(graph->plan);hb_buffer_destroy(graph->buffer);hb_font_destroy(graph->font);hb_face_destroy(graph->face);hb_blob_destroy(graph->source);*graph=(ao_graph){0};}
@@ -59,7 +59,7 @@ typedef struct ao_nested {unsigned kind,refusal;ao_parent *parent;} ao_nested;
 static bool ao_nested_query(void *context) {ao_nested *nested=context;ao_graph graph={0};bool ok=ao_create(&graph,nested->kind,1u,1u,2u,nested->parent,nested->parent);
     if(ok && nested->refusal!=0u){nested->parent->memory.fail_at=nested->parent->memory.calls+1u;nested->parent->memory.failure=nested->refusal==1u?STL_OUT_OF_MEMORY:STL_CAPACITY_EXCEEDED;}
     if(ok)ok=ao_plan(&graph,false) && ao_shape_buffer(&graph,graph.buffer,4u);ao_destroy(&graph);return ok;}
-typedef struct ao_worker {ao_graph *graph;hb_buffer_t *buffer;cmeta_thread_t thread;bool success,release;} ao_worker;
+typedef struct ao_worker {ao_graph *graph;hb_buffer_t *buffer;sync_thread_t thread;bool success,release;} ao_worker;
 static void ao_run(void *context) {ao_worker *worker=context;
     if(worker->release){worker->success=strcmp(hb_shape_plan_get_shaper(worker->graph->plan),"ot")==0;ao_destroy(worker->graph);return;}
     worker->success=ao_shape_buffer(worker->graph,worker->buffer,4u);for(unsigned i=0u;i<7u && worker->success;++i)worker->success=ao_shape_buffer(worker->graph,worker->buffer,4u);}
@@ -67,10 +67,10 @@ static void ao_run(void *context) {ao_worker *worker=context;
 suite("selected AAT maps chains and glyph scratch") {
     static ao_parent parents[2];static ao_graph graph;static ao_worker workers[4];
     const unsigned configs[][2]={{0u,0u},{1u,0u},{1u,1u},{3u,4u},{9u,9u}};
-    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ao_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};cmeta_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){cmeta_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);cmeta_mutex_unlock(&parents[i].mutex);}
-        for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}hb_buffer_destroy(workers[i].buffer);workers[i].buffer=NULL;}
-        ao_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);cmeta_mutex_destroy(&parents[i].mutex);}}
+    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ao_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+        for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_buffer_destroy(workers[i].buffer);workers[i].buffer=NULL;}
+        ao_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     for(unsigned kind=0u;kind<TEST_AAT_KINDS;++kind){
     for(unsigned config=0u;config<(kind==TEST_AAT_KERN?1u:5u);++config){for(unsigned mode=0u;mode<(kind==TEST_AAT_KERN?2u:5u);++mode){for(unsigned length=1u;length<=4u;length+=3u){
     it("preserves authored substitutions range flags and warm storage kind=%u config=%u mode=%u length=%u",kind,config,mode,length) {
@@ -114,15 +114,15 @@ suite("selected AAT maps chains and glyph scratch") {
         if(kind!=TEST_AAT_KERN)check_greater(candidate_bytes,(size_t)1024u);ao_destroy(&graph);parents[0].memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};parents[1].memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
         check_true(ao_prepare(&graph,kind,0u,AO_APPLY,&parents[0],&parents[1]));parents[0].measure=false;parents[0].gate_bytes=candidate_bytes;parents[0].gate=true;
         parents[0].refuse_gated=refusal!=0u;
-        for(unsigned i=0u;i<4u;++i){workers[i]=(ao_worker){.graph=&graph,.buffer=hb_buffer_create()};check_true(workers[i].buffer!=hb_buffer_get_empty());check_equal(cmeta_thread_create(&workers[i].thread,ao_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(ao_worker){.graph=&graph,.buffer=hb_buffer_create()};check_true(workers[i].buffer!=hb_buffer_get_empty());check_equal(sync_thread_create(&workers[i].thread,ao_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
         check_equal(parents[0].entered,4u);check_equal(hb_face_allocation_successful(graph.face)!=0,refusal==0u);if(refusal==0u)check_equal(parents[0].memory.used,retained);
         size_t calls=parents[0].memory.calls;check_equal(ao_query(&graph,AO_APPLY),refusal==0u);check_equal(parents[0].memory.calls,calls);
     }
     }
     it("releases final AAT plan owners on another thread after Face retirement kind=%u",kind) {
         check_true(ao_prepare(&graph,kind,2u,AO_APPLY,&parents[0],&parents[1]));hb_font_destroy(graph.font);graph.font=NULL;hb_face_destroy(graph.face);graph.face=NULL;
-        workers[0]=(ao_worker){.graph=&graph,.release=true};check_equal(cmeta_thread_create(&workers[0].thread,ao_run,&workers[0]),SALTS_OK);check_equal(cmeta_thread_join(&workers[0].thread),SALTS_OK);cmeta_thread_destroy(&workers[0].thread);check_true(workers[0].success);check_equal(parents[0].memory.used,(size_t)0u);
+        workers[0]=(ao_worker){.graph=&graph,.release=true};check_equal(sync_thread_create(&workers[0].thread,ao_run,&workers[0]),SALTS_OK);check_equal(sync_thread_join(&workers[0].thread),SALTS_OK);sync_thread_destroy(&workers[0].thread);check_true(workers[0].success);check_equal(parents[0].memory.used,(size_t)0u);
     }
     it("preserves independent standard AAT allocation and output kind=%u",kind) {
         check_true(ao_create(&graph,kind,3u,4u,2u,NULL,NULL));check_true(ao_plan(&graph,false));check_true(ao_shape_buffer(&graph,graph.buffer,4u));check_equal(parents[0].memory.calls,(size_t)0u);
