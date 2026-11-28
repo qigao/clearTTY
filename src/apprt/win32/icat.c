@@ -1,9 +1,9 @@
 #include "../../common/image_sender.h"
 #include "text_scratch_win32.h"
-#include <fmt.h>
+#include <core/fmt.h>
 #include "../../platform/win32/file_win32.h"
 #include <cleartty/image.h>
-#include <tlog.h>
+#include <core/tlog.h>
 #include <windows.h>
 #include <wchar.h>
 #include <string.h>
