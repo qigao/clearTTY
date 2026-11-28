@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_OSC52_H
 #define CLEARTTY_OSC52_H
 #include <cleartty/status.h>
-#include <vstr.h>
+#include <core/vstr.h>
 #include <cleartty/owned_bytes.h>
 #include <stdbool.h>
 
