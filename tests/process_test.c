@@ -96,7 +96,7 @@ suite("portable process and window lifetime") {
     static process_fixture f;
     before_each() {
         f = (process_fixture){.provider_alive = true};
-        f.backend = gty_process_backend_bind(&f, &fixture_process_vtable);
+        f.backend = fixture_process_as_gty_process_backend(&f);
     }
     after_each() {
         if (f.state.phase != GTY_PROCESS_BROKEN)

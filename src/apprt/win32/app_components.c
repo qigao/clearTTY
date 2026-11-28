@@ -37,8 +37,8 @@ gty_status gty_app_components_start(stl_allocator allocator,const gty_app_compon
     r->allocator=allocator;
     r->host=*host;
     r->services=factories != NULL ? *factories : (gty_app_services){
-        gty_app_font_factory_bind(r, &gty_native_fonts_vtable),
-        gty_app_render_factory_bind(r, &gty_native_renderers_vtable),
+        gty_native_fonts_as_gty_app_font_factory(r),
+        gty_native_renderers_as_gty_app_render_factory(r),
         gty_native_session_backend(r)};
     /* These are fixed, linked providers, not a dynamically resolved graph.
      * An attempted open owes a synchronous close, including on partial failure.

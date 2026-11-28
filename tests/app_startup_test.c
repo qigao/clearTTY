@@ -1468,9 +1468,9 @@ suite("native Component startup ownership") {
         check_not_null(f.app.command.bytes.data);
         host = (gty_app_component_host){&f, startup_open, startup_close, startup_run};
         factories = (gty_app_services){
-            gty_app_font_factory_bind(&f, &startup_fonts_vtable),
-            gty_app_render_factory_bind(&f, &startup_renderers_vtable),
-            gty_session_backend_bind(&f, &startup_ptys_vtable)};
+            startup_fonts_as_gty_app_font_factory(&f),
+            startup_renderers_as_gty_app_render_factory(&f),
+            startup_ptys_as_gty_session_backend(&f)};
         bootstrap_context = (gty_app_bootstrap_context){.app = &f.app, .process = &f.process,
             .host = host, .factories = &factories};
     }

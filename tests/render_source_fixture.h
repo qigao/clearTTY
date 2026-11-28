@@ -52,10 +52,11 @@ static gty_status scene_rebase(void *context, gty_termio *io, const gty_terminal
     if (io->rebase_error != GTY_OK) return io->rebase_error;
     return gty_screen_rebase_colors(&io->terminal.screen,colors);
 }
-CMETA_IMPLEMENTS(gty_render_source_backend, scene_io, 0u,
+CMETA_LOCAL const gty_render_source_backend_vtable scene_io_vtable = {
+    .implementation = "scene_io", .capabilities = 0u,
     .dimensions = scene_dimensions, .resize = scene_resize,
     .cell_metrics = scene_metrics, .sync = scene_sync, .end_synchronized_output = scene_end_sync,
-    .rebase_colors = scene_rebase);
+    .rebase_colors = scene_rebase};
 
 CMETA_LOCAL gty_status scene_feed(gty_termio *io, const char *text) {
     return gty_terminal_feed(&io->terminal, (const uint8_t *)text, strlen(text));

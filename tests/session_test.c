@@ -249,10 +249,11 @@ static gty_status session_selection_browse(void *self, gty_termio *io, const gty
     session_fixture *f = session_native_live(self,io); ++f->browses;
     f->last_browse = *request; *out = f->browse_state; return f->browse_status;
 }
-CMETA_IMPLEMENTS(gty_session_selection_backend, fixture_selection, 0u,
+CMETA_LOCAL const gty_session_selection_backend_vtable fixture_selection_vtable = {
+    .implementation = "fixture_selection", .capabilities = 0u,
     .begin = session_selection_begin, .drag = session_selection_drag, .end = session_selection_end,
     .clear = session_selection_clear, .get = session_selection_get, .find = session_selection_find,
-    .copy = session_selection_copy, .shell = session_selection_shell, .browse = session_selection_browse);
+    .copy = session_selection_copy, .shell = session_selection_shell, .browse = session_selection_browse};
 static gty_status session_native_selection(void *self, gty_session_selection_backend *out) {
     session_fixture *f = self; check_true(f->alive); ++f->selection_queries;
     *out = gty_session_selection_backend_bind(f, f->selection_vtable); return f->selection_status;
@@ -290,9 +291,10 @@ static gty_status session_regex_current(void *self, gty_termio *io, gty_regex_cu
     check_less(request->index,gty_regex_snapshot_count(request->snapshot));
     request->state = f->regex_state; return f->regex_current_status;
 }
-CMETA_IMPLEMENTS(gty_session_links_backend, fixture_links, 0u,
+CMETA_LOCAL const gty_session_links_backend_vtable fixture_links_vtable = {
+    .implementation = "fixture_links", .capabilities = 0u,
     .copy = session_link_copy, .snapshot = session_link_snapshot, .current = session_link_current,
-    .regex_capture = session_regex_capture, .regex_current = session_regex_current);
+    .regex_capture = session_regex_capture, .regex_current = session_regex_current};
 static gty_status session_native_links(void *self, gty_session_links_backend *out) {
     session_fixture *f = self; check_true(f->alive); ++f->links_queries;
     *out = gty_session_links_backend_bind(f, f->links_vtable); return f->links_status;
@@ -311,8 +313,9 @@ static gty_status session_ime_cursor(void *self, gty_termio *io, uint32_t *out_r
     session_fixture *f = session_native_live(self, io); ++f->ime_cursors;
     *out_row = f->ime_row; *out_col = f->ime_col; return f->cursor_status;
 }
-CMETA_IMPLEMENTS(gty_session_ime_backend, fixture_ime, 0u,
-    .preedit = session_ime_preedit, .cursor = session_ime_cursor);
+CMETA_LOCAL const gty_session_ime_backend_vtable fixture_ime_vtable = {
+    .implementation = "fixture_ime", .capabilities = 0u,
+    .preedit = session_ime_preedit, .cursor = session_ime_cursor};
 static gty_status session_native_ime(void *self, gty_session_ime_backend *out) {
     session_fixture *f = self; check_true(f->alive); ++f->ime_queries;
     *out = gty_session_ime_backend_bind(f, f->ime_vtable); return f->ime_status;
@@ -399,7 +402,7 @@ suite("portable Session resource ownership") {
         options = (gty_session_options){.cols = 80u, .rows = 24u, .command_line = tstr_to_v(command),
             .cell_width = 8u, .cell_height = 16u, .history_rows = 1000u,
             .cursor_style = GTY_CURSOR_DEFAULT_STYLE, .colors = gty_terminal_colors_defaults()};
-        backend = gty_session_backend_bind(&first, &fixture_backend_vtable);
+        backend = fixture_backend_as_gty_session_backend(&first);
     }
     after_each() {
         gty_session_regex_reset(&regex_list); gty_regex_opening_reset(&regex_opening);
@@ -680,7 +683,7 @@ suite("portable Session resource ownership") {
     it("shares one limit across original providers and moved Session owners") {
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &options, &owner), GTY_OK);
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group,
-            gty_session_backend_bind(&second, &fixture_backend_vtable), &options, &other), GTY_OK);
+            fixture_backend_as_gty_session_backend(&second), &options, &other), GTY_OK);
         gty_count_reservation_cancel(&reservation); check_equal(budget.used, UINT64_C(2));
         gty_session_destroy(owner); owner = other; other = NULL;
         check_equal(first.close_used, UINT64_C(2)); check_equal(budget.used, UINT64_C(1));
@@ -719,7 +722,7 @@ suite("portable Session resource ownership") {
     }
     it("uses each Session's original service after the caller selects another backend") {
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &options, &owner), GTY_OK);
-        backend = gty_session_backend_bind(&second, &fixture_backend_vtable);
+        backend = fixture_backend_as_gty_session_backend(&second);
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &options, &other), GTY_OK);
         gty_session_destroy(owner); owner = NULL;
         check_equal(first.closes, 1u); check_equal(second.closes, 0u);
@@ -818,7 +821,7 @@ suite("portable Session resource ownership") {
         check_equal(first.mode_reads, 0u); check_equal(first.scrolls, 0u); check_equal(first.inputs, 1u);
     }
     it("services the originating Session through a synchronous clipboard port without dispatching input") {
-        gty_clipboard_port port = gty_clipboard_port_bind(&first,&session_clipboard_vtable);
+        gty_clipboard_port port = session_clipboard_as_gty_clipboard_port(&first);
         check_equal(gty_session_service_clipboard(NULL,&port),GTY_INVALID_ARGUMENT);
         check_equal(gty_session_create(gty_heap_allocator(),registry,&reservation,&worker_group,backend,&options,&owner),GTY_OK);
         check_equal(gty_session_service_clipboard(owner,NULL),GTY_INVALID_ARGUMENT);
@@ -961,7 +964,7 @@ suite("portable Session resource ownership") {
     }
     it("keeps operation routing with the original provider after owner movement and later backend selection") {
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &options, &owner), GTY_OK);
-        backend = gty_session_backend_bind(&second, &fixture_backend_vtable);
+        backend = fixture_backend_as_gty_session_backend(&second);
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &options, &other), GTY_OK);
         gty_session *swap = owner; owner = other; other = swap;
         second.title = "other provider"; second.rows = 40u; first.modes.focus_events = true;
@@ -1045,7 +1048,7 @@ suite("portable Session resource ownership") {
     }
     it("validates only selected browse fields before dispatch and preserves original Session providers") {
         check_equal(gty_session_create(gty_heap_allocator(),registry,&reservation,&worker_group,backend,&options,&owner),GTY_OK);
-        backend = gty_session_backend_bind(&second,&fixture_backend_vtable);
+        backend = fixture_backend_as_gty_session_backend(&second);
         check_equal(gty_session_create(gty_heap_allocator(),registry,&reservation,&worker_group,backend,&options,&other),GTY_OK);
         gty_browse_request request = {.operation=GTY_BROWSE_GET,.motion=(gty_text_motion)-1,.unit=(gty_selection_unit)-1};
         gty_browse_state state = {0};
@@ -1068,7 +1071,7 @@ suite("portable Session resource ownership") {
     }
     it("keeps the original facet after owner moves and never reacquires it during operations") {
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &options, &owner), GTY_OK);
-        backend = gty_session_backend_bind(&second, &fixture_backend_vtable);
+        backend = fixture_backend_as_gty_session_backend(&second);
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &options, &other), GTY_OK);
         gty_session *swap = owner; owner = other; other = swap;
         first.selection_status = GTY_IO_ERROR; first.selection_vtable = NULL;
@@ -1352,7 +1355,7 @@ suite("portable Session resource ownership") {
     }
     it("keeps link and IME routing with the original admitted facets after owner movement") {
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &options, &owner), GTY_OK);
-        backend = gty_session_backend_bind(&second, &fixture_backend_vtable);
+        backend = fixture_backend_as_gty_session_backend(&second);
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &options, &other), GTY_OK);
         gty_session *swap = owner; owner = other; other = swap;
         first.links_vtable = NULL; first.ime_vtable = NULL; first.links_status = first.ime_status = GTY_IO_ERROR;

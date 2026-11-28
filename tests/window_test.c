@@ -57,7 +57,7 @@ suite("window failure and ordered close") {
     before_each() {
         f = (window_fixture){.stage_error = GTY_DEPENDENCY_ERROR};
         for (size_t i = 0u; i < WINDOW_STAGE_COUNT; ++i) f.live[i] = true;
-        f.backend = gty_window_backend_bind(&f, &window_native_vtable);
+        f.backend = window_native_as_gty_window_backend(&f);
     }
     it("requires every native method before state mutation or callbacks") {
         for (unsigned missing = 0u; missing < 9u; ++missing) {

@@ -90,7 +90,7 @@ suite("portable workspace Save controller") {
         check_equal(gty_keybind_table_init(&source.keys, &key, 1u), GTY_OK);
         save_reset(&f, &source, &output);
         provider = gty_workspace_source_bind(&source, &fixture_source_vtable);
-        writer = gty_workspace_writer_bind(&f, &save_writer_vtable);
+        writer = save_writer_as_gty_workspace_writer(&f);
     }
     after_each() {
         check_false(f.active); check_null(f.metadata); check_null(f.staged); check_null(f.prepared_path);

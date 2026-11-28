@@ -86,7 +86,7 @@ CMETA_IMPLEMENTS(gty_session_selection_backend, gty_native_selection, 0u,
     .copy = gty_native_selection_copy, .shell = gty_native_selection_shell, .browse = gty_native_selection_browse);
 gty_status gty_app_session_selection(void *context, gty_session_selection_backend *out) {
     if (out == NULL) return GTY_INVALID_ARGUMENT;
-    *out = gty_session_selection_backend_bind(context, &gty_native_selection_vtable); return GTY_OK;
+    *out = gty_native_selection_as_gty_session_selection_backend(context); return GTY_OK;
 }
 static gty_status gty_native_link_copy(void *context, gty_termio *io, gty_session_link_buffer *buffer) {
     (void)context;
@@ -109,7 +109,7 @@ CMETA_IMPLEMENTS(gty_session_links_backend, gty_native_links, 0u,
     .regex_capture = gty_native_regex_capture, .regex_current = gty_native_regex_current);
 gty_status gty_app_session_links(void *context, gty_session_links_backend *out) {
     if (out == NULL) return GTY_INVALID_ARGUMENT;
-    *out = gty_session_links_backend_bind(context, &gty_native_links_vtable); return GTY_OK;
+    *out = gty_native_links_as_gty_session_links_backend(context); return GTY_OK;
 }
 static gty_status gty_native_ime_preedit(void *context, gty_termio *io, const gty_session_preedit_request *request) {
     (void)context; return gty_termio_preedit(io, request->text, request->attributes, request->units, request->caret);
@@ -121,7 +121,7 @@ CMETA_IMPLEMENTS(gty_session_ime_backend, gty_native_ime, 0u,
     .preedit = gty_native_ime_preedit, .cursor = gty_native_ime_cursor);
 gty_status gty_app_session_ime(void *context, gty_session_ime_backend *out) {
     if (out == NULL) return GTY_INVALID_ARGUMENT;
-    *out = gty_session_ime_backend_bind(context, &gty_native_ime_vtable); return GTY_OK;
+    *out = gty_native_ime_as_gty_session_ime_backend(context); return GTY_OK;
 }
 gty_status gty_app_session_runtime_threads(void *context, uint64_t *out_count) {
     (void)context;
@@ -142,5 +142,5 @@ CMETA_IMPLEMENTS(gty_session_backend, gty_native_ptys, 0u,
     .selection = gty_app_session_selection, .links = gty_app_session_links, .ime = gty_app_session_ime);
 
 gty_session_backend gty_native_session_backend(void *context) {
-    return gty_session_backend_bind(context, &gty_native_ptys_vtable);
+    return gty_native_ptys_as_gty_session_backend(context);
 }

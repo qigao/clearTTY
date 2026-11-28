@@ -128,7 +128,8 @@ static gty_status resolve_path(void *self, stl_allocator allocator,const vstr *p
     gty_status status=resolved==NULL ? GTY_OUT_OF_MEMORY : gty_owned_bytes_copy(allocator,tstr_to_v(resolved),GTY_WORKSPACE_MAX_BYTES,out);
     tstr_free(resolved); return status;
 }
-CMETA_IMPLEMENTS(gty_workspace_source, fixture_source, 0u,
-    .describe = capture_describe, .window = window_view, .tab = tab_view, .pane = pane, .resolve_path = resolve_path);
+CMETA_LOCAL const gty_workspace_source_vtable fixture_source_vtable = {
+    .implementation = "fixture_source", .capabilities = 0u,
+    .describe = capture_describe, .window = window_view, .tab = tab_view, .pane = pane, .resolve_path = resolve_path};
 
 #endif

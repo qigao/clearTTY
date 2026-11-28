@@ -241,8 +241,8 @@ suite("native workspace capture and startup restoration") {
             &f.app.config, &f.app.config_source, &f.app.config_error), GTY_OK);
         f.app.cols = 80u; f.app.rows = 12u;
         check_equal(gty_app_setup_input(&f.app, NULL), GTY_OK);
-        services = (gty_app_services){gty_app_font_factory_bind(&f, &workspace_fonts_vtable),
-            gty_app_render_factory_bind(&f, &workspace_renderers_vtable), gty_session_backend_bind(&f, &workspace_ptys_vtable)};
+        services = (gty_app_services){workspace_fonts_as_gty_app_font_factory(&f),
+            workspace_renderers_as_gty_app_render_factory(&f), workspace_ptys_as_gty_session_backend(&f)};
         gty_app_component_host host = {&f.process, gty_app_process_open, gty_app_process_close, gty_app_run};
         check_equal(gty_app_components_start(gty_app_retained_allocator(&f.process),&host, &services, &f.process.components), GTY_OK);
         check_true(KillTimer(f.app.window, 1u) != 0);

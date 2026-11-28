@@ -73,7 +73,7 @@ suite("window Session-exit supervision") {
     static reap_fixture f;
     before_each() {
         f = (reap_fixture){0};
-        f.backend = gty_window_reap_backend_bind(&f, &reap_native_vtable);
+        f.backend = reap_native_as_gty_window_reap_backend(&f);
     }
     after_each() { check_false(f.state.active); }
     it("admits every method and rejects recursive drive before inventory callbacks") {

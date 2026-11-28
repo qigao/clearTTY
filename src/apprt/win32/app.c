@@ -864,7 +864,7 @@ CMETA_IMPLEMENTS(gty_window_backend, gty_app_window, 0u,
     .release_sessions = gty_app_window_release_sessions, .release_graphics = gty_app_window_release_graphics,
     .destroy_surface = gty_app_window_destroy_surface);
 static gty_window_backend gty_app_window_port(gty_app *app) {
-    return gty_window_backend_bind(app, &gty_app_window_vtable);
+    return gty_app_window_as_gty_window_backend(app);
 }
 static void gty_app_close_surface(void *context) {
     gty_app *app = context;
@@ -3496,7 +3496,7 @@ static gty_status gty_app_reap_poll(void *context, size_t tab, size_t slot, gty_
         uint32_t code;
         gty_status status = gty_session_poll_exit(session, &code);
         if (status == GTY_TIMEOUT) {
-            gty_clipboard_port port = gty_clipboard_port_bind(app,&gty_native_clipboard_vtable);
+            gty_clipboard_port port = gty_native_clipboard_as_gty_clipboard_port(app);
             status = gty_session_service_clipboard(session,&port);
             if (status != GTY_OK) return status;
             value.phase = GTY_WINDOW_SESSION_RUNNING;
@@ -3522,7 +3522,7 @@ CMETA_IMPLEMENTS(gty_window_reap_backend, gty_app_reaper, 0u,
     .inspect = gty_app_reap_inspect, .poll = gty_app_reap_poll,
     .remove = gty_app_reap_remove, .close = gty_app_reap_close);
 static gty_status gty_app_reap_tabs(gty_app *app) {
-    return gty_window_reap_exits(&app->reaper, gty_window_reap_backend_bind(app, &gty_app_reaper_vtable));
+    return gty_window_reap_exits(&app->reaper, gty_app_reaper_as_gty_window_reap_backend(app));
 }
 
 static gty_status gty_app_apply_split(gty_app *app, const gty_split_layout *split, bool dragging) {
@@ -4629,7 +4629,7 @@ static gty_status gty_app_read_keys(stl_allocator allocator, const char *path, g
 
 static gty_status gty_app_setup_input(gty_app *app,const gty_keybind_table *keys) {
     gty_status status;
-    app->hint_port=gty_hint_port_bind(app,&gty_native_hints_vtable);
+    app->hint_port=gty_native_hints_as_gty_hint_port(app);
     {
         status = gty_input_init(&app->input,
             (gty_input_host){app, gty_app_text, gty_app_copy, gty_app_paste, gty_app_scroll,
@@ -5091,8 +5091,8 @@ static gty_status gty_app_workspace_save(gty_app *app, vstr path) {
     gty_owned_bytes target={0};
     stl_allocator allocator = gty_app_retained_allocator(process);
     gty_status status = gty_workspace_save(allocator,
-        gty_workspace_source_bind(&capture, &gty_app_workspace_source_vtable),
-        gty_workspace_writer_bind(&writer, &win32_checkpoint_writer_vtable), path, GTY_WORKSPACE_MAX_BYTES, &target);
+        gty_app_workspace_source_as_gty_workspace_source(&capture),
+        win32_checkpoint_writer_as_gty_workspace_writer(&writer), path, GTY_WORKSPACE_MAX_BYTES, &target);
     vec_alloc_destroy(capture.storage); if (capture.memory.bytes != 0u) abort();
     if (status == GTY_OK) {
         gty_owned_bytes_destroy(&process->checkpoint_path); process->checkpoint_path = target;
@@ -5369,7 +5369,7 @@ static gty_status gty_app_restore_workspace(gty_app_process *process) {
     }
     process->restoring = true;
     status = gty_workspace_restore(process->restore,
-        gty_workspace_restore_target_bind(&context, &win32_restore_target_vtable));
+        win32_restore_target_as_gty_workspace_restore_target(&context));
     if (status == GTY_OK && (process->restore_sessions.remaining != 0u || process->restore_tabs.remaining != 0u ||
         process->startup_threads.remaining != 0u)) status = GTY_INVALID_DATA;
     process->restoring = false;
@@ -5947,7 +5947,7 @@ CMETA_IMPLEMENTS(gty_process_backend, win32_process, 0u,
     .release = gty_app_process_release, .finish = gty_app_process_finish,
     .next = gty_app_process_next);
 static gty_process_backend gty_app_process_bind(gty_app_process *process) {
-    return gty_process_backend_bind(process, &win32_process_vtable);
+    return win32_process_as_gty_process_backend(process);
 }
 static int gty_app_run(void *context) {
     gty_app_process *process = context;
@@ -6072,6 +6072,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command_line, 
         .host = {&process, gty_app_process_open, gty_app_process_close, gty_app_run}};
     int exit_code;
     gty_status status = gty_bootstrap_execute(&bootstrap, &process.control,
-        gty_bootstrap_backend_bind(&context, &gty_app_bootstrap_vtable), &exit_code);
+        gty_app_bootstrap_as_gty_bootstrap_backend(&context), &exit_code);
     return status == GTY_OK ? exit_code : 1;
 }

@@ -154,7 +154,7 @@ suite("explicit hint rules labels and independent plans") {
     it("dispatches exactly one explicit admitted port and propagates its original failure") {
         check_equal(gty_hint_rule_compile(gty_heap_allocator(),&config,&rule,&field),GTY_OK);
         check_equal(gty_hint_plan_create(allocation_probe_allocator(&memory),&rule,groups,vstr_from_cstr("C:/x"),&plan),GTY_OK);
-        hint_port_probe probe={.status=GTY_TIMEOUT};gty_hint_port port=gty_hint_port_bind(&probe,&hint_probe_vtable);
+        hint_port_probe probe={.status=GTY_TIMEOUT};gty_hint_port port=hint_probe_as_gty_hint_port(&probe);
         check_equal(gty_hint_plan_execute(&plan,port),GTY_TIMEOUT);check_equal(probe.commands,1u);
         check_true(probe.plan==&plan);check_equal(probe.copies,0u);check_equal(probe.opens,0u);
         gty_hint_port absent={0};check_equal(gty_hint_plan_execute(&plan,absent),GTY_INVALID_ARGUMENT);check_equal(probe.commands,1u);

@@ -148,8 +148,8 @@ suite("native Session interaction and admission") {
         check_equal(app_fixture_option_take(gty_app_retained_allocator(f.app.process),option_text_3,INT_MAX,&f.app.command),GTY_OK); check_not_null(f.app.command.bytes.data);
         check_equal(gty_app_setup_input(&f.app, NULL), GTY_OK);
         host = (gty_app_component_host){&f, session_open, session_close, session_run};
-        factories = (gty_app_services){gty_app_font_factory_bind(&f, &session_fonts_vtable),
-            gty_app_render_factory_bind(&f, &session_renderers_vtable), gty_session_backend_bind(&f, &session_ptys_vtable)};
+        factories = (gty_app_services){session_fonts_as_gty_app_font_factory(&f),
+            session_renderers_as_gty_app_render_factory(&f), session_ptys_as_gty_session_backend(&f)};
     }
     after_each() {
         if (clipboard_before.bytes.data != NULL && f.app.window != NULL)

@@ -79,7 +79,7 @@ suite("application bootstrap with existing Process ownership") {
     static bootstrap_fixture f;
     before_each() {
         f = (bootstrap_fixture){.output = 777, .run_exit = 37};
-        f.port = gty_bootstrap_backend_bind(&f, &boot_native_vtable);
+        f.port = boot_native_as_gty_bootstrap_backend(&f);
     }
     it("requires all seven methods and provider identity before effects") {
         for (unsigned missing = 0u; missing < 9u; ++missing) {
