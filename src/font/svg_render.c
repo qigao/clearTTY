@@ -385,7 +385,7 @@ static void marker_instance(svg_walk *w,unsigned marker,unsigned subject_index,g
     bool host = gty_svg_vector_stroke(style) && definition->stroke_units;
     gty_svg_matrix frame = subject,direction = subject;
     if (host) {
-        double sx = o->face->size->metrics.x_scale/(65536.*64.),sy = o->face->size->metrics.y_scale/(65536.*64.);
+        double sx = (double)o->face->size->metrics.x_scale/(65536.*64.),sy = (double)o->face->size->metrics.y_scale/(65536.*64.);
         if (sx <= 0. || sy <= 0.) { w->status = GTY_CAPACITY_EXCEEDED; return; }
         direction = (gty_svg_matrix){subject.xx/sx,subject.xy/sx,subject.yx/sy,subject.yy/sy,0,0};
         frame = (gty_svg_matrix){sx,0,0,sy,fma(subject.xx,vertex->x,fma(subject.xy,vertex->y,subject.dx)),fma(subject.yx,vertex->x,fma(subject.yy,vertex->y,subject.dy))};
@@ -519,7 +519,7 @@ static void walk(svg_walk *w,unsigned index,gty_svg_matrix parent,gty_svg_style 
 gty_status gty_svg_render_document(gty_svg_font *o,unsigned selected,uint32_t max_width,uint32_t max_height,gty_svg_raster *out) {
     o->glyph_work = GTY_SVG_GLYPH_WORK; o->paint_mode = 0;
     gty_svg_matrix view = gty_svg_view_matrix(o);
-    double sx = o->face->size->metrics.x_scale/(65536.*64.),sy = o->face->size->metrics.y_scale/(65536.*64.);
+    double sx = (double)o->face->size->metrics.x_scale/(65536.*64.),sy = (double)o->face->size->metrics.y_scale/(65536.*64.);
     /* Root transform is outside the viewport/viewBox transformation (SVG2 8.6). */
     gty_svg_matrix scale = {sx,0,0,sy,0,0},base,root_matrix;
     gty_status status = gty_svg_multiply(o->nodes[0].matrix,view,&root_matrix); if (status != GTY_OK) return status;
@@ -536,7 +536,7 @@ gty_status gty_svg_render_document(gty_svg_font *o,unsigned selected,uint32_t ma
     if (root_mask) { apply_masks(&w,selected,true,base,root,0u,root_effects); if (w.status != GTY_OK) return w.status; }
     walk(&w,selected,base,inherited,0u,root_effects,true,NULL);
     if (w.status != GTY_OK || !w.ink) return w.status;
-    int left = (int)floor(w.box.xMin/64.),right = (int)ceil(w.box.xMax/64.),bottom = (int)floor(w.box.yMin/64.),top = (int)ceil(w.box.yMax/64.);
+    int left = (int)floor((double)w.box.xMin/64.),right = (int)ceil((double)w.box.xMax/64.),bottom = (int)floor((double)w.box.yMin/64.),top = (int)ceil((double)w.box.yMax/64.);
     unsigned width = (unsigned)(right-left),height = (unsigned)(top-bottom);
     if (width > max_width || height > max_height || ((o->paint_mode&2u) && height > max_height/2u)) return GTY_CAPACITY_EXCEEDED;
     if (!width || !height) return GTY_OK;
