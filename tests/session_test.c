@@ -2,7 +2,7 @@
 #include <cleartty/terminal.h>
 #include "allocation_fixture.h"
 #include <tinytest.h>
-#include <tstr.h>
+#include <core/tstr.h>
 #include <string.h>
 #include <stdlib.h>
 
