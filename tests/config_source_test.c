@@ -1,8 +1,8 @@
 #include <cleartty/config_source.h>
 #include <cleartty/terminal.h>
 #include <tinytest.h>
-#include <cmeta_fs.h>
-#include <fmt.h>
+#include <file/fs.h>
+#include <core/fmt.h>
 #include <string.h>
 
 typedef struct source_entry { const char *name, *path, *text; uint64_t object, object_high; } source_entry;
@@ -36,7 +36,7 @@ static gty_status source_read(void *context, vstr parent, vstr name, size_t max_
 }
 
 suite("owning configuration sources") {
-    static cmeta_fs_buf_t theme_bytes;
+    static fs_buf_t theme_bytes;
     static source_fixture f;
     static gty_config config, before;
     static gty_config_source *source,*clone;
@@ -52,7 +52,7 @@ suite("owning configuration sources") {
     }
     after_each() {
         gty_hint_plan_reset(&hint_plan);gty_regex_snapshot_destroy(hint_snapshot);hint_snapshot=NULL;gty_terminal_destroy(&hint_terminal);
-        cmeta_fs_buf_free(&theme_bytes);
+        fs_buf_free(&theme_bytes);
         gty_config_source_destroy(source); source = NULL;
         gty_config_source_destroy(clone); clone = NULL;
         gty_config_diagnostic_destroy(&error);
@@ -135,7 +135,7 @@ suite("owning configuration sources") {
         check_equal(config.colors.background,UINT32_C(0x102030ff));
     }
     it("uses the shipped hint catalogue to retain complete Windows and POSIX file line column captures") {
-        check_equal(cmeta_fs_read_file(CLEARTTY_HINTS_PATH,&theme_bytes),0);
+        check_equal(fs_read_file(CLEARTTY_HINTS_PATH,&theme_bytes),0);
         f.count=2u;f.entries[0].text="[font]\nfamily=Consolas\ninclude=selected.ini\n";
         f.entries[1]=(source_entry){"selected.ini","/cfg/selected.ini",theme_bytes.base,2u,0u};
         check_equal(gty_config_load(gty_heap_allocator(),gty_heap_allocator(),vstr_from_cstr("root.ini"),1,source_read,&f,&config,&source,&error),GTY_OK);
@@ -241,13 +241,13 @@ suite("owning configuration sources") {
     for (size_t theme = 0u; theme < sizeof(themes)/sizeof(*themes); ++theme) {
     it("loads a complete bundled palette through the actual INI theme layer theme=%s", themes[theme].name) {
         input = tstr_format("{}/{}.ini", CLEARTTY_THEME_DIR, themes[theme].name); check_not_null(input);
-        check_equal(cmeta_fs_read_file(input, &theme_bytes), 0);
+        check_equal(fs_read_file(input, &theme_bytes), 0);
         f.count = 2u;
         f.entries[0].text = "[font]\nfamily=Old\n[app]\ntheme=selected.ini";
         f.entries[1] = (source_entry){"selected.ini", "/cfg/selected.ini", theme_bytes.base, 2u, 0u};
         check_equal(gty_config_load(gty_heap_allocator(),gty_heap_allocator(),vstr_from_cstr("root.ini"), 1, source_read, &f,
             &config, &source, &error), GTY_OK);
-        cmeta_fs_buf_free(&theme_bytes);
+        fs_buf_free(&theme_bytes);
         check_equal(config.colors.background, themes[theme].background);
         check_equal(config.colors.foreground, themes[theme].foreground);
         check_equal(config.palette.color1, themes[theme].red); check_equal(config.palette.color4, themes[theme].blue);
