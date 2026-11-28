@@ -490,6 +490,32 @@ int main(int argc, char **argv) {
         if (!WriteFile(output_handle, frame, length, &output_count, NULL) || output_count != length) return 122;
         return input_equals(input_handle, "n", 1u) ? 0 : 123;
     }
+    if (argc == 2 && (strcmp(argv[1], "--resize-race-primary") == 0 ||
+        strcmp(argv[1], "--resize-race-alternate") == 0)) {
+        DWORD mode;
+        bool alternate = strcmp(argv[1], "--resize-race-alternate") == 0;
+        const char *initial = alternate ?
+            "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J\x1b]2;resize-race-ready\x07" :
+            "\x1b[?25l\x1b[H\x1b[2J\x1b]2;resize-race-ready\x07";
+        static const char grown[] = "\x1b[H\x1b[2J\x1b[10;50HGROW";
+        static const char shrunk[] = "\x1b[H\x1b[2J\x1b[5;21HSMALL";
+        if (!GetConsoleMode(output_handle,&mode) ||
+            !SetConsoleMode(output_handle,mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) return 137;
+        if (!GetConsoleMode(input_handle,&mode) || !SetConsoleMode(input_handle,
+            (mode | ENABLE_VIRTUAL_TERMINAL_INPUT) &
+            ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT))) return 138;
+        if (!WriteFile(output_handle,initial,(DWORD)strlen(initial),&output_count,NULL) ||
+            output_count != strlen(initial)) return 139;
+        /* No input handshake may postpone this repaint until host resize has
+         * returned. Observe actual ConPTY geometry and paint immediately. */
+        if (!wait_console_dimensions(output_handle,60,12)) return 140;
+        if (!WriteFile(output_handle,grown,(DWORD)(sizeof(grown)-1u),&output_count,NULL) ||
+            output_count != sizeof(grown)-1u) return 141;
+        if (!wait_console_dimensions(output_handle,30,6)) return 142;
+        if (!WriteFile(output_handle,shrunk,(DWORD)(sizeof(shrunk)-1u),&output_count,NULL) ||
+            output_count != sizeof(shrunk)-1u) return 143;
+        return input_equals(input_handle,"z",1u) ? 0 : 144;
+    }
     if (argc == 2 && (strcmp(argv[1], "--reflow-text") == 0 || strcmp(argv[1], "--height-text") == 0)) {
         DWORD mode;
         bool height_only = strcmp(argv[1], "--height-text") == 0;

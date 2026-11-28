@@ -56,7 +56,11 @@ suite("real ConPTY synchronized output") {
         } else if (release == 3u) {
             check_equal(gty_termio_stop(io),GTY_OK);
             check_null(io->reader_thread); check_null(io->writer_thread);
-        } else if (release == 4u) check_equal(gty_termio_resize(io,40u,8u),GTY_OK);
+        } else if (release == 4u) {
+            check_equal(gty_termio_resize(io,40u,9u),GTY_OK);
+            gty_render_state_destroy(&state);
+            check_equal(gty_render_state_init(gty_heap_allocator(),&state,9u,40u),GTY_OK);
+        }
         else check_equal(gty_termio_end_synchronized_output(io),GTY_OK);
         check_equal(gty_termio_sync_render_state(io,&state,&copied),GTY_OK);
         check_equal(state.cells[0].codepoint,(uint32_t)'N'); check_equal(state.frame_delay_ms,UINT32_MAX);

@@ -279,7 +279,16 @@ gty_status gty_termio_cursor(gty_termio *termio, uint32_t *out_row,
  * clipped grid. Height-only changes preserve whole primary rows via history.
  * Maps visible/saved primary cursors, clamps hidden/alternate cursors, returns to live bottom
  * and marks all rows dirty. Selection expires. See screen_copy_reflowed limits.
- * Allocation/PTY failures leave the previous screen intact.
+ * Identical dimensions are a no-op: no allocation/native request, selection or
+ * pending-wrap change, synchronized-output release, namespace change or wake.
+ * Preparation failure leaves the previous screen and native dimensions intact.
+ * The complete new Screen publishes before notifying ConPTY, with no terminal
+ * lock held during the native call. Subsequent bytes, including any old output
+ * already buffered by ConPTY, use that published grid; no exact native output
+ * frame boundary or replay is promised. A native/wake failure after publication
+ * latches the first error and leaves the new grid committed. The caller must
+ * retire the failed session; there is no geometry rollback or retry. Existing
+ * reader errors reject before preparation; normal EOF permits retained text.
  */
 gty_status gty_termio_resize(gty_termio *termio, uint16_t cols, uint16_t rows);
 

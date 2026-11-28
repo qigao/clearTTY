@@ -1,6 +1,14 @@
 /* Observe frozen aligned storage in the actual private native implementation,
  * following the render-thread/native app fixtures; no copied startup algorithm. */
+#include <cleartty/pty.h>
+static gty_status resize_observe_native(gty_pty *pty, uint16_t cols, uint16_t rows);
+/* Only the native-call boundary is interposed. The wrapper below delegates to
+ * real ConPTY and lets its real reader finish a resize-triggered repaint before
+ * returning, making parser publication order deterministic without a product
+ * hook or a replacement parser/resize implementation. */
+#define gty_pty_resize resize_observe_native
 #include "../src/platform/win32/termio_win32.c"
+#undef gty_pty_resize
 #include <cleartty/input.h>
 #include <cleartty/hyperlink.h>
 #include <tinytest.h>
@@ -12,6 +20,102 @@
 #include "browse_termio_cases.h"
 #include "keyboard_termio_cases.h"
 #include "regex_termio_cases.h"
+
+typedef struct resize_native_observation {
+    gty_termio *io;
+    unsigned calls;
+    bool published_before_native, parsed_before_return;
+    gty_status failure, preceding_failure;
+    uint32_t marker_row, marker_col;
+    const char *marker;
+} resize_native_observation;
+static resize_native_observation resize_observation;
+
+static gty_status resize_observe_native(gty_pty *pty, uint16_t cols, uint16_t rows) {
+    ++resize_observation.calls;
+    gty_termio *io = resize_observation.io;
+    if (io == NULL) return gty_pty_resize(pty,cols,rows);
+    EnterCriticalSection(&io->terminal_lock);
+    resize_observation.published_before_native = io->terminal.screen.rows == rows &&
+        io->terminal.screen.cols == cols;
+    if (resize_observation.preceding_failure != GTY_OK)
+        io->reader_status = resize_observation.preceding_failure;
+    LeaveCriticalSection(&io->terminal_lock);
+    if (resize_observation.failure != GTY_OK) return resize_observation.failure;
+    gty_status status = gty_pty_resize(pty,cols,rows);
+    if (status != GTY_OK || resize_observation.marker == NULL) return status;
+    ULONGLONG deadline = GetTickCount64()+3000u;
+    size_t length = strlen(resize_observation.marker);
+    do {
+        bool matched = true;
+        EnterCriticalSection(&io->terminal_lock);
+        const gty_screen *screen = &io->terminal.screen;
+        if (resize_observation.marker_row >= screen->rows ||
+            resize_observation.marker_col >= screen->cols ||
+            length > screen->cols-resize_observation.marker_col) matched = false;
+        for (size_t i = 0u; matched && i < length; ++i) {
+            const gty_cell *cell = &screen->cells[(size_t)resize_observation.marker_row*screen->cols+
+                resize_observation.marker_col+i];
+            if (cell->codepoint != (uint32_t)(unsigned char)resize_observation.marker[i]) matched = false;
+        }
+        LeaveCriticalSection(&io->terminal_lock);
+        if (matched) { resize_observation.parsed_before_return = true; return GTY_OK; }
+        Sleep(1u);
+    } while (GetTickCount64() < deadline);
+    return GTY_TIMEOUT;
+}
+
+suite("unchanged native terminal dimensions") {
+    static gty_termio io;
+    static allocation_probe memory;
+    static bool lock_live, terminal_live;
+    before_each() {
+        io = (gty_termio){0}; resize_observation = (resize_native_observation){0};
+        memory = (allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
+        io.allocator = allocation_probe_allocator(&memory);
+        InitializeCriticalSection(&io.terminal_lock); lock_live = true;
+        gty_status status = gty_terminal_init_with_history(io.allocator,&io.terminal,3u,8u,4u);
+        terminal_live = status == GTY_OK; check_equal(status,GTY_OK);
+        io.lifecycle = GTY_TERMIO_RUNNING; io.reader_status = GTY_OK; io.screen_namespace = UINT64_MAX;
+        io.damage_event = CreateEventW(NULL,FALSE,FALSE,NULL); check_not_null(io.damage_event);
+    }
+    after_each() {
+        resize_observation.io = NULL;
+        if (io.damage_event != NULL) { check_true(CloseHandle(io.damage_event) != 0); io.damage_event = NULL; }
+        if (terminal_live) { gty_terminal_destroy(&io.terminal); terminal_live = false; }
+        if (lock_live) { DeleteCriticalSection(&io.terminal_lock); lock_live = false; }
+        check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
+    }
+    for (unsigned closed = 0u; closed < 2u; ++closed) {
+    it("preserves pending wrap selection synchronization and namespace without allocating closed=%u",closed) {
+        check_equal(gty_terminal_feed(&io.terminal,(const uint8_t *)"12345678",8u),GTY_OK);
+        check_equal(gty_termio_selection_begin_unit(&io,0u,0u,GTY_SELECT_WORD),GTY_OK);
+        check_equal(gty_termio_selection_end(&io),GTY_OK);
+        check_equal(gty_screen_set_synchronized_output(&io.terminal.screen,true),GTY_OK);
+        io.reader_status = closed != 0u ? GTY_CLOSED : GTY_OK;
+        check_true(ResetEvent(io.damage_event) != 0);
+        size_t calls = memory.calls, bytes = memory.used;
+        uint64_t generation = io.terminal.screen.generation;
+        const gty_cell *cells = io.terminal.screen.cells;
+        memory.fail_at = calls+1u;
+        check_equal(gty_termio_resize(&io,8u,3u),GTY_OK);
+        check_equal(memory.calls,calls); check_equal(memory.used,bytes);
+        check_equal(resize_observation.calls,0u); check_equal(io.screen_namespace,UINT64_MAX);
+        check_true(io.terminal.screen.cells == cells); check_equal(io.terminal.screen.generation,generation);
+        check_equal(io.terminal.screen.cursor_col,8u); check_true(io.selection.active);
+        check_true(gty_screen_synchronized_output(&io.terminal.screen));
+        check_equal(WaitForSingleObject(io.damage_event,0u),(DWORD)WAIT_TIMEOUT);
+        check_equal(gty_terminal_feed(&io.terminal,(const uint8_t *)"X",1u),GTY_OK);
+        check_equal(io.terminal.screen.cells[7].codepoint,(uint32_t)'8');
+        check_equal(io.terminal.screen.cells[8].codepoint,(uint32_t)'X');
+    }
+    }
+    it("preserves an existing failure before admitting even an unchanged-size request") {
+        io.reader_status = GTY_IO_ERROR; size_t calls = memory.calls;
+        check_equal(gty_termio_resize(&io,8u,3u),GTY_IO_ERROR);
+        check_equal(memory.calls,calls); check_equal(resize_observation.calls,0u);
+    }
+}
 
 static gty_status frozen_title_feed(gty_termio *io,const char *text) {
     EnterCriticalSection(&io->terminal_lock);
@@ -310,6 +414,76 @@ static gty_status wait_for_rows_stage(gty_termio *termio, gty_render_state *stat
         if (strcmp(title, expected) == 0) return settle_terminal(termio, state);
     }
     return GTY_TIMEOUT;
+}
+
+suite("native resize publication and failure") {
+    static gty_termio *io;
+    static gty_render_state state;
+    before_each() { resize_observation = (resize_native_observation){0}; }
+    after_each() {
+        resize_observation.io = NULL;
+        gty_termio_destroy(io); io = NULL; gty_render_state_destroy(&state);
+        resize_observation = (resize_native_observation){0};
+    }
+    for (unsigned alternate = 0u; alternate < 2u; ++alternate) {
+    it("parses autonomous new-size output before the native caller returns alternate=%u",alternate) {
+        vstr command = alternate != 0u ?
+            vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\" --resize-race-alternate") :
+            vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\" --resize-race-primary");
+        check_equal(gty_termio_create_with_history(gty_heap_allocator(),40u,4u,command,16u,&io),GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(),&state,4u,40u),GTY_OK);
+        check_equal(wait_for_rows_stage(io,&state,"resize-race-ready"),GTY_OK);
+        resize_observation.io = io;
+        resize_observation.marker_row = 9u; resize_observation.marker_col = 49u;
+        resize_observation.marker = "GROW";
+        check_equal(gty_termio_resize(io,60u,12u),GTY_OK);
+        check_equal(resize_observation.calls,1u);
+        check_true(resize_observation.published_before_native); check_true(resize_observation.parsed_before_return);
+        gty_render_state_destroy(&state);
+        check_equal(gty_render_state_init(gty_heap_allocator(),&state,12u,60u),GTY_OK);
+        size_t copied;
+        check_equal(gty_termio_sync_render_state(io,&state,&copied),GTY_OK);
+        for (size_t i = 0u; i < 4u; ++i)
+            check_equal(state.cells[9u*60u+49u+i].codepoint,(uint32_t)(unsigned char)"GROW"[i]);
+        resize_observation.published_before_native = resize_observation.parsed_before_return = false;
+        resize_observation.marker_row = 4u; resize_observation.marker_col = 20u;
+        resize_observation.marker = "SMALL";
+        check_equal(gty_termio_resize(io,30u,6u),GTY_OK);
+        check_equal(resize_observation.calls,2u);
+        check_true(resize_observation.published_before_native); check_true(resize_observation.parsed_before_return);
+        gty_render_state_destroy(&state);
+        check_equal(gty_render_state_init(gty_heap_allocator(),&state,6u,30u),GTY_OK);
+        check_equal(gty_termio_sync_render_state(io,&state,&copied),GTY_OK);
+        for (size_t i = 0u; i < 5u; ++i)
+            check_equal(state.cells[4u*30u+20u+i].codepoint,(uint32_t)(unsigned char)"SMALL"[i]);
+        check_equal(gty_termio_last_status(io),GTY_OK);
+        check_equal(gty_termio_enqueue_input(io,(const uint8_t *)"z",1u),GTY_OK);
+        uint32_t code;
+        check_equal(gty_pty_wait(io->pty,3000u,&code),GTY_OK); check_equal(code,0u);
+    }
+    }
+    for (unsigned preceding = 0u; preceding < 2u; ++preceding) {
+    it("keeps committed geometry and the first failure when native resize fails preceding=%u",preceding) {
+        check_equal(gty_termio_create_with_history(gty_heap_allocator(),40u,4u,
+            vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\""),4u,&io),GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(),&state,4u,40u),GTY_OK);
+        size_t copied;
+        check_equal(wait_for_text(io,&state,"cleartty-ready",&copied),GTY_OK);
+        uint64_t namespace_id = io->screen_namespace;
+        resize_observation.io = io; resize_observation.failure = GTY_IO_ERROR;
+        resize_observation.preceding_failure = preceding != 0u ? GTY_CAPACITY_EXCEEDED : GTY_OK;
+        gty_status expected = preceding != 0u ? GTY_CAPACITY_EXCEEDED : GTY_IO_ERROR;
+        check_equal(gty_termio_resize(io,60u,12u),expected);
+        check_true(resize_observation.published_before_native); check_equal(resize_observation.calls,1u);
+        uint32_t rows,cols;
+        check_equal(gty_termio_dimensions(io,&rows,&cols),GTY_OK);
+        check_equal(rows,12u); check_equal(cols,60u); check_equal(io->screen_namespace,namespace_id+1u);
+        check_equal(gty_termio_last_status(io),expected);
+        check_equal(gty_termio_enqueue_input(io,(const uint8_t *)"n",1u),expected);
+        check_equal(gty_termio_resize(io,61u,12u),expected);
+        check_equal(resize_observation.calls,1u);
+    }
+    }
 }
 
 suite("native selected terminal storage") {

@@ -40,7 +40,7 @@ suite("real ConPTY Kitty keyboard negotiation and input") {
             check_equal(gty_termio_enqueue_input(io,(const uint8_t *)packet,result.length),GTY_OK);
             check_equal(sync_output_wait_title(io,"keyboard-events"),GTY_OK);
             /* A native resize retains application negotiation and both banks. */
-            check_equal(gty_termio_resize(io,40u,8u),GTY_OK);
+            check_equal(gty_termio_resize(io,40u,9u),GTY_OK);
             check_equal(gty_termio_input_modes(io,&modes),GTY_OK); check_equal(modes.keyboard_flags,(uint8_t)31u);
             check_equal(gty_termio_enqueue_input(io,(const uint8_t *)"g",1u),GTY_OK);
             check_equal(sync_output_wait_title(io,"keyboard-reset"),GTY_OK);
