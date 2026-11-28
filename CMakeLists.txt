@@ -25,6 +25,12 @@ find_package(SaltsBase 0.1.8 EXACT CONFIG REQUIRED
 find_package(CMeta 0.1.7 EXACT CONFIG REQUIRED
   PATHS "$ENV{CMETA_ROOT}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 
+# The vcpkg-selected zlib 1.3.2 config exports ZLIB::ZLIBSTATIC for
+# static packages and ZLIB::ZLIB for shared packages. Use CMake FindZLIB
+# consistently to express the selected library as the standard ZLIB::ZLIB
+# target, visible to every production and test subdirectory.
+find_package(ZLIB 1.3.2 EXACT MODULE REQUIRED)
+
 add_library(cleartty_warnings INTERFACE)
 if(MSVC)
   target_compile_options(cleartty_warnings INTERFACE /W4 /WX)
