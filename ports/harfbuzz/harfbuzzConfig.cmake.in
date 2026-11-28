@@ -48,6 +48,15 @@ endif()
 find_dependency(freetype CONFIG)
 target_link_libraries(harfbuzz INTERFACE freetype)
 
+# The port already records the selected C++ compiler's additional implicit
+# libraries for static pkg-config consumers. Export the same link closure for
+# CMake consumers whose final executable is linked by the C compiler.
+separate_arguments(_harfbuzz_cxx_libraries UNIX_COMMAND "@cxx_link_libraries@")
+if(_harfbuzz_cxx_libraries)
+    target_link_libraries(harfbuzz INTERFACE ${_harfbuzz_cxx_libraries})
+endif()
+unset(_harfbuzz_cxx_libraries)
+
 if ("graphite2" IN_LIST HARFBUZZ_FEATURES)
     find_library(GRAPHITE2_LIBRARY_DEBUG NAMES graphite2 PATHS "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug" PATH_SUFFIXES lib NO_DEFAULT_PATH)
     find_library(GRAPHITE2_LIBRARY_RELEASE NAMES graphite2 PATHS "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}" PATH_SUFFIXES lib NO_DEFAULT_PATH)

@@ -369,7 +369,7 @@ gty_status gty_svg_prepare_brush(gty_svg_font *o,unsigned index,gty_svg_paint pa
         b.origin_x = matrix.xx*v[0]+matrix.xy*v[1]+matrix.dx; b.origin_y = matrix.yx*v[0]+matrix.yy*v[1]+matrix.dy;
         if (!isfinite(b.tx) || !isfinite(b.ty) || !isfinite(b.origin_x) || !isfinite(b.origin_y)) return GTY_CAPACITY_EXCEEDED;
     }
-    const double x[] = {bounds->xMin/64.,bounds->xMax/64.},y[] = {-bounds->yMax/64.,-bounds->yMin/64.};
+    const double x[] = {(double)bounds->xMin/64.,(double)bounds->xMax/64.},y[] = {-(double)bounds->yMax/64.,-(double)bounds->yMin/64.};
     for (unsigned a = 0; a < 2u; ++a) for (unsigned c = 0; c < 2u; ++c) {
         double t;
         if (b.radial) { unsigned mode; status = radial_parameter(&b,x[a],y[c],&t,&mode); if (status != GTY_OK) return status; }

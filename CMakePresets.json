@@ -131,6 +131,42 @@
         "CLEARTTY_BUILD_TESTS": false,
         "CLEARTTY_BUILD_FUZZERS": true
       }
+    },
+    {
+      "name": "linux-clang-x64-ci",
+      "displayName": "Linux x64 Clang native headless CI",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/LinuxClangX64-CI",
+      "toolchainFile": "$env{VCPKG_CACHE_REPOSITORY_ROOT}/cmake/QigaoVcpkgToolchain.cmake",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "environment": {
+        "VCPKG_ROOT": "$penv{VCPKG_ROOT}",
+        "VCPKG_CACHE_REPOSITORY_ROOT": "$penv{VCPKG_CACHE_REPOSITORY_ROOT}",
+        "VCPKG_BINARY_SOURCES": "$penv{VCPKG_BINARY_SOURCES}",
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/linux-clang-x64-ci",
+        "SALTS_BASE_ROOT": "$penv{SALTS_BASE_ROOT}",
+        "CMETA_ROOT": "$penv{CMETA_ROOT}",
+        "CC": "clang",
+        "CXX": "clang++"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "clang",
+        "BUILD_TESTING": true,
+        "CLEARTTY_BUILD_TESTS": true,
+        "CLEARTTY_BUILD_APP": false,
+        "CLEARTTY_BUILD_PACKAGE": false,
+        "CLEARTTY_BUILD_FUZZERS": false,
+        "VCPKG_INSTALLED_DIR": "$env{VCPKG_INSTALLED_DIR}",
+        "VCPKG_TARGET_TRIPLET": "x64-linux",
+        "VCPKG_HOST_TRIPLET": "x64-linux",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
+      }
     }
   ],
   "buildPresets": [
@@ -195,6 +231,10 @@
       "targets": [
         "install"
       ]
+    },
+    {
+      "name": "linux-clang-x64-ci",
+      "configurePreset": "linux-clang-x64-ci"
     }
   ],
   "testPresets": [
@@ -220,7 +260,7 @@
       "configurePreset": "win-llvm-mingw-ci",
       "filter": {
         "include": {
-          "name": "^cleartty_(config|config_file_owner|config_storage|config_diagnostic|config_source|vt(_(modes|color|reply|charset|tab_reset|title|fuzz))?|screen_allocation|reflow|history|transcript|text_navigation|browse_cursor|grapheme|selection|synchronized_output|keyboard_protocol|keyboard_modes|pty|termio|native_session|render_thread|control|app_components|session)_test$"
+          "name": "^cleartty_(config|config_file_owner|config_storage|config_diagnostic|config_source|vt(_(modes|color|reply|charset|tab_reset|title|fuzz))?|screen_allocation|reflow|history|transcript|text_navigation|browse_cursor|grapheme|selection|synchronized_output|keyboard_protocol|keyboard_modes|pty|termio|native_session|render_thread|control|app_components|session|font_charset|font_colrv1|font_svg|font_svg_vector|font_svg_arcs)_test$"
         }
       }
     },
@@ -246,6 +286,16 @@
       "filter": {
         "include": {
           "name": "^cleartty_vt_coverage_fuzz_test$"
+        }
+      }
+    },
+    {
+      "name": "linux-clang-x64-ci",
+      "inherits": "base-test",
+      "configurePreset": "linux-clang-x64-ci",
+      "filter": {
+        "include": {
+          "name": "^cleartty_(config|config_file_owner|config_storage|config_diagnostic|config_source|vt(_(modes|color|reply|charset|tab_reset|title|fuzz))?|screen_allocation|reflow|history|transcript|text_navigation|browse_cursor|grapheme|selection|synchronized_output|keyboard_protocol|keyboard_modes|control|session|workspace(_(capture|restore|save|storage))?|render(_(scene|pipeline|allocation|barrier|worker|request|frame))?|font_charset|font_colrv1|font_svg|font_svg_vector|font_svg_arcs)_test$"
         }
       }
     }

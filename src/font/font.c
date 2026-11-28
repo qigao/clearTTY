@@ -813,9 +813,11 @@ static gty_status gty_font_cache_symbols(gty_font *font, FT_Face face,
                 ((double)box.xMax - (double)box.xMin) / 64.0,
                 ((double)box.yMax - (double)box.yMin) / 64.0,
                 metrics->cell_width, metrics->cell_height, span, font->data->icon_height_scale);
-            dx = transform.translate_x * 64.0 - box.xMin * transform.scale_x;
+            /* FreeType FT_Pos is long: 64-bit on LP64, 32-bit on Windows.
+             * Convert at the floating-point geometry boundary, as above. */
+            dx = transform.translate_x * 64.0 - (double)box.xMin * transform.scale_x;
             dy = ((double)metrics->baseline - transform.translate_y) * 64.0 -
-                box.yMax * transform.scale_y;
+                (double)box.yMax * transform.scale_y;
             if (!isfinite(transform.scale_x) || !isfinite(transform.scale_y) ||
                 transform.scale_x < 0.0 || transform.scale_y < 0.0 ||
                 transform.scale_x > 32767.0 || transform.scale_y > 32767.0 ||

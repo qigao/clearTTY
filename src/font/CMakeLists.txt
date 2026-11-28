@@ -1,6 +1,5 @@
 find_package(Freetype REQUIRED)
-find_package(Iconv 1.19 REQUIRED)
-find_package(ZLIB CONFIG REQUIRED)
+find_package(Iconv 1.19 EXACT MODULE REQUIRED)
 find_package(BZip2 1.0.8 REQUIRED)
 find_package(PNG CONFIG REQUIRED)
 find_package(harfbuzz CONFIG REQUIRED)
@@ -14,4 +13,7 @@ target_include_directories(cleartty_font PUBLIC
 target_compile_features(cleartty_font PUBLIC c_std_11)
 target_link_libraries(cleartty_font PUBLIC ClearTTY::Render Salts::Core
  PRIVATE CMeta::CSTL CMeta::CMeta Freetype::Freetype Iconv::Iconv harfbuzz::harfbuzz PNG::PNG ZLIB::ZLIB BZip2::BZip2 expat::expat $<BUILD_INTERFACE:cleartty_warnings>)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_libraries(cleartty_font PRIVATE m)
+endif()
 set_target_properties(cleartty_font PROPERTIES EXPORT_NAME Font FOLDER "ClearTTY")

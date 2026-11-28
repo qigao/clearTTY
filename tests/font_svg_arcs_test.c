@@ -24,7 +24,7 @@ static double product(gty_svg_direction a,gty_svg_direction b) { return a.x*b.x+
 static gty_svg_direction rotate(gty_svg_direction p,double angle) { double c = cos(angle),s = sin(angle); return (gty_svg_direction){c*p.x-s*p.y,s*p.x+c*p.y}; }
 static double outline_area(const FT_Outline *outline,unsigned begin) {
     double area = 0.; unsigned end = (unsigned)outline->n_points;
-    for (unsigned i = begin,j = end-1u; i < end; j = i++) area += (double)outline->points[j].x*outline->points[i].y-(double)outline->points[i].x*outline->points[j].y;
+    for (unsigned i = begin,j = end-1u; i < end; j = i++) area += (double)outline->points[j].x*(double)outline->points[i].y-(double)outline->points[i].x*(double)outline->points[j].y;
     return .5*area;
 }
 static gty_status append_outline(FT_Outline *to,const FT_Outline *from) {
@@ -186,7 +186,7 @@ suite("SVG arcs bounded polygon emission") {
         for (unsigned i = 0; i < 2u; ++i) { plan.sides[i].start = map(plan.sides[i].start,rotation,reflection != 0u); plan.sides[i].end = map(plan.sides[i].end,rotation,reflection != 0u); plan.sides[i].tangent = map(plan.sides[i].tangent,rotation,reflection != 0u); if (reflection) { plan.sides[i].curvature = -plan.sides[i].curvature; plan.sides[i].sweep = -plan.sides[i].sweep; } }
         plan.clip_normal = map(plan.clip_normal,rotation,reflection != 0u); if (reflection) plan.turn = -plan.turn;
         FT_Outline outline = {0,0,points,tags,contours,0}; gty_svg_direction center = {0}; unsigned visits; check_equal(gty_svg_arcs_emit(&plan,center,radius,1e-4,&outline,GTY_SVG_POINTS,GTY_SVG_CONTOURS,&visits),GTY_OK); check_equal(outline.n_contours,1u); check_within(-outline_area(&outline,0u)/(radius*radius),area,.001);
-        for (unsigned i = 0; plan.clipped && i < (unsigned)outline.n_points; ++i) { gty_svg_direction p = {points[i].x/radius,points[i].y/radius}; check_less_equal(product(plan.clip_normal,p),limit+2./radius); }
+        for (unsigned i = 0; plan.clipped && i < (unsigned)outline.n_points; ++i) { gty_svg_direction p = {(double)points[i].x/radius,(double)points[i].y/radius}; check_less_equal(product(plan.clip_normal,p),limit+2./radius); }
     }
     }
     for (unsigned shape = 0; shape < 6u; ++shape) for (unsigned rotation = 0; rotation < 3u; ++rotation) for (unsigned reflection = 0; reflection < 2u; ++reflection) {

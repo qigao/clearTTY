@@ -2,8 +2,8 @@
   "name": "libiconv",
   "version": "1.19",
   "description": [
-    "iconv() text conversion.",
-    "This port installs GNU libiconv if the system C runtime doesn't provide a suitable iconv() implementation."
+    "GNU libiconv text conversion.",
+    "ClearTTY requires the GNU caller-owned iconv_open_into descriptor on every supported platform."
   ],
   "homepage": "https://www.gnu.org/software/libiconv/",
   "license": null,
@@ -17,5 +17,6 @@
       "name": "vcpkg-make",
       "host": true
     }
-  ]
+  ],
+  "port-version": 1
 }

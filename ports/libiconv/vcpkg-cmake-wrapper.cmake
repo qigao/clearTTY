@@ -1,33 +1,40 @@
-include(SelectLibraryConfigurations)
-
-set(Z_VCPKG_ICONV_USES_DARWIN_SDK FALSE)
-if(APPLE AND CMAKE_OSX_SYSROOT AND EXISTS "${CMAKE_OSX_SYSROOT}/usr/include/iconv.h")
-    set(Z_VCPKG_ICONV_USES_DARWIN_SDK TRUE)
-    set(Iconv_IS_BUILT_IN FALSE CACHE BOOL "iconv requires a separate library")
-    if(NOT Iconv_INCLUDE_DIR)
-        set(Iconv_INCLUDE_DIR "${CMAKE_OSX_SYSROOT}/usr/include" CACHE PATH "iconv include directory")
-    endif()
-    if(NOT Iconv_LIBRARY)
-        set(Iconv_LIBRARY iconv CACHE STRING "iconv library")
-    endif()
+# ClearTTY's font decoder requires GNU libiconv, not the libc/Darwin ABI.
+# Resolve the real selected vcpkg package; never probe or substitute libc.
+set(Iconv_IS_BUILT_IN FALSE)
+find_path(Iconv_INCLUDE_DIR NAMES iconv.h
+    PATHS "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include"
+    NO_DEFAULT_PATH REQUIRED)
+find_library(Iconv_LIBRARY_RELEASE NAMES iconv libiconv
+    PATHS "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib"
+    NO_DEFAULT_PATH REQUIRED)
+find_library(CHARSET_LIBRARY_RELEASE NAMES charset libcharset
+    PATHS "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib"
+    NO_DEFAULT_PATH REQUIRED)
+set(Iconv_LIBRARY "${Iconv_LIBRARY_RELEASE}")
+set(_cleartty_iconv_link "${Iconv_LIBRARY_RELEASE}")
+set(_cleartty_charset_link "${CHARSET_LIBRARY_RELEASE}")
+if(NOT "@VCPKG_BUILD_TYPE@" STREQUAL "release")
+    find_library(Iconv_LIBRARY_DEBUG NAMES iconvd libiconvd iconv libiconv
+        PATHS "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/lib"
+        NO_DEFAULT_PATH REQUIRED)
+    find_library(CHARSET_LIBRARY_DEBUG NAMES charsetd libcharsetd charset libcharset
+        PATHS "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/lib"
+        NO_DEFAULT_PATH REQUIRED)
+    set(_cleartty_iconv_link "$<$<CONFIG:Debug>:${Iconv_LIBRARY_DEBUG}>;$<$<NOT:$<CONFIG:Debug>>:${Iconv_LIBRARY_RELEASE}>")
+    set(_cleartty_charset_link "$<$<CONFIG:Debug>:${CHARSET_LIBRARY_DEBUG}>;$<$<NOT:$<CONFIG:Debug>>:${CHARSET_LIBRARY_RELEASE}>")
 endif()
-
 _find_package(${ARGS})
-if(Iconv_FOUND AND NOT Iconv_IS_BUILT_IN AND NOT Z_VCPKG_ICONV_USES_DARWIN_SDK)
-    find_path(CHARSET_INCLUDE_DIR NAMES "libcharset.h" HINTS "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
-    find_library(CHARSET_LIBRARY_DEBUG NAMES charsetd libcharsetd charset libcharset NAMES_PER_DIR PATH_SUFFIXES lib HINTS "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug")
-    find_library(CHARSET_LIBRARY_RELEASE NAMES charset libcharset NAMES_PER_DIR PATH_SUFFIXES lib HINTS "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
-    select_library_configurations(CHARSET)
+if(Iconv_FOUND)
     if(NOT TARGET Iconv::Charset)
         add_library(Iconv::Charset INTERFACE IMPORTED)
-        set_target_properties(Iconv::Charset PROPERTIES
-          INTERFACE_LINK_LIBRARIES "\$<\$<NOT:\$<CONFIG:DEBUG>>:${CHARSET_LIBRARY_RELEASE}>;\$<\$<CONFIG:DEBUG>:${CHARSET_LIBRARY_DEBUG}>"
-          INTERFACE_INCLUDE_DIRECTORIES "${CHARSET_INCLUDE_DIRS}")
     endif()
-    if(CHARSET_LIBRARIES)
-        list(APPEND Iconv_LIBRARIES ${CHARSET_LIBRARIES})
-        if(TARGET Iconv::Iconv)
-            set_property(TARGET Iconv::Iconv APPEND PROPERTY INTERFACE_LINK_LIBRARIES Iconv::Charset)
-        endif()
-    endif()
+    set_target_properties(Iconv::Charset PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${Iconv_INCLUDE_DIR}"
+        INTERFACE_LINK_LIBRARIES "${_cleartty_charset_link}")
+    set(Iconv_LIBRARIES "${_cleartty_iconv_link};Iconv::Charset")
+    set_target_properties(Iconv::Iconv PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${Iconv_INCLUDE_DIR}"
+        INTERFACE_LINK_LIBRARIES "${Iconv_LIBRARIES}")
 endif()
+unset(_cleartty_iconv_link)
+unset(_cleartty_charset_link)
