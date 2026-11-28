@@ -28,6 +28,28 @@
 #define TRE_APPROX 1
 #define TRE_MULTIBYTE 1
 #define TRE_REGEX_T_FIELD value
+
+/* Darwin libsystem_c exports these historical TRE implementation names.
+ * Our private regex_t, TNFA, stack and selected allocator have different
+ * layouts and ownership. Give every overlapping implementation symbol
+ * a product-private name in all vendor translation units, on all hosts.
+ * Public tre_reg* entry points are unchanged; no forwarding symbols. */
+#define tre_ast_new_catenation cleartty_tre_ast_new_catenation
+#define tre_ast_new_iter cleartty_tre_ast_new_iter
+#define tre_ast_new_literal cleartty_tre_ast_new_literal
+#define tre_ast_new_node cleartty_tre_ast_new_node
+#define tre_ast_new_union cleartty_tre_ast_new_union
+#define tre_compile cleartty_tre_compile
+#define tre_fill_pmatch cleartty_tre_fill_pmatch
+#define tre_free cleartty_tre_free
+#define tre_mem_alloc_impl cleartty_tre_mem_alloc_impl
+#define tre_mem_destroy cleartty_tre_mem_destroy
+#define tre_mem_new_impl cleartty_tre_mem_new_impl
+#define tre_parse cleartty_tre_parse
+#define tre_stack_destroy cleartty_tre_stack_destroy
+#define tre_stack_new cleartty_tre_stack_new
+#define tre_tnfa_run_backtrack cleartty_tre_tnfa_run_backtrack
+#define tre_tnfa_run_parallel cleartty_tre_tnfa_run_parallel
 #define TRE_VERSION "@TRE_VERSION@"
 #define TRE_VERSION_1 @TRE_VERSION_1@
 #define TRE_VERSION_2 @TRE_VERSION_2@
