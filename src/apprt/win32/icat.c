@@ -1,9 +1,9 @@
 #include "../../common/image_sender.h"
 #include "text_scratch_win32.h"
-#include <fmt.h>
+#include <core/fmt.h>
 #include "../../platform/win32/file_win32.h"
 #include <cleartty/image.h>
-#include <tlog.h>
+#include <core/tlog.h>
 #include <windows.h>
 #include <wchar.h>
 #include <string.h>
@@ -55,10 +55,10 @@ int wmain(int argc, wchar_t **argv) {
     const tlog_config_t log_options = {.min_level = SALTS_LOG_LEVEL_ERROR, .buffer_size = 65536u, .pool_size = 32768u};
     tlog_t *log = tlog_create(&log_options);
     if (log == NULL) return 1;
-    const cmeta_console_sink_opts_t sink_options = {.output = stderr, .use_colors = 0, .pattern = "{component}: {message}"};
-    cmeta_log_sink_t *sink = cmeta_sink_console_create(&sink_options);
+    const console_sink_opts_t sink_options = {.output = stderr, .use_colors = 0, .pattern = "{component}: {message}"};
+    log_sink_t *sink = sink_console_create(&sink_options);
     if (sink == NULL || tlog_add_sink(log, sink) != 0) {
-        if (sink != NULL) cmeta_sink_destroy(sink);
+        if (sink != NULL) sink_destroy(sink);
         tlog_destroy(log); return 1;
     }
     gty_status status = GTY_OK;

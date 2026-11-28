@@ -1468,9 +1468,9 @@ suite("native Component startup ownership") {
         check_not_null(f.app.command.bytes.data);
         host = (gty_app_component_host){&f, startup_open, startup_close, startup_run};
         factories = (gty_app_services){
-            gty_app_font_factory_bind(&f, &startup_fonts_vtable),
-            gty_app_render_factory_bind(&f, &startup_renderers_vtable),
-            gty_session_backend_bind(&f, &startup_ptys_vtable)};
+            startup_fonts_as_gty_app_font_factory(&f),
+            startup_renderers_as_gty_app_render_factory(&f),
+            startup_ptys_as_gty_session_backend(&f)};
         bootstrap_context = (gty_app_bootstrap_context){.app = &f.app, .process = &f.process,
             .host = host, .factories = &factories};
     }
@@ -1511,7 +1511,7 @@ suite("native Component startup ownership") {
         f.process.restore = NULL;
         gty_workspace_destroy(bootstrap_context.restore_owner); bootstrap_context.restore_owner = NULL;
         if (sized_font_blob != NULL) hb_blob_destroy(sized_font_blob); sized_font_blob = NULL;
-        if (sized_font_created) { check_equal(cmeta_fs_unlink(sized_font_path),0); sized_font_created = false; }
+        if (sized_font_created) { check_equal(fs_unlink(sized_font_path),0); sized_font_created = false; }
         gty_app_release_storage(&f.app);
         check_equal(gty_app_memory_close(&f.process),GTY_OK);
         /* All fixture windows/receivers and native workers are gone. Drain the
@@ -1855,8 +1855,8 @@ suite("native Component startup ownership") {
         unsigned length; const char *bytes = hb_blob_get_data(sized_font_blob,&length);
         int n = fmt(sized_font_path,sizeof(sized_font_path),CLEARTTY_TEST_DUMP_DIR "/app-sized-{}-{}.fon",GetCurrentProcessId(),GetTickCount64());
         check_true(n > 0 && (size_t)n < sizeof(sized_font_path));
-        cmeta_fs_buf_t font_bytes = cmeta_fs_buf_init((char *)bytes,length);
-        check_equal(cmeta_fs_write_file(sized_font_path,&font_bytes),0); sized_font_created = true;
+        fs_buf_t font_bytes = fs_buf_init((char *)bytes,length);
+        check_equal(fs_write_file(sized_font_path,&font_bytes),0); sized_font_created = true;
         gty_config settings = f.app.config; settings.font.file = vstr_from_cstr(sized_font_path); settings.font.family = (vstr){0};
         settings.font.size_pt = 12.f; settings.font.weight = 400; f.failure = 4u; f.app.services = factories;
         for (unsigned step = 0u; step < 2u; ++step) {

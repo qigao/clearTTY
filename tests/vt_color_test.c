@@ -1,8 +1,8 @@
 #include <cleartty/terminal.h>
 #include <cleartty/render_state.h>
 #include <tinytest.h>
-#include <fmt.h>
-#include <cmeta_fs.h>
+#include <core/fmt.h>
+#include <file/fs.h>
 #include <string.h>
 #include "allocation_fixture.h"
 
@@ -22,7 +22,7 @@ suite("VT indexed and direct colors") {
     static gty_terminal terminal;
     static gty_render_state snapshot;
     static gty_screen resized;
-    static cmeta_fs_buf_t color_catalog;
+    static fs_buf_t color_catalog;
     static tstr color_command;
     before_each() { check_equal(gty_terminal_init_with_history(gty_heap_allocator(), &terminal, 2u, 8u, 4u), GTY_OK); }
     it("retains explicit equal-valued OSC ownership at every palette index across a theme rebase") {
@@ -200,7 +200,7 @@ suite("VT indexed and direct colors") {
         check_equal(terminal.screen.dynamic_colors.palette_overrides[0],UINT64_C(1));
     }
     it("resolves every unchanged X.Org catalog entry through OSC with independent RGB expectations") {
-        check_equal(cmeta_fs_read_file(CLEARTTY_X11_COLORS_PATH,&color_catalog),0);
+        check_equal(fs_read_file(CLEARTTY_X11_COLORS_PATH,&color_catalog),0);
         vstr source = vstr_from_buf(color_catalog.base,color_catalog.len);
         size_t rows = 0u;
         while (source.len != 0u) {
@@ -398,7 +398,7 @@ suite("VT indexed and direct colors") {
     }
     after_each() {
         tstr_free(color_command); color_command = NULL;
-        cmeta_fs_buf_free(&color_catalog);
+        fs_buf_free(&color_catalog);
         gty_screen_destroy(&resized);
         gty_render_state_destroy(&snapshot);
         gty_terminal_destroy(&terminal);

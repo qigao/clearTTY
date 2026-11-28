@@ -13,7 +13,7 @@ if(MINGW)
 endif()
 
 target_link_libraries(cleartty PRIVATE cleartty_app_settings ClearTTY::Win32Render
-  shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32 cleartty_warnings)
+ shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32 cleartty_warnings)
 target_compile_definitions(cleartty PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
   _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 set_target_properties(cleartty PROPERTIES FOLDER "ClearTTY")
@@ -64,7 +64,8 @@ add_custom_command(TARGET cleartty-config POST_BUILD
   COMMAND_EXPAND_LISTS VERBATIM)
 install(TARGETS cleartty-config RUNTIME DESTINATION bin COMPONENT Runtime)
 install(FILES $<TARGET_RUNTIME_DLLS:cleartty> ${cleartty_extra_runtimes} DESTINATION bin COMPONENT Runtime)
-install(DIRECTORY "$ENV{SALTS_ROOT}/share/licenses/" DESTINATION share/cleartty/licenses/SaltsSDK COMPONENT Runtime)
+install(DIRECTORY "$ENV{SALTS_BASE_ROOT}/share/licenses/" DESTINATION share/cleartty/licenses/SaltsBase COMPONENT Runtime)
+install(DIRECTORY "$ENV{CMETA_ROOT}/share/licenses/" DESTINATION share/cleartty/licenses/CMeta COMPONENT Runtime)
 install(FILES "${PROJECT_SOURCE_DIR}/assets/fonts/OFL.txt"
   DESTINATION share/cleartty/licenses/JetBrainsMonoNerdFont COMPONENT Runtime)
 

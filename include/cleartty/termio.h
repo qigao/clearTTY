@@ -14,8 +14,8 @@
 #include <cleartty/regex_transport.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <vstr.h>
-#include <tstr.h>
+#include <core/vstr.h>
+#include <core/tstr.h>
 
 typedef struct gty_termio gty_termio;
 /* End mode2026 under the terminal lock and wake damage if released. Synchronous

@@ -1,6 +1,6 @@
 #include "unicode_font_fixture.h"
 #include "allocation_fixture.h"
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 static void *uo_allocate(void *context,size_t bytes) {stl_allocator allocator=allocation_probe_allocator(context);void *storage=NULL;
@@ -28,7 +28,7 @@ static bool uo_normalization(hb_unicode_funcs_t *unicode) {hb_codepoint_t compos
 typedef struct uo_custom {unsigned calls,destroyed;} uo_custom;
 static hb_script_t uo_script(hb_unicode_funcs_t *funcs,hb_codepoint_t scalar,void *context) {(void)funcs;(void)scalar;++((uo_custom *)context)->calls;return HB_SCRIPT_GREEK;}
 static void uo_custom_destroy(void *context) {++((uo_custom *)context)->destroyed;}
-typedef struct uo_worker {hb_unicode_funcs_t *unicode;bool success;cmeta_thread_t thread;} uo_worker;
+typedef struct uo_worker {hb_unicode_funcs_t *unicode;bool success;sync_thread_t thread;} uo_worker;
 static void uo_run(void *context) {uo_worker *worker=context;worker->success=true;
     for(unsigned repeat=0u;repeat<64u;++repeat){hb_unicode_funcs_t *reference=hb_unicode_funcs_reference(worker->unicode);
         for(unsigned i=0u;i<sizeof(uo_properties)/sizeof(uo_properties[0]);++i)if(!uo_value(reference,&uo_properties[i]))worker->success=false;
@@ -41,7 +41,7 @@ suite("selected buffer Unicode ownership and normalization") {
     static hb_blob_t *source;static hb_face_t *face;static hb_font_t *font;static uo_worker workers[4];
     before_each() {memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};other=memory;custom=(uo_custom){0};}
     after_each() {
-        for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}
+        for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
         hb_unicode_funcs_destroy(child);child=NULL;hb_unicode_funcs_destroy(unicode);unicode=NULL;hb_buffer_destroy(copy);copy=NULL;hb_buffer_destroy(buffer);buffer=NULL;
         hb_font_destroy(font);font=NULL;hb_face_destroy(face);face=NULL;hb_blob_destroy(source);source=NULL;
         check_equal(memory.used,(size_t)0u);check_equal(memory.live,(size_t)0u);check_equal(other.used,(size_t)0u);check_equal(other.live,(size_t)0u);
@@ -112,16 +112,16 @@ suite("selected buffer Unicode ownership and normalization") {
     it("shares only immutable queries and atomic references across concurrent readers") {
         const hb_buffer_allocator_t allocator=uo_allocator(&memory);buffer=hb_buffer_create_with_allocator(&allocator);check_not_null(buffer);
         unicode=hb_unicode_funcs_reference(hb_buffer_get_unicode_funcs(buffer));hb_buffer_destroy(buffer);buffer=NULL;size_t calls=memory.calls;
-        for(unsigned i=0u;i<4u;++i){workers[i]=(uo_worker){.unicode=unicode};check_equal(cmeta_thread_create(&workers[i].thread,uo_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(uo_worker){.unicode=unicode};check_equal(sync_thread_create(&workers[i].thread,uo_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
         check_equal(memory.calls,calls);check_equal(memory.live,(size_t)1u);
     }
     it("releases the last retained Unicode reference through the original context on another thread") {
         const hb_buffer_allocator_t allocator=uo_allocator(&memory);buffer=hb_buffer_create_with_allocator(&allocator);check_not_null(buffer);
         unicode=hb_unicode_funcs_reference(hb_buffer_get_unicode_funcs(buffer));hb_buffer_destroy(buffer);buffer=NULL;check_equal(memory.live,(size_t)1u);
-        workers[0]=(uo_worker){.unicode=unicode};check_equal(cmeta_thread_create(&workers[0].thread,uo_release_run,&workers[0]),SALTS_OK);
+        workers[0]=(uo_worker){.unicode=unicode};check_equal(sync_thread_create(&workers[0].thread,uo_release_run,&workers[0]),SALTS_OK);
         unicode=NULL; /* Successful thread admission transfers the retained reference. */
-        check_equal(cmeta_thread_join(&workers[0].thread),SALTS_OK);cmeta_thread_destroy(&workers[0].thread);check_true(workers[0].success);
+        check_equal(sync_thread_join(&workers[0].thread),SALTS_OK);sync_thread_destroy(&workers[0].thread);check_true(workers[0].success);
         check_null(workers[0].unicode);check_equal(memory.used,(size_t)0u);check_equal(memory.live,(size_t)0u);
     }
 }

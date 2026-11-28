@@ -1,6 +1,6 @@
 #include <tinytest.h>
-#include <tstr.h>
-#include <fmt.h>
+#include <core/tstr.h>
+#include <core/fmt.h>
 #include <windows.h>
 
 static char *output_path, *error_path, *report_path, *output, *errors, *report;

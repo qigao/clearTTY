@@ -2,7 +2,7 @@
 #define CLEARTTY_TEST_COLOR_LAYERS_FIXTURE_H
 
 #include <hb-ot.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 static void test_color_u16(uint8_t *p, unsigned n) { p[0] = (uint8_t)(n >> 8u); p[1] = (uint8_t)n; }
 static void test_color_u32(uint8_t *p, unsigned n) {

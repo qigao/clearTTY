@@ -9,8 +9,8 @@
 #include <stdbool.h>
 #include <limits.h>
 #include <string.h>
-#include <fmt.h>
-#include <vstr.h>
+#include <core/fmt.h>
+#include <core/vstr.h>
 
 static unsigned gty_param(const gty_vt_parser *parser, size_t index,
                           unsigned default_value, bool zero_is_default) {

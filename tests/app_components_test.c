@@ -82,9 +82,9 @@ suite("production linked process service root") {
         f=(process_fixture){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY},.root_live=true};
         host = (gty_app_component_host){&f, fixture_open, fixture_close, fixture_run};
         factories = (gty_app_services){
-            gty_app_font_factory_bind(&f, &fixture_fonts_vtable),
-            gty_app_render_factory_bind(&f, &fixture_renderers_vtable),
-            gty_session_backend_bind(&f, &fixture_ptys_vtable)};
+            fixture_fonts_as_gty_app_font_factory(&f),
+            fixture_renderers_as_gty_app_render_factory(&f),
+            fixture_ptys_as_gty_session_backend(&f)};
     }
     after_each() {
         gty_app_components_destroy(f.runtime); f.runtime=NULL;

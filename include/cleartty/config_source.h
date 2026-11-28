@@ -3,7 +3,7 @@
 #include <cleartty/config.h>
 #include <cleartty/hints.h>
 #include <cleartty/allocation.h>
-#include <tstr.h>
+#include <core/tstr.h>
 #include <stdint.h>
 
 enum { GTY_CONFIG_MAX_SOURCE_BYTES = 1024 * 1024, GTY_CONFIG_MAX_LINE_BYTES = 16384, GTY_CONFIG_MAX_FILES = 32,

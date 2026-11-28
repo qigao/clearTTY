@@ -2,7 +2,7 @@
 #define CLEARTTY_GPU_BUDGET_H
 #include <cleartty/status.h>
 #include <stdint.h>
-#include <salts/atomic.h>
+#include <atomic/atomic.h>
 
 SALTS_ATOMIC_TYPE(gty_gpu_counter, uint64_t);
 /* Address-stable process owner. Zero-initialize; never copy while active.

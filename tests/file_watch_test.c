@@ -1,6 +1,6 @@
 #include <cleartty/file_watch.h>
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <windows.h>
 #include <string.h>
 #include "allocation_fixture.h"

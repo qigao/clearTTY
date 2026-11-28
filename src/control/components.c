@@ -43,7 +43,7 @@ gty_control_runtime *gty_control_create(stl_allocator allocator,gty_recording_ba
     runtime->config=*config;
     runtime->backend=gty_recording_backend_view(backend);
     runtime->active=true;
-    runtime->service=gty_render_service_bind(runtime,&gty_recording_service_impl_vtable);
+    runtime->service=gty_recording_service_impl_as_gty_render_service(runtime);
     return runtime;
 }
 

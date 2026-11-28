@@ -2,7 +2,7 @@
 #define CLEARTTY_IMAGE_INTERNAL_H
 #include <cleartty/image.h>
 #include <cleartty/screen.h>
-#include <vstr.h>
+#include <core/vstr.h>
 #include "../common/image_codec.h"
 
 typedef struct gty_image_store gty_image_store;

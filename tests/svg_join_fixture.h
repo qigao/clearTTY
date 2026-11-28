@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_SVG_JOIN_FIXTURE_H
 #define CLEARTTY_SVG_JOIN_FIXTURE_H
 #include "svg_font_fixture.h"
-#include <fmt.h>
+#include <core/fmt.h>
 
 static const char *test_svg_join_limits[] = {"1","1.25","1.5","4"};
 /* Stroke width128, corner128,-768, radius64. The clipping plane is

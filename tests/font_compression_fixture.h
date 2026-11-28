@@ -1,6 +1,6 @@
 #ifndef CLEARTTY_FONT_COMPRESSION_FIXTURE_H
 #define CLEARTTY_FONT_COMPRESSION_FIXTURE_H
-#include <tstr.h>
+#include <core/tstr.h>
 #include <zlib.h>
 #include <bzlib.h>
 #include <limits.h>

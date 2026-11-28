@@ -1,8 +1,8 @@
 #include "png_fixture.h"
 #include <cleartty/gl_renderer.h>
 #include <cleartty/terminal.h>
-#include <cmeta_fs.h>
-#include <fmt.h>
+#include <file/fs.h>
+#include <core/fmt.h>
 #include <tinytest.h>
 #include <GL/gl.h>
 #include <stdlib.h>
@@ -160,7 +160,7 @@ suite("GPU golden frames") {
     static gty_render_thread_backend backend;
     static bool entered;
     static gty_font *font;
-    static cmeta_fs_buf_t source, symbols;
+    static fs_buf_t source, symbols;
     static gty_terminal terminal;
     static gty_render_state state, full;
     static uint8_t *actual, *expected, *raw;
@@ -182,7 +182,7 @@ suite("GPU golden frames") {
         gty_font_destroy(font); font = NULL;
         gty_render_state_destroy(&state); gty_render_state_destroy(&full);
         gty_terminal_destroy(&terminal);
-        cmeta_fs_buf_free(&source); cmeta_fs_buf_free(&symbols);
+        fs_buf_free(&source); fs_buf_free(&symbols);
         free(actual); free(expected); free(raw); actual = expected = raw = NULL;
         if (factory != NULL) IWICImagingFactory_Release(factory);
         factory = NULL;

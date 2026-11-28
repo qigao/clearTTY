@@ -2,7 +2,7 @@
  * trip, following termio_test.c's existing private native owner fixture. */
 #include "../src/platform/win32/termio_win32.c"
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 
 typedef struct powershell_observation {
     gty_shell_state state;

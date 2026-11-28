@@ -1,7 +1,7 @@
 #include <cleartty/transcript.h>
 #include <tinytest.h>
 #include <string.h>
-#include <tstr.h>
+#include <core/tstr.h>
 
 static gty_status feed(gty_terminal *terminal, const char *text) {
     return gty_terminal_feed(terminal, (const uint8_t *)text, strlen(text));

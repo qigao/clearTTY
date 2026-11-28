@@ -82,7 +82,7 @@ suite("render request controller and ACK lifetime") {
     before_each() {
         f = (request_fixture){.ack = {GTY_OK, UINT64_C(73)}, .output = UINT64_C(999)};
         f.state.source = (gty_termio *)&f.old_source;
-        f.port = gty_render_request_backend_bind(&f, &request_native_vtable);
+        f.port = request_native_as_gty_render_request_backend(&f);
         f.active = (gty_render_thread_backend){
             .frame = {&f, frame_begin, frame_submit, frame_present},
             .resize = frame_resize, .update = frame_update};

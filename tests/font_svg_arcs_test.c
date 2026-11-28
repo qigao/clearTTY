@@ -7,7 +7,7 @@
 #include <float.h>
 #include <string.h>
 #include <stdlib.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include FT_OUTLINE_H
 #include FT_STROKER_H
 

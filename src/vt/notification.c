@@ -1,5 +1,5 @@
 #include <cleartty/notification.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 
 bool gty_notification_policy_valid(const gty_notification_policy *policy) {

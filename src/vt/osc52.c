@@ -1,6 +1,6 @@
 #include "osc52_internal.h"
 #include "../common/owned_bytes_internal.h"
-#include <base64_utils.h>
+#include <core/base64.h>
 #include "../common/base64.h"
 #include <string.h>
 

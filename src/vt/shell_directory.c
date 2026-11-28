@@ -1,6 +1,6 @@
 #include <cleartty/shell_directory.h>
 #include <uri_parser.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 
 static bool shell_host(vstr host) {

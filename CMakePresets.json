@@ -1,6 +1,10 @@
 {
   "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "base-windows-release",
@@ -42,11 +46,12 @@
       "inherits": "base-windows-release",
       "binaryDir": "${sourceDir}/build/LlvmMingw-Release",
       "environment": {
-        "SALTS_ROOT": "$penv{SALTS_LLVM_MINGW_ROOT}",
         "LLVM_MINGW_ROOT": "$penv{LLVM_MINGW_ROOT}",
         "VCPKG_TARGET_TRIPLET": "x64-mingw-dynamic-release",
         "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/windows-llvm-mingw-release",
-        "PATH": "$env{LLVM_MINGW_ROOT}/bin${pathListSep}$env{SALTS_ROOT}/bin${pathListSep}$env{VCPKG_INSTALLED_DIR}/$env{VCPKG_TARGET_TRIPLET}/bin${pathListSep}$penv{PATH}"
+        "PATH": "$env{LLVM_MINGW_ROOT}/bin${pathListSep}$env{SALTS_BASE_ROOT}/bin${pathListSep}$env{CMETA_ROOT}/bin${pathListSep}$env{VCPKG_INSTALLED_DIR}/$env{VCPKG_TARGET_TRIPLET}/bin${pathListSep}$penv{PATH}",
+        "SALTS_BASE_ROOT": "$penv{SALTS_BASE_ROOT}",
+        "CMETA_ROOT": "$penv{CMETA_ROOT}"
       },
       "cacheVariables": {
         "CLEARTTY_WINDOWS_TOOLCHAIN": "llvm-mingw",
@@ -79,10 +84,11 @@
       "inherits": "base-windows-release",
       "binaryDir": "${sourceDir}/build/Msvc2022-Release",
       "environment": {
-        "SALTS_ROOT": "$penv{SALTS_MSVC_ROOT}",
         "VCPKG_TARGET_TRIPLET": "x64-windows",
         "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/windows-msvc-release",
-        "PATH": "$env{SALTS_ROOT}/bin${pathListSep}$env{VCPKG_INSTALLED_DIR}/$env{VCPKG_TARGET_TRIPLET}/bin${pathListSep}$penv{PATH}"
+        "PATH": "$env{SALTS_BASE_ROOT}/bin${pathListSep}$env{CMETA_ROOT}/bin${pathListSep}$env{VCPKG_INSTALLED_DIR}/$env{VCPKG_TARGET_TRIPLET}/bin${pathListSep}$penv{PATH}",
+        "SALTS_BASE_ROOT": "$penv{SALTS_BASE_ROOT}",
+        "CMETA_ROOT": "$penv{CMETA_ROOT}"
       },
       "cacheVariables": {
         "CLEARTTY_WINDOWS_TOOLCHAIN": "msvc",
@@ -128,48 +134,80 @@
     }
   ],
   "buildPresets": [
-    { "name": "win-llvm-mingw-release-user", "configurePreset": "win-llvm-mingw-release-user" },
-    { "name": "win-llvm-mingw-ci", "configurePreset": "win-llvm-mingw-ci" },
-    { "name": "win-msvc-release-user", "configurePreset": "win-msvc-release-user" },
-    { "name": "win-msvc-asan-user", "configurePreset": "win-msvc-asan-user" },
-    { "name": "win-msvc-fuzz-user", "configurePreset": "win-msvc-fuzz-user" },
+    {
+      "name": "win-llvm-mingw-release-user",
+      "configurePreset": "win-llvm-mingw-release-user"
+    },
+    {
+      "name": "win-llvm-mingw-ci",
+      "configurePreset": "win-llvm-mingw-ci"
+    },
+    {
+      "name": "win-msvc-release-user",
+      "configurePreset": "win-msvc-release-user"
+    },
+    {
+      "name": "win-msvc-asan-user",
+      "configurePreset": "win-msvc-asan-user"
+    },
+    {
+      "name": "win-msvc-fuzz-user",
+      "configurePreset": "win-msvc-fuzz-user"
+    },
     {
       "name": "package-win-llvm-mingw-release-user",
       "configurePreset": "win-llvm-mingw-release-user",
-      "targets": ["package"]
+      "targets": [
+        "package"
+      ]
     },
     {
       "name": "package-win-msvc-release-user",
       "configurePreset": "win-msvc-release-user",
-      "targets": ["package"]
+      "targets": [
+        "package"
+      ]
     },
     {
       "name": "install-win-llvm-mingw-release-user",
       "configurePreset": "win-llvm-mingw-release-user",
-      "targets": ["install"]
+      "targets": [
+        "install"
+      ]
     },
     {
       "name": "install-win-msvc-release-user",
       "configurePreset": "win-msvc-release-user",
-      "targets": ["install"]
+      "targets": [
+        "install"
+      ]
     },
     {
       "name": "install-win-msvc-asan-user",
       "configurePreset": "win-msvc-asan-user",
-      "targets": ["install"]
+      "targets": [
+        "install"
+      ]
     },
     {
       "name": "install-win-msvc-fuzz-user",
       "configurePreset": "win-msvc-fuzz-user",
-      "targets": ["install"]
+      "targets": [
+        "install"
+      ]
     }
   ],
   "testPresets": [
     {
       "name": "base-test",
       "hidden": true,
-      "output": { "outputOnFailure": true },
-      "execution": { "jobs": 1, "noTestsAction": "error" }
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 1,
+        "noTestsAction": "error"
+      }
     },
     {
       "name": "win-llvm-mingw-release-user",
@@ -205,7 +243,11 @@
       "name": "win-msvc-fuzz-user",
       "inherits": "base-test",
       "configurePreset": "win-msvc-fuzz-user",
-      "filter": { "include": { "name": "^cleartty_vt_coverage_fuzz_test$" } }
+      "filter": {
+        "include": {
+          "name": "^cleartty_vt_coverage_fuzz_test$"
+        }
+      }
     }
   ]
 }

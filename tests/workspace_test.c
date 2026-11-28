@@ -2,7 +2,7 @@
 #include <cleartty/input.h>
 #include <tinytest.h>
 #include "workspace_data_fixture.h"
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 #include <zlib.h>
 

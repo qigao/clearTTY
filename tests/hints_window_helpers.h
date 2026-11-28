@@ -35,8 +35,9 @@ static gty_status startup_hint_command(void *context,const gty_hint_plan *plan) 
     }
     return probe->status;
 }
-CMETA_IMPLEMENTS(gty_hint_port,startup_hints,0u,
-    .copy=startup_hint_copy,.open=startup_hint_open,.command=startup_hint_command);
+CMETA_LOCAL const gty_hint_port_vtable startup_hints_vtable = {
+    .implementation = "startup_hints", .capabilities = 0u,
+    .copy=startup_hint_copy,.open=startup_hint_open,.command=startup_hint_command};
 static void startup_hint_reset(startup_hint_probe *probe) {
     tstr_free(probe->text);tstr_free(probe->directory);
     for(size_t i=0u;i<GTY_HINT_MAX_ARGUMENTS;++i) tstr_free(probe->arguments[i]);

@@ -3,7 +3,7 @@
 
 #include <cleartty/font.h>
 #include <cleartty/allocation.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 /* Windows-only control-plane font input owner. Initialize to {0}; do not copy
  * a live asset. bytes borrows asset-owned selected storage, at most64MiB decoded

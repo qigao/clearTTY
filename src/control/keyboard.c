@@ -1,5 +1,5 @@
 #include <cleartty/keyboard.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 
 static bool gty_keyboard_scalar(uint32_t value) {

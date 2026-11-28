@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_SVG_VECTOR_FIXTURE_H
 #define CLEARTTY_SVG_VECTOR_FIXTURE_H
 #include "svg_font_fixture.h"
-#include <fmt.h>
+#include <core/fmt.h>
 
 static const struct { const char *effect,*reference; } test_svg_vectors[] = {
     {"non-scaling-size","matrix(1 0 .5 1 192 -768)"},

@@ -57,8 +57,8 @@ suite("portable frame barrier and redraw admission") {
             .observations = {{UINT64_C(7), GTY_OK, GTY_RENDER_WORKER_RUNNING}},
             .times = {UINT64_C(100), UINT64_C(101)}, .results = {GTY_TIMEOUT},
             .observe_error = GTY_IO_ERROR, .clock_error = GTY_DEPENDENCY_ERROR, .output = UINT64_C(999)};
-        f.barrier = gty_render_barrier_backend_bind(&f, &barrier_native_vtable);
-        f.redraw = gty_render_redraw_backend_bind(&f, &redraw_native_vtable);
+        f.barrier = barrier_native_as_gty_render_barrier_backend(&f);
+        f.redraw = redraw_native_as_gty_render_redraw_backend(&f);
     }
     it("admits every barrier method even for zero or infinite waits") {
         for (unsigned missing = 0u; missing < 5u; ++missing) {
@@ -90,7 +90,7 @@ suite("portable frame barrier and redraw admission") {
             check_equal(gty_render_redraw_request(f.redraw, &f.output), GTY_INVALID_ARGUMENT);
             check_equal(f.count, (size_t)0u); check_equal(f.output, UINT64_C(999));
         }
-        check_equal(gty_render_redraw_request(gty_render_redraw_backend_bind(&f, &redraw_native_vtable), NULL), GTY_INVALID_ARGUMENT);
+        check_equal(gty_render_redraw_request(redraw_native_as_gty_render_redraw_backend(&f), NULL), GTY_INVALID_ARGUMENT);
         check_equal(f.count, (size_t)0u);
     }
     it("lets observed completion win over later worker error or stopped state") {

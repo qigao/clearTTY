@@ -1,7 +1,7 @@
 #include <cleartty/font.h>
 #include <cleartty/terminal.h>
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <math.h>
 #include "svg_font_fixture.h"
 #include "raster_fixture.h"

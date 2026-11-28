@@ -1,7 +1,8 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(Salts CONFIG REQUIRED)
+find_dependency(SaltsBase 0.1.8 EXACT CONFIG REQUIRED)
+find_dependency(CMeta 0.1.7 EXACT CONFIG REQUIRED)
 find_dependency(base64 CONFIG REQUIRED)
 find_dependency(JPEG REQUIRED)
 find_dependency(Freetype REQUIRED)

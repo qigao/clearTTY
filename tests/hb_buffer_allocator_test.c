@@ -1,6 +1,6 @@
 #include <hb.h>
 #include "allocation_fixture.h"
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 #include <string.h>
 
@@ -25,7 +25,7 @@ static void *hb_nested_allocate(void *context,size_t bytes) {
 static void hb_nested_deallocate(void *context,void *storage,size_t bytes) {
     hb_nested_probe *probe=context;allocation_probe_deallocate(probe->outer,storage,bytes);
 }
-typedef struct hb_thread_probe { allocation_probe memory;cmeta_thread_t thread;bool success; } hb_thread_probe;
+typedef struct hb_thread_probe { allocation_probe memory;sync_thread_t thread;bool success; } hb_thread_probe;
 static void hb_thread_run(void *context) {
     hb_thread_probe *probe=context;probe->success=true;
     for(unsigned i=0u;i<32u && probe->success;++i) {
@@ -51,7 +51,7 @@ suite("HarfBuzz explicit buffer storage ownership") {
     }
     after_each() {
         for(size_t i=0u;i<4u;++i) if(workers[i].thread!=NULL) {
-            check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);
+            check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);
         }
         hb_buffer_destroy(copy);copy=NULL;hb_buffer_destroy(buffer);buffer=NULL;
         check_equal(memory.used,(size_t)0u);check_equal(memory.live,(size_t)0u);
@@ -138,10 +138,10 @@ suite("HarfBuzz explicit buffer storage ownership") {
     it("supports independent concurrent buffer owners") {
         for(size_t i=0u;i<4u;++i) {
             workers[i]=(hb_thread_probe){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};
-            check_equal(cmeta_thread_create(&workers[i].thread,hb_thread_run,&workers[i]),SALTS_OK);
+            check_equal(sync_thread_create(&workers[i].thread,hb_thread_run,&workers[i]),SALTS_OK);
         }
         for(size_t i=0u;i<4u;++i) {
-            check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);
+            check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);
             check_true(workers[i].success);check_equal(workers[i].memory.calls,(size_t)128u);
             check_equal(workers[i].memory.used,(size_t)0u);check_equal(workers[i].memory.live,(size_t)0u);
         }

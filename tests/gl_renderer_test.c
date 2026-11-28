@@ -98,9 +98,9 @@ suite("WGL OpenGL renderer") {
     static gty_render_thread *render_thread;
     static gty_font *font;
     static gty_font *next_font;
-    static cmeta_fs_buf_t source;
-    static cmeta_fs_buf_t cjk_source;
-    static cmeta_fs_buf_t symbols_source;
+    static fs_buf_t source;
+    static fs_buf_t cjk_source;
+    static fs_buf_t symbols_source;
     static gty_terminal terminal;
     static gty_render_state state;
     static hb_blob_t *layer_font_blob;
@@ -145,9 +145,9 @@ suite("WGL OpenGL renderer") {
         if (layer_font_blob != NULL) hb_blob_destroy(layer_font_blob);
         layer_font_blob = NULL;
         tstr_free(raster_xml); raster_xml = NULL;
-        cmeta_fs_buf_free(&source);
-        cmeta_fs_buf_free(&cjk_source);
-        cmeta_fs_buf_free(&symbols_source);
+        fs_buf_free(&source);
+        fs_buf_free(&cjk_source);
+        fs_buf_free(&symbols_source);
         gty_render_state_destroy(&state);
         gty_terminal_destroy(&terminal);
         entered = false;
@@ -2376,7 +2376,7 @@ suite("WGL OpenGL renderer") {
         if (coverage_chain == 0u) {
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(cjk_source.base, cjk_source.len), &options, &font), GTY_OK);
         } else {
-            check_equal(cmeta_fs_read_file(CLEARTTY_NERD_FONT_PATH,&symbols_source),0);
+            check_equal(fs_read_file(CLEARTTY_NERD_FONT_PATH,&symbols_source),0);
             const gty_font_source faces[] = {{vstr_from_buf(symbols_source.base,symbols_source.len),0u},
                 {vstr_from_buf(cjk_source.base,cjk_source.len),0u}};
             const gty_font_axes axes = {0}; options.pixel_height = 16u;
@@ -2490,7 +2490,7 @@ suite("WGL OpenGL renderer") {
         check_equal(test_read_font(&source), 0);
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(source.base, source.len),
                                      &options, &font), GTY_OK);
-        cmeta_fs_buf_free(&source);
+        fs_buf_free(&source);
         config.native_window = window;
         config.rows = 2u;
         config.cols = 2u;
@@ -2537,7 +2537,7 @@ suite("WGL OpenGL renderer") {
         renderer = NULL;
         check_equal(test_read_font(&source), 0);
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(source.base, source.len), &options, &font), GTY_OK);
-        cmeta_fs_buf_free(&source);
+        fs_buf_free(&source);
         metrics = test_font_metrics(font);
         config.native_window = window;
         config.rows = config.cols = 2u;
@@ -2609,7 +2609,7 @@ suite("WGL OpenGL renderer") {
         renderer = NULL;
         check_equal(test_read_font(&source), 0);
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(source.base, source.len), &options, &font), GTY_OK);
-        cmeta_fs_buf_free(&source);
+        fs_buf_free(&source);
         config.native_window = window;
         config.rows = 2u;
         config.cols = 4u;
@@ -2656,11 +2656,11 @@ suite("WGL OpenGL renderer") {
         entered = false;
         check_equal(gty_gl_renderer_destroy(renderer), GTY_OK);
         renderer = NULL;
-        check_equal(cmeta_fs_read_file(CLEARTTY_NERD_FONT_PATH, &source), 0);
+        check_equal(fs_read_file(CLEARTTY_NERD_FONT_PATH, &source), 0);
         check_equal(test_read_cjk_font(&cjk_source), 0);
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(cjk_source.base, cjk_source.len), &options, &font), GTY_OK);
         metrics = test_font_metrics(font);
-        cmeta_fs_buf_free(&source);
+        fs_buf_free(&source);
         check_true(SetWindowPos(window, HWND_TOPMOST, 0, 0, 128, 64,
                                  SWP_NOACTIVATE | SWP_SHOWWINDOW) != 0);
         config.native_window = window;

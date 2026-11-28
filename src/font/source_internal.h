@@ -2,7 +2,7 @@
 #define CLEARTTY_FONT_SOURCE_INTERNAL_H
 #include <cleartty/status.h>
 #include <cleartty/allocation.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 enum { GTY_FONT_SOURCE_BYTES = 64*1024*1024, GTY_FONT_SOURCE_MEMBERS = 4096 };
 /* Sole owner of immutable expanded/normalized decoder bytes, not a mutable string.

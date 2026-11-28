@@ -1,11 +1,11 @@
 #include <cleartty/config_source.h>
 #include <cleartty/input.h>
 #include <cleartty/font_families.h>
-#include <cmeta_fs.h>
+#include <file/fs.h>
 #include <cmeta/data.h>
 #include <tinytest.h>
 #include <limits.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -16,7 +16,7 @@ enum { CONFIG_TEST_OWNERS = 64 };
 static gty_config_source *config_test_sources[CONFIG_TEST_OWNERS];
 static gty_config_diagnostic config_test_errors[CONFIG_TEST_OWNERS];
 static size_t config_test_count;
-static cmeta_fs_buf_t config_example, keys_example;
+static fs_buf_t config_example, keys_example;
 static gty_status config_text_reader(void *context, vstr parent, vstr name,
     size_t max_bytes, gty_config_file *out) {
     (void)name;
@@ -137,15 +137,15 @@ suite("reflected immutable configuration") {
             gty_config_diagnostic_destroy(&config_test_errors[i]);
         }
         config_test_count = 0u;
-        cmeta_fs_buf_free(&config_example); cmeta_fs_buf_free(&keys_example);
+        fs_buf_free(&config_example); fs_buf_free(&keys_example);
     }
     it("loads the shipped daily example and its complete keyboard table") {
-        check_equal(cmeta_fs_read_file(CLEARTTY_EXAMPLE_CONFIG_PATH, &config_example), 0);
-        check_equal(cmeta_fs_read_file(CLEARTTY_EXAMPLE_KEYS_PATH, &keys_example), 0);
+        check_equal(fs_read_file(CLEARTTY_EXAMPLE_CONFIG_PATH, &config_example), 0);
+        check_equal(fs_read_file(CLEARTTY_EXAMPLE_KEYS_PATH, &keys_example), 0);
         gty_config config; gty_config_diagnostic error;
         check_equal(config_load_text(vstr_from_buf(config_example.base, config_example.len),
             1, &config, &error), GTY_OK);
-        cmeta_fs_buf_free(&config_example);
+        fs_buf_free(&config_example);
         check_true(vstr_eq(config.font.family, vstr_from_cstr("Consolas")));
         check_equal(config.surface.cols, 120); check_equal(config.surface.rows, 30);
         check_equal(config.surface.scrollback_lines, 1000); check_equal(config.cursor.style, 2);

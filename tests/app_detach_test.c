@@ -252,9 +252,9 @@ suite("native detach ownership") {
         check_equal(app_fixture_option_take(gty_app_retained_allocator(fixture.app.process),option_text_10,INT_MAX,&fixture.app.command),GTY_OK);
         check_not_null(fixture.app.command.bytes.data); fixture.app.cols = 80u; fixture.app.rows = 12u;
         check_equal(gty_app_setup_input(&fixture.app, NULL), GTY_OK);
-        factories = (gty_app_services){gty_app_font_factory_bind(&fixture, &detach_fonts_vtable),
-            gty_app_render_factory_bind(&fixture, &detach_renderers_vtable),
-            gty_session_backend_bind(&fixture, &detach_ptys_vtable)};
+        factories = (gty_app_services){detach_fonts_as_gty_app_font_factory(&fixture),
+            detach_renderers_as_gty_app_render_factory(&fixture),
+            detach_ptys_as_gty_session_backend(&fixture)};
         host = (gty_app_component_host){&fixture.process, gty_app_process_open, gty_app_process_close, gty_app_run};
         check_equal(gty_app_components_start(gty_app_retained_allocator(&fixture.process),&host, &factories, &fixture.process.components), GTY_OK);
         check_true(KillTimer(fixture.app.window, 1u) != 0);

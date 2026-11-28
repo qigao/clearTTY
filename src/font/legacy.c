@@ -2,7 +2,7 @@
 #include "../common/allocation_internal.h"
 #include <cstl/vec_alloc.h>
 #include <limits.h>
-#include <fmt.h>
+#include <core/fmt.h>
 
 enum { GTY_BDF_BYTES = 64*1024*1024,GTY_BDF_PIXELS = 256*1024*1024 };
 

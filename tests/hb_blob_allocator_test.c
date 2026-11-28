@@ -1,6 +1,6 @@
 #include "../src/font/hb_shared_memory.h"
 #include "allocation_fixture.h"
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 #include <string.h>
 
@@ -25,18 +25,18 @@ static void *blob_nested_allocate(void *context,size_t bytes) {
 static void blob_nested_deallocate(void *context,void *storage,size_t bytes) {
     blob_nested_probe *probe=context;allocation_probe_deallocate(probe->outer,storage,bytes);
 }
-typedef struct blob_locked_probe {allocation_probe memory;cmeta_mutex_t mutex;} blob_locked_probe;
+typedef struct blob_locked_probe {allocation_probe memory;sync_mutex_t mutex;} blob_locked_probe;
 static stl_status blob_locked_allocate(void *context,size_t bytes,void **out) {
-    blob_locked_probe *probe=context;cmeta_mutex_lock(&probe->mutex);
+    blob_locked_probe *probe=context;sync_mutex_lock(&probe->mutex);
     stl_status status=allocation_probe_allocate(&probe->memory,bytes,out);
-    cmeta_mutex_unlock(&probe->mutex);return status;
+    sync_mutex_unlock(&probe->mutex);return status;
 }
 static void blob_locked_deallocate(void *context,void *storage,size_t bytes) {
-    blob_locked_probe *probe=context;cmeta_mutex_lock(&probe->mutex);
-    allocation_probe_deallocate(&probe->memory,storage,bytes);cmeta_mutex_unlock(&probe->mutex);
+    blob_locked_probe *probe=context;sync_mutex_lock(&probe->mutex);
+    allocation_probe_deallocate(&probe->memory,storage,bytes);sync_mutex_unlock(&probe->mutex);
 }
 typedef struct blob_thread_probe {
-    hb_blob_t *root;gty_hb_shared_memory *memory;cmeta_thread_t thread;bool success;
+    hb_blob_t *root;gty_hb_shared_memory *memory;sync_thread_t thread;bool success;
 } blob_thread_probe;
 static void blob_thread_run(void *context) {
     blob_thread_probe *probe=context;probe->success=true;
@@ -74,11 +74,11 @@ suite("HarfBuzz retained blob allocation ownership") {
     }
     after_each() {
         for(size_t i=0u;i<4u;++i)if(workers[i].thread!=NULL) {
-            check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);
+            check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);
         }
         hb_blob_destroy(copy);copy=NULL;hb_blob_destroy(child);child=NULL;hb_blob_destroy(blob);blob=NULL;
         if(shared_ready){check_equal(gty_hb_shared_used(&shared),UINT64_C(0));shared_ready=false;}
-        cmeta_mutex_destroy(&locked.mutex);
+        sync_mutex_destroy(&locked.mutex);
         check_equal(memory.used,(size_t)0u);check_equal(memory.live,(size_t)0u);
         check_equal(other.used,(size_t)0u);check_equal(other.live,(size_t)0u);
         check_equal(locked.memory.used,(size_t)0u);check_equal(locked.memory.live,(size_t)0u);
@@ -204,7 +204,7 @@ suite("HarfBuzz retained blob allocation ownership") {
     for(unsigned refusal=0u;refusal<2u;++refusal) {
     it("accounts shared subranges and copies concurrently with exact cleanup refusal=%u",refusal) {
         locked.memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_CAPACITY_EXCEEDED};
-        cmeta_mutex_init(&locked.mutex);check_not_null(locked.mutex);
+        sync_mutex_init(&locked.mutex);check_not_null(locked.mutex);
         const stl_allocator parent={&locked,blob_locked_allocate,blob_locked_deallocate};
         gty_hb_shared_init(&shared,parent,NULL);shared_ready=true;
         const hb_blob_allocator_t allocator={&shared,gty_hb_shared_allocate,gty_hb_shared_deallocate};
@@ -212,10 +212,10 @@ suite("HarfBuzz retained blob allocation ownership") {
         check_not_null(blob);hb_blob_make_immutable(blob);locked.memory.fail_at=refusal!=0u?10u:0u;
         for(size_t i=0u;i<4u;++i) {
             workers[i]=(blob_thread_probe){.root=blob,.memory=&shared};
-            check_equal(cmeta_thread_create(&workers[i].thread,blob_thread_run,&workers[i]),SALTS_OK);
+            check_equal(sync_thread_create(&workers[i].thread,blob_thread_run,&workers[i]),SALTS_OK);
         }
         for(size_t i=0u;i<4u;++i) {
-            check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);
+            check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);
             check_true(workers[i].success);
         }
         check_equal(gty_hb_shared_status(&shared),refusal!=0u?GTY_CAPACITY_EXCEEDED:GTY_OK);

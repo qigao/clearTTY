@@ -1,6 +1,6 @@
 #include <cleartty/input.h>
 #include "../common/owned_bytes_internal.h"
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 
 static cmeta_status gty_input_target(void *context, const gty_action_request *request,

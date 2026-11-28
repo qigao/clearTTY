@@ -5,7 +5,7 @@
 #include <cleartty/allocation.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 typedef struct gty_pty gty_pty;
 

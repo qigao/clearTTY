@@ -3,7 +3,7 @@
 #include "../../platform/win32/file_win32.h"
 #include <cleartty/font_families.h>
 #include <cleartty/hint_command.h>
-#include <cmeta_fs.h>
+#include <file/fs.h>
 #include <math.h>
 #include <string.h>
 
@@ -98,19 +98,19 @@ gty_status gty_app_owned_path(stl_allocator allocator,vstr name,vstr owner,gty_o
     gty_owned_bytes path={0},origin={0},base={0},joined={0};
     status=gty_owned_bytes_copy(allocator,name,GTY_CONFIG_MAX_PATH_BYTES,&path);
     if (status!=GTY_OK) return status;
-    if (cmeta_fs_path_is_absolute(path.bytes.data)) { *out=path; return GTY_OK; }
+    if (fs_path_is_absolute(path.bytes.data)) { *out=path; return GTY_OK; }
     if (owner.data==NULL) { status=GTY_INVALID_STATE; goto cleanup; }
     status=gty_app_path_admit(owner);
     if (status!=GTY_OK) goto cleanup;
     status=gty_owned_bytes_copy(allocator,owner,GTY_CONFIG_MAX_PATH_BYTES,&origin);
     if (status==GTY_OK) status=gty_owned_bytes_allocate(allocator,owner.len,GTY_CONFIG_MAX_PATH_BYTES,&base);
-    if (status==GTY_OK && cmeta_fs_path_dirname(origin.bytes.data,(char *)base.bytes.data,base.bytes.len+1u)!=0)
+    if (status==GTY_OK && fs_path_dirname(origin.bytes.data,(char *)base.bytes.data,base.bytes.len+1u)!=0)
         status=GTY_IO_ERROR;
     if (status==GTY_OK) {
         if (owner.len>SIZE_MAX-name.len-1u) status=GTY_CAPACITY_EXCEEDED;
         else status=gty_owned_bytes_allocate(allocator,owner.len+name.len+1u,2u*GTY_CONFIG_MAX_PATH_BYTES+1u,&joined);
     }
-    if (status==GTY_OK && cmeta_fs_path_join((char *)joined.bytes.data,joined.bytes.len+1u,base.bytes.data,path.bytes.data)!=0)
+    if (status==GTY_OK && fs_path_join((char *)joined.bytes.data,joined.bytes.len+1u,base.bytes.data,path.bytes.data)!=0)
         status=GTY_IO_ERROR;
     if (status==GTY_OK) {
         const char *end=memchr(joined.bytes.data,0,joined.bytes.len+1u);

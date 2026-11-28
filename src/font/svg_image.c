@@ -1,6 +1,6 @@
 #include "svg_private.h"
 #include "../common/image_codec.h"
-#include <base64_utils.h>
+#include <core/base64.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>

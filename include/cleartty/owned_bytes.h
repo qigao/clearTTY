@@ -2,7 +2,7 @@
 #define CLEARTTY_OWNED_BYTES_H
 #include <cleartty/allocation.h>
 #include <cleartty/status.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 /* Exclusive immutable bytes and copied original allocator. No live owner copies
  * or separate free of bytes.data; views borrow until destroy. Context/code must

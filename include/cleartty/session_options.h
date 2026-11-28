@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_SESSION_OPTIONS_H
 #define CLEARTTY_SESSION_OPTIONS_H
 #include <cleartty/terminal.h>
-#include <vstr.h>
+#include <core/vstr.h>
 enum { GTY_SESSION_MAX_DIRECTORY_BYTES = 32766*4 };
 
 typedef struct gty_session_options {

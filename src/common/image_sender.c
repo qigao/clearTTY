@@ -1,8 +1,8 @@
 #include "image_sender.h"
 #include "image_codec.h"
 #include "allocation_internal.h"
-#include <base64_utils.h>
-#include <fmt.h>
+#include <core/base64.h>
+#include <core/fmt.h>
 #include <string.h>
 
 gty_status gty_image_send_kitty(stl_allocator allocator, vstr image,

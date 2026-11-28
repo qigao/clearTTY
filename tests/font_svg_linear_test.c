@@ -5,7 +5,7 @@
 #include <string.h>
 #include <math.h>
 #include <limits.h>
-#include <fmt.h>
+#include <core/fmt.h>
 
 static gty_svg_font *owner;
 static float *paint;

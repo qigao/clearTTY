@@ -1,7 +1,7 @@
 #include <cleartty/terminal.h>
 #include <cleartty/render_state.h>
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 
 /* Every control and UTF-8 scalar is split at every byte boundary. */

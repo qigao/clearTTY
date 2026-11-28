@@ -24,7 +24,6 @@ jobs:
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: "2"
       VCPKG_MAX_CONCURRENCY: "2"
-      SALTS_SOURCE_DIR: ${{ github.workspace }}/build/toolchains/salts-rc16
       CLEARTTY_PORTS_ROOT: ${{ github.workspace }}/ports
       CLEARTTY_NATIVE_LOG_DIR: ${{ github.workspace }}/build/native-logs
 
@@ -35,32 +34,15 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Check out the original Salts SDK source
-        uses: actions/checkout@v4
-        with:
-          repository: qigao/cmeta
-          ref: 6cf093dc053db98bb21b1788eb2fc1ada4df195e
-          path: build/toolchains/salts-rc16
-          persist-credentials: false
-
-      - name: Prepare the pinned SDK producer
+      - name: Restore pinned released Base and CMeta SDKs
         run: |
-          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force $env:CLEARTTY_NATIVE_LOG_DIR | Out-Null
-          $patch = Join-Path $env:GITHUB_WORKSPACE 'cmake/sdk-patches/salts-windows-alignment.patch'
-          git -C $env:SALTS_SOURCE_DIR apply --check $patch
-          if ($LASTEXITCODE -ne 0) { throw 'The stored SDK patch does not apply to the pinned source' }
-          git -C $env:SALTS_SOURCE_DIR apply $patch
-          if ($LASTEXITCODE -ne 0) { throw 'SDK patch application failed' }
-          Copy-Item cmake/sdk-presets/SaltsWindows.json "$env:SALTS_SOURCE_DIR/CMakeUserPresets.json"
-          $sdk = (Join-Path $env:RUNNER_TEMP 'cleartty-salts-llvm-mingw').Replace('\', '/')
-          Add-Content $env:GITHUB_ENV "SALTS_LLVM_MINGW_ROOT=$sdk"
-          $source = git -C $env:SALTS_SOURCE_DIR rev-parse HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot record the SDK source revision' }
+          python .github/scripts/restore-split-sdk.py --sdk "$env:RUNNER_TEMP/cleartty-split-sdk" --archives "$env:RUNNER_TEMP/cleartty-sdk-archives" --profile windows-llvm-mingw-x64 --export-env
+          if ($LASTEXITCODE -ne 0) { throw 'Released SDK restore failed' }
+          Copy-Item "$env:RUNNER_TEMP/cleartty-split-sdk/sdk-provenance.json" "$env:CLEARTTY_NATIVE_LOG_DIR/sdk-provenance.json"
           $product = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot record the product source revision' }
-          @("ClearTTY=$product", "Salts=$source", "SDK patch SHA256=$((Get-FileHash $patch -Algorithm SHA256).Hash)") |
-            Set-Content "$env:CLEARTTY_NATIVE_LOG_DIR/sources.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot record product revision' }
+          "ClearTTY=$product" | Set-Content "$env:CLEARTTY_NATIVE_LOG_DIR/sources.txt"
 
       - name: Install LLVM-MinGW
         uses: qigao/vcpkg-cache/.github/actions/setup-llvm-mingw@ec58174a83d92c8423feeb9d4aac05219bb03424 # v0.1.9
@@ -76,31 +58,12 @@ jobs:
           $root = $env:LLVM_MINGW_ROOT.Replace('\', '/')
           Add-Content $env:GITHUB_ENV "LLVM_MINGW_ROOT=$root"
 
-      - name: Restore the pinned re2c host tools
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'Qigao.Re2c.Binary.4.6.7.nupkg'
-          $destination = Join-Path $env:RUNNER_TEMP 'cleartty-re2c-4.6.7'
-          curl.exe --fail --location --retry 3 --proto '=https' --tlsv1.2 `
-            --output $archive `
-            https://github.com/qigao/vcpkg-cache/releases/download/v0.1.9/Qigao.Re2c.Binary.4.6.7.nupkg
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned re2c download failed' }
-          $expected = 'fe3c64ef3c25a28a9e5143bf2e85e3a7f25691f9bf47bec490f3e6be8e461305'
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
-            throw 'Pinned re2c archive SHA256 mismatch'
-          }
-          [IO.Compression.ZipFile]::ExtractToDirectory($archive, $destination)
-          $root = (Join-Path $destination 'tools/windows-x64').Replace('\', '/')
-          Add-Content $env:GITHUB_ENV "RE2C_ROOT=$root"
-          Add-Content $env:GITHUB_PATH "$root/bin"
-
       - name: Set up vcpkg with the curl and files cache
         id: vcpkg
         uses: qigao/vcpkg-cache/.github/actions/setup-vcpkg-curl-cache@ec58174a83d92c8423feeb9d4aac05219bb03424 # v0.1.9
         with:
           mode: read
-          # The historical release triplet and allocator overlays are built
-          # from their own manifests; the published qigao triplet is different.
+          # Product allocator overlays retain their selected ABI and cache identity.
           restore-packages: "false"
           manifest-root: .
           triplet: x64-mingw-dynamic-release
@@ -111,28 +74,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/vcpkg-binary-cache
-          key: native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', 'cmake/sdk-patches/**', 'build/toolchains/salts-rc16/vcpkg*.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', 'cmake/sdk-patches/**', 'build/toolchains/salts-rc16/vcpkg*.json') }}
-
-      - name: Configure the complete SDK producer
-        working-directory: build/toolchains/salts-rc16
-        run: |
-          cmake --preset win-llvm-mingw-sdk-ci 2>&1 | Tee-Object "$env:CLEARTTY_NATIVE_LOG_DIR/sdk-configure.log"
-          if ($LASTEXITCODE -ne 0) { throw 'SDK configuration failed' }
-
-      - name: Build the complete SDK producer
-        working-directory: build/toolchains/salts-rc16
-        run: |
-          cmake --build --preset win-llvm-mingw-sdk-ci 2>&1 | Tee-Object "$env:CLEARTTY_NATIVE_LOG_DIR/sdk-build.log"
-          if ($LASTEXITCODE -ne 0) { throw 'SDK build failed' }
-
-      - name: Stage the SDK for the product build
-        working-directory: build/toolchains/salts-rc16
-        run: |
-          cmake --install build/LlvmMingw-CI 2>&1 | Tee-Object "$env:CLEARTTY_NATIVE_LOG_DIR/sdk-install.log"
-          if ($LASTEXITCODE -ne 0) { throw 'SDK staging failed' }
-          Add-Content $env:GITHUB_PATH "$env:SALTS_SOURCE_DIR/vcpkg_installed/windows-llvm-mingw-ci/x64-mingw-dynamic-release/bin"
+            native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}
 
       - name: Configure the complete ClearTTY graph
         run: |
@@ -169,7 +113,4 @@ jobs:
             build/LlvmMingw-CI/CMakeCache.txt
             build/LlvmMingw-CI/CMakeFiles/CMakeConfigureLog.yaml
             build/LlvmMingw-CI/vcpkg-manifest-install.log
-            build/toolchains/salts-rc16/build/LlvmMingw-CI/CMakeCache.txt
-            build/toolchains/salts-rc16/build/LlvmMingw-CI/CMakeFiles/CMakeConfigureLog.yaml
-            build/toolchains/salts-rc16/build/LlvmMingw-CI/vcpkg-manifest-install.log
             ${{ env.VCPKG_ROOT }}/buildtrees/**/*.log

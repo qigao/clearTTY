@@ -1,8 +1,8 @@
 #include "headless_frame_fixture.h"
 #include <cleartty/terminal.h>
-#include <cmeta_fs.h>
-#include <cmeta_crypto.h>
-#include <fmt.h>
+#include <file/fs.h>
+#include "sha256_win32_fixture.h"
+#include <core/fmt.h>
 #include <tinytest.h>
 #include <stdlib.h>
 
@@ -45,7 +45,7 @@ suite("GPU-free RenderState golden images") {
     static HRESULT com_status;
     static FT_Library library;
     static FT_Face face;
-    static cmeta_fs_buf_t source;
+    static fs_buf_t source;
     static gty_terminal terminal;
     static gty_render_state state, full;
     static headless_frame frame, full_frame;
@@ -64,8 +64,8 @@ suite("GPU-free RenderState golden images") {
         check_true(SUCCEEDED(com_status));
         check_true(SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL,
             CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&factory)));
-        check_equal(cmeta_fs_read_file(CLEARTTY_RENDER_FONT, &source), 0);
-        check_equal(cmeta_sha256(source.base, source.len, digest), 0);
+        check_equal(fs_read_file(CLEARTTY_RENDER_FONT, &source), 0);
+        check_equal(gty_test_sha256(source.base, source.len, digest), 0);
         check_equal(memcmp(digest, pinned, sizeof(pinned)), 0);
         check_equal(FT_Init_FreeType(&library), 0);
         check_true(source.len <= LONG_MAX);
@@ -101,7 +101,7 @@ suite("GPU-free RenderState golden images") {
         gty_terminal_destroy(&terminal);
         if (face != NULL) (void)FT_Done_Face(face); face = NULL;
         if (library != NULL) (void)FT_Done_FreeType(library); library = NULL;
-        cmeta_fs_buf_free(&source);
+        fs_buf_free(&source);
         free(actual); free(expected); actual = expected = NULL;
         if (factory != NULL) IWICImagingFactory_Release(factory); factory = NULL;
         if (SUCCEEDED(com_status)) CoUninitialize(); com_status = E_FAIL;

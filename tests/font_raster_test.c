@@ -50,13 +50,13 @@ static gty_status create_configured_test_font(vstr bytes, const gty_font_options
 
 suite("FreeType atlas and HarfBuzz shaping") {
     static gty_font *font;
-    static cmeta_fs_buf_t source;
+    static fs_buf_t source;
     static gty_terminal terminal;
     static gty_render_state state;
     static gty_font *nerd_font;
     static gty_font *reference_font;
-    static cmeta_fs_buf_t cjk_source;
-    static cmeta_fs_buf_t symbols_source;
+    static fs_buf_t cjk_source;
+    static fs_buf_t symbols_source;
     static FT_Library reference_library;
     static FT_Face reference_face;
     static HANDLE clone_start, clone_threads[2];
@@ -67,7 +67,7 @@ suite("FreeType atlas and HarfBuzz shaping") {
         check_equal(test_read_font(&source), 0);
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(source.base, source.len),
                                      &options, &font), GTY_OK);
-        cmeta_fs_buf_free(&source);
+        fs_buf_free(&source);
         check_equal(gty_terminal_init(gty_heap_allocator(), &terminal, 2u, 80u), GTY_OK);
         check_equal(gty_render_state_init(gty_heap_allocator(), &state, 2u, 80u), GTY_OK);
     }
@@ -88,9 +88,9 @@ suite("FreeType atlas and HarfBuzz shaping") {
         gty_font_destroy(reference_font); reference_font = NULL;
         nerd_font = NULL;
         font = NULL;
-        cmeta_fs_buf_free(&source);
-        cmeta_fs_buf_free(&cjk_source);
-        cmeta_fs_buf_free(&symbols_source);
+        fs_buf_free(&source);
+        fs_buf_free(&cjk_source);
+        fs_buf_free(&symbols_source);
     }
 
 
@@ -229,13 +229,13 @@ suite("FreeType atlas and HarfBuzz shaping") {
         gty_font_atlas atlas;
         size_t count, copied, latin_count, symbols = 0u;
         uint32_t cp;
-        check_equal(patched != 0u ? cmeta_fs_read_file(CLEARTTY_NERD_FONT_PATH, &source) :
+        check_equal(patched != 0u ? fs_read_file(CLEARTTY_NERD_FONT_PATH, &source) :
             test_read_font(&source), 0);
         gty_font_destroy(font); font = NULL;
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(source.base, source.len), &options, &font), GTY_OK);
-        check_equal(cmeta_fs_read_file(CLEARTTY_SYMBOLS_FONT_PATH, &symbols_source), 0);
+        check_equal(fs_read_file(CLEARTTY_SYMBOLS_FONT_PATH, &symbols_source), 0);
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(source.base, source.len), &options, &nerd_font), GTY_OK);
-        cmeta_fs_buf_free(&symbols_source);
+        fs_buf_free(&symbols_source);
         check_true(test_font_has_codepoint(nerd_font, 0xe0b0u));
         check_true(test_font_has_codepoint(nerd_font, 0xf0001u));
         atlas = test_font_atlas(nerd_font);
@@ -310,8 +310,8 @@ suite("FreeType atlas and HarfBuzz shaping") {
         gty_cell_text expected[80], actual[80];
         size_t copied, count, expected_count;
         gty_font_destroy(font); font = NULL;
-        check_equal(cmeta_fs_read_file(CLEARTTY_NERD_FONT_PATH, &source), 0);
-        check_equal(cmeta_fs_read_file(CLEARTTY_SYMBOLS_FONT_PATH, &symbols_source), 0);
+        check_equal(fs_read_file(CLEARTTY_NERD_FONT_PATH, &source), 0);
+        check_equal(fs_read_file(CLEARTTY_SYMBOLS_FONT_PATH, &symbols_source), 0);
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(source.base, source.len), &options, &font), GTY_OK);
         check_equal(create_configured_test_font(vstr_from_buf(source.base, source.len), &options, 1.0f, &nerd_font), GTY_OK);
         gty_screen_put(&terminal.screen, 0xf0001u);
@@ -507,7 +507,7 @@ suite("FreeType atlas and HarfBuzz shaping") {
         gty_font_metrics metrics;
         size_t copied = 0u, count = 0u, index;
         bool blank = false, occupied = false, line_end = false, powerline = false;
-        check_equal(cmeta_fs_read_file(CLEARTTY_NERD_FONT_PATH, &source), 0);
+        check_equal(fs_read_file(CLEARTTY_NERD_FONT_PATH, &source), 0);
         check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(source.base, source.len),
                                      &options, &nerd_font), GTY_OK);
         metrics = test_font_metrics(nerd_font);

@@ -1,6 +1,6 @@
 #include <cleartty/terminal.h>
 #include <cleartty/hyperlink.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <tinytest.h>
 #define ALLOCATION_TEST_BLOCKS (GTY_LINK_MAX_SLOTS+64)
 #include "allocation_fixture.h"

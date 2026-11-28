@@ -1,18 +1,18 @@
 #include "script_plan_font_fixture.h"
 #include "allocation_fixture.h"
 #include <limits.h>
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 static bool sp_nested_query(void *context);
-typedef struct sp_parent {allocation_probe memory;cmeta_mutex_t mutex;cmeta_cond_t condition;bool gate;unsigned entered;void *nested;bool nested_entered,nested_ok;} sp_parent;
-static void *sp_allocate(void *context,size_t bytes) {sp_parent *parent=context;cmeta_mutex_lock(&parent->mutex);void *storage=NULL;
+typedef struct sp_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool gate;unsigned entered;void *nested;bool nested_entered,nested_ok;} sp_parent;
+static void *sp_allocate(void *context,size_t bytes) {sp_parent *parent=context;sync_mutex_lock(&parent->mutex);void *storage=NULL;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
-    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
-    cmeta_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=sp_nested_query(nested);return status==STL_OK?storage:NULL;}
-static void sp_deallocate(void *context,void *storage,size_t bytes) {sp_parent *parent=context;cmeta_mutex_lock(&parent->mutex);
-    allocation_probe_deallocate(&parent->memory,storage,bytes);cmeta_mutex_unlock(&parent->mutex);}
+    sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=sp_nested_query(nested);return status==STL_OK?storage:NULL;}
+static void sp_deallocate(void *context,void *storage,size_t bytes) {sp_parent *parent=context;sync_mutex_lock(&parent->mutex);
+    allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
 static hb_face_allocator_t sp_allocator(sp_parent *parent) {return (hb_face_allocator_t){parent,sp_allocate,sp_deallocate};}
 typedef struct sp_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;hb_shape_plan_t *plan;hb_buffer_t *buffer;unsigned profile;hb_segment_properties_t properties;} sp_graph;
 static void sp_destroy(sp_graph *graph) {hb_shape_plan_destroy(graph->plan);hb_buffer_destroy(graph->buffer);hb_font_destroy(graph->font);hb_face_destroy(graph->face);hb_blob_destroy(graph->source);*graph=(sp_graph){0};}
@@ -40,7 +40,7 @@ typedef struct sp_nested {unsigned profile,refusal;sp_parent *parent;} sp_nested
 static bool sp_nested_query(void *context) {sp_nested *nested=context;sp_graph graph={0};bool ok=sp_create(&graph,nested->profile,nested->parent,nested->parent);
     if(ok && nested->refusal!=0u){nested->parent->memory.fail_at=nested->parent->memory.calls+1u;nested->parent->memory.failure=nested->refusal==1u?STL_OUT_OF_MEMORY:STL_CAPACITY_EXCEEDED;}
     if(ok)ok=sp_plan(&graph,false);sp_destroy(&graph);return ok;}
-typedef struct sp_worker {sp_graph *graph;hb_shape_plan_t *plan;cmeta_thread_t thread;bool success,release;} sp_worker;
+typedef struct sp_worker {sp_graph *graph;hb_shape_plan_t *plan;sync_thread_t thread;bool success,release;} sp_worker;
 static void sp_run(void *context) {sp_worker *worker=context;sp_graph *graph=worker->graph;
     if(worker->release){worker->success=sp_validate(graph);sp_destroy(graph);return;}const char *shapers[]={"ot",NULL};
     worker->plan=hb_shape_plan_create_cached(graph->face,&graph->properties,NULL,0u,shapers);worker->success=worker->plan!=hb_shape_plan_get_empty() && hb_face_allocation_successful(graph->face);}
@@ -48,10 +48,10 @@ static void sp_run(void *context) {sp_worker *worker=context;sp_graph *graph=wor
 suite("selected script-specific plan data owners") {
     static sp_parent parents[2];static sp_graph graph;static sp_worker workers[4];
     before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(sp_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};
-        cmeta_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){cmeta_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);cmeta_mutex_unlock(&parents[i].mutex);}
-        for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}hb_shape_plan_destroy(workers[i].plan);workers[i].plan=NULL;}
-        sp_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);cmeta_mutex_destroy(&parents[i].mutex);}}
+        sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+        for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_shape_plan_destroy(workers[i].plan);workers[i].plan=NULL;}
+        sp_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     for(unsigned profile=0u;profile<TEST_SCRIPT_PROFILES;++profile){
     for(unsigned cached=0u;cached<2u;++cached){
     it("shapes actual script codepoints and reuses warm owned data profile=%u cached=%u",profile,cached) {
@@ -102,15 +102,15 @@ suite("selected script-specific plan data owners") {
     for(unsigned refusal=0u;refusal<2u;++refusal){
     it("releases racing script candidates and fences published failure profile=%u refusal=%u",profile,refusal) {
         check_true(sp_create(&graph,profile,&parents[0],&parents[1]));parents[0].gate=true;if(refusal!=0u)parents[0].memory.fail_at=parents[0].memory.calls+1u;
-        for(unsigned i=0u;i<4u;++i){workers[i]=(sp_worker){.graph=&graph};check_equal(cmeta_thread_create(&workers[i].thread,sp_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(sp_worker){.graph=&graph};check_equal(sync_thread_create(&workers[i].thread,sp_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
         check_equal(parents[0].entered,4u);check_equal(hb_face_allocation_successful(graph.face)!=0,refusal==0u);if(refusal==0u)for(unsigned i=1u;i<4u;++i)check_equal((void *)workers[i].plan,(void *)workers[0].plan);
         size_t calls=parents[0].memory.calls;check_equal(sp_plan(&graph,true),refusal==0u);check_equal(parents[0].memory.calls,calls);
     }
     }
     it("releases final script data on another thread after Face retirement profile=%u",profile) {
         check_true(sp_create(&graph,profile,&parents[0],&parents[1]));check_true(sp_plan(&graph,false));hb_font_destroy(graph.font);graph.font=NULL;hb_face_destroy(graph.face);graph.face=NULL;
-        workers[0]=(sp_worker){.graph=&graph,.release=true};check_equal(cmeta_thread_create(&workers[0].thread,sp_run,&workers[0]),SALTS_OK);check_equal(cmeta_thread_join(&workers[0].thread),SALTS_OK);cmeta_thread_destroy(&workers[0].thread);
+        workers[0]=(sp_worker){.graph=&graph,.release=true};check_equal(sync_thread_create(&workers[0].thread,sp_run,&workers[0]),SALTS_OK);check_equal(sync_thread_join(&workers[0].thread),SALTS_OK);sync_thread_destroy(&workers[0].thread);
         check_true(workers[0].success);check_equal(parents[0].memory.used,(size_t)0u);
     }
     it("keeps independent standard script construction and release profile=%u",profile) {

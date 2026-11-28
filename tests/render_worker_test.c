@@ -155,8 +155,8 @@ suite("portable render worker lifecycle") {
             .thread_exit = work_leave, .frame_status = work_status, .resize = work_resize,
             .next_frame_delay = work_delay};
         check_equal(gty_render_pipeline_init(gty_heap_allocator(), &f.pipeline, &f.renderer, 2u, 3u), GTY_OK);
-        f.port = gty_render_worker_backend_bind(&f, &work_port_vtable);
-        f.stop = gty_render_stop_backend_bind(&f, &stop_port_vtable);
+        f.port = work_port_as_gty_render_worker_backend(&f);
+        f.stop = stop_port_as_gty_render_stop_backend(&f);
         f.layout = (gty_render_layout){.cols = 3u, .rows = 2u, .count = 1u};
         f.layout.panes[0] = (gty_render_pane){&f.source, 0u, 0u, 3u, 2u};
         f.request = (gty_render_worker_change){

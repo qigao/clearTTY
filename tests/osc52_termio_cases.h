@@ -1,4 +1,4 @@
-#include <fmt.h>
+#include <core/fmt.h>
 /* Included after the real native implementation. Workers are stopped/joined
  * before fault injection; only the fixture's sole controller then drives the
  * installed parser sink, FIFO and GUI port. Real worker/ConPTY coverage lives
@@ -34,7 +34,7 @@ suite("native ConPTY OSC52 exchange") {
     static tstr command;
     static osc52_io_probe p;
     static gty_clipboard_port port;
-    before_each() { p = (osc52_io_probe){.value="sentinel"}; port = gty_clipboard_port_bind(&p,&osc52_io_vtable); }
+    before_each() { p = (osc52_io_probe){.value="sentinel"}; port = osc52_io_as_gty_clipboard_port(&p); }
     after_each() { gty_termio_destroy(io); io = NULL; tstr_free(command); command = NULL; tstr_free(p.written); p.written = NULL; }
     it("never logs clipboard query bytes when a real child's expected reply mismatches") {
         p.value = "PRIVATE-CLIPBOARD-DATA";
@@ -105,7 +105,7 @@ suite("native bounded OSC52 ownership") {
     static gty_owned_bytes frame;
     before_each() {
         memory = (allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
-        p = (osc52_io_probe){.value="中文\r\n"}; port = gty_clipboard_port_bind(&p,&osc52_io_vtable);
+        p = (osc52_io_probe){.value="中文\r\n"}; port = osc52_io_as_gty_clipboard_port(&p);
         check_equal(gty_termio_create_with_history(allocation_probe_allocator(&memory),8u,3u,
             vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\""),4u,&io),GTY_OK);
         check_equal(gty_termio_stop(io),GTY_OK);

@@ -1,19 +1,19 @@
 #define ALLOCATION_TEST_BLOCKS 2048
 #include "cff_blend_owner_font_fixture.h"
 #include "allocation_fixture.h"
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 typedef struct cb_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;hb_draw_funcs_t *draw;hb_shape_plan_t *plan;hb_buffer_t *buffer;unsigned regions,mode;} cb_graph;
-typedef struct cb_parent {allocation_probe memory;cmeta_mutex_t mutex;cmeta_cond_t condition;bool gate,refuse;unsigned entered;void *nested;bool nested_entered,nested_ok;} cb_parent;
+typedef struct cb_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool gate,refuse;unsigned entered;void *nested;bool nested_entered,nested_ok;} cb_parent;
 static bool cb_nested_query(void *context);
-static void *cb_allocate(void *context,size_t bytes) {cb_parent *parent=context;void *storage=NULL;cmeta_mutex_lock(&parent->mutex);
+static void *cb_allocate(void *context,size_t bytes) {cb_parent *parent=context;void *storage=NULL;sync_mutex_lock(&parent->mutex);
     if(parent->gate && parent->entered==0u && parent->refuse)parent->memory.fail_at=parent->memory.calls+1u;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
-    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
-    cmeta_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=cb_nested_query(nested);return status==STL_OK?storage:NULL;}
-static void cb_deallocate(void *context,void *storage,size_t bytes) {cb_parent *parent=context;cmeta_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);cmeta_mutex_unlock(&parent->mutex);}
+    sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=cb_nested_query(nested);return status==STL_OK?storage:NULL;}
+static void cb_deallocate(void *context,void *storage,size_t bytes) {cb_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
 static hb_face_allocator_t cb_allocator(cb_parent *parent) {return (hb_face_allocator_t){parent,cb_allocate,cb_deallocate};}
 typedef struct cb_trace {unsigned points;float xmax,ymax;} cb_trace;
 static void cb_point(hb_draw_funcs_t *draw,void *data,hb_draw_state_t *state,float x,float y,void *context) {(void)draw;(void)state;(void)context;cb_trace *trace=data;++trace->points;if(x>trace->xmax)trace->xmax=x;if(y>trace->ymax)trace->ymax=y;}
@@ -46,15 +46,15 @@ typedef struct cb_nested {unsigned regions,refusal;cb_parent *parent;} cb_nested
 static bool cb_nested_query(void *context) {cb_nested *nested=context;cb_graph graph={0};bool ok=cb_create(&graph,nested->regions,2u,nested->parent,nested->parent);
     if(ok && nested->refusal!=0u){nested->parent->memory.fail_at=nested->parent->memory.calls+1u;nested->parent->memory.failure=nested->refusal==1u?STL_OUT_OF_MEMORY:STL_CAPACITY_EXCEEDED;}
     if(ok)ok=cb_query(&graph,CB_EXTENTS);cb_destroy(&graph);return ok;}
-typedef struct cb_worker {cb_graph *graph;cmeta_thread_t thread;bool release,success;} cb_worker;
+typedef struct cb_worker {cb_graph *graph;sync_thread_t thread;bool release,success;} cb_worker;
 static void cb_run(void *context) {cb_worker *worker=context;if(worker->release){cb_destroy(worker->graph);worker->success=true;}else {worker->success=true;for(unsigned i=0u;i<8u && worker->success;++i)worker->success=cb_query(worker->graph,CB_EXTENTS);}}
 
 suite("selected CFF2 blend scalar cache and payload owners") {
     static cb_graph graph;static hb_font_t *alternate;static cb_parent parents[2];static cb_worker workers[4];const unsigned regions[]={0u,1u,17u};
-    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(cb_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};cmeta_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){cmeta_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);cmeta_mutex_unlock(&parents[i].mutex);}
-        for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}hb_font_destroy(alternate);alternate=NULL;cb_destroy(&graph);
-        for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);cmeta_mutex_destroy(&parents[i].mutex);}}
+    before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(cb_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+        for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_font_destroy(alternate);alternate=NULL;cb_destroy(&graph);
+        for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     for(unsigned ri=0u;ri<3u;++ri){for(unsigned mode=0u;mode<4u;++mode){for(unsigned operation=0u;operation<CB_OPERATIONS;++operation){
     it("preserves actual blended extents drawing and marks with zero and varied coordinates regions=%u mode=%u operation=%u",regions[ri],mode,operation) {
         check_true(cb_create(&graph,regions[ri],mode,&parents[0],&parents[1]));size_t before=parents[0].memory.calls,font_calls=parents[1].memory.calls;
@@ -88,13 +88,13 @@ suite("selected CFF2 blend scalar cache and payload owners") {
     for(unsigned refusal=0u;refusal<2u;++refusal){
     it("releases four forced blend leases and failed candidates regions=%u refusal=%u",regions[ri],refusal) {check_true(cb_create(&graph,regions[ri],2u,&parents[0],&parents[1]));check_true(cb_query(&graph,CB_EXTENTS));size_t retained=parents[0].memory.used;cb_destroy(&graph);
         parents[0].memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};parents[1].memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};check_true(cb_create(&graph,regions[ri],2u,&parents[0],&parents[1]));parents[0].gate=true;parents[0].refuse=refusal!=0u;
-        for(unsigned i=0u;i<4u;++i){workers[i]=(cb_worker){.graph=&graph};check_equal(cmeta_thread_create(&workers[i].thread,cb_run,&workers[i]),SALTS_OK);}for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(cb_worker){.graph=&graph};check_equal(sync_thread_create(&workers[i].thread,cb_run,&workers[i]),SALTS_OK);}for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
         check_equal(parents[0].entered,4u);check_equal(hb_face_allocation_successful(graph.face)!=0,refusal==0u);if(refusal==0u)check_equal(parents[0].memory.used,retained);size_t calls=parents[0].memory.calls;check_equal(cb_query(&graph,CB_EXTENTS),refusal==0u);check_equal(parents[0].memory.calls,calls);
     }
     }
     for(unsigned thread=0u;thread<2u;++thread){
     it("releases retained blend storage after handles retire including off-thread regions=%u thread=%u",regions[ri],thread) {check_true(cb_create(&graph,regions[ri],2u,&parents[0],&parents[1]));check_true(cb_query(&graph,CB_EXTENTS));hb_face_destroy(graph.face);graph.face=NULL;hb_blob_destroy(graph.source);graph.source=NULL;check_true(cb_query(&graph,CB_DRAW));
-        if(thread!=0u){workers[0]=(cb_worker){.graph=&graph,.release=true};check_equal(cmeta_thread_create(&workers[0].thread,cb_run,&workers[0]),SALTS_OK);check_equal(cmeta_thread_join(&workers[0].thread),SALTS_OK);cmeta_thread_destroy(&workers[0].thread);check_true(workers[0].success);}else cb_destroy(&graph);}
+        if(thread!=0u){workers[0]=(cb_worker){.graph=&graph,.release=true};check_equal(sync_thread_create(&workers[0].thread,cb_run,&workers[0]),SALTS_OK);check_equal(sync_thread_join(&workers[0].thread),SALTS_OK);sync_thread_destroy(&workers[0].thread);check_true(workers[0].success);}else cb_destroy(&graph);}
     }
     it("preserves standard independent CFF2 blend ownership regions=%u",regions[ri]) {check_true(cb_create(&graph,regions[ri],2u,NULL,NULL));check_true(cb_query(&graph,CB_EXTENTS));check_true(cb_query(&graph,CB_DRAW));check_equal(parents[0].memory.calls,(size_t)0u);}
     for(unsigned malformed=1u;malformed<=3u;++malformed){

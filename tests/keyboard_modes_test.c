@@ -1,6 +1,6 @@
 #include <cleartty/terminal.h>
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include "allocation_fixture.h"
 #include <string.h>
 

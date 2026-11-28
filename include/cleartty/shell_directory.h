@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_SHELL_DIRECTORY_H
 #define CLEARTTY_SHELL_DIRECTORY_H
 #include <cleartty/status.h>
-#include <vstr.h>
+#include <core/vstr.h>
 #include <stdbool.h>
 #include <stdint.h>
 

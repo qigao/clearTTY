@@ -1,7 +1,7 @@
 #include <cleartty/config_source.h>
 #include "allocation_fixture.h"
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 
 typedef struct diagnostic_reader { stl_allocator allocator; const char *text; size_t calls; } diagnostic_reader;

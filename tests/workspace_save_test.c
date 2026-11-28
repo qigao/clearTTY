@@ -13,7 +13,7 @@ typedef struct save_fixture {
     unsigned prepares, commits, releases, validations, events[3], event_count;
     bool active, destroy_source, publish_on_error;
     gty_status prepare_status, commit_status;
-    cmeta_fs_replace_state_t acknowledgement;
+    fs_replace_state_t acknowledgement;
 } save_fixture;
 
 static gty_status save_prepare(void *self, const gty_workspace_write *request) {
@@ -43,7 +43,7 @@ static gty_status save_prepare(void *self, const gty_workspace_write *request) {
     f->active = true;
     return GTY_OK;
 }
-static gty_status save_commit(void *self, cmeta_fs_replace_state_t *out_state) {
+static gty_status save_commit(void *self, fs_replace_state_t *out_state) {
     save_fixture *f = self;
     check_null(f->output->bytes.data); check_true(f->active);
     if (f->allocations != NULL) check_equal(f->allocations->used, f->path_bytes);
@@ -90,7 +90,7 @@ suite("portable workspace Save controller") {
         check_equal(gty_keybind_table_init(&source.keys, &key, 1u), GTY_OK);
         save_reset(&f, &source, &output);
         provider = gty_workspace_source_bind(&source, &fixture_source_vtable);
-        writer = gty_workspace_writer_bind(&f, &save_writer_vtable);
+        writer = save_writer_as_gty_workspace_writer(&f);
     }
     after_each() {
         check_false(f.active); check_null(f.metadata); check_null(f.staged); check_null(f.prepared_path);
@@ -206,7 +206,7 @@ suite("portable workspace Save controller") {
         }
     }
     it("fails inconsistent successful commit acknowledgements after exactly one release") {
-        const cmeta_fs_replace_state_t bad[] = {SALTS_FS_REPLACE_NOT_PUBLISHED, SALTS_FS_REPLACE_DURABILITY_UNKNOWN};
+        const fs_replace_state_t bad[] = {SALTS_FS_REPLACE_NOT_PUBLISHED, SALTS_FS_REPLACE_DURABILITY_UNKNOWN};
         for (unsigned i = 0u; i < sizeof(bad)/sizeof(*bad); ++i) {
             save_reset(&f, &source, &output); f.acknowledgement = bad[i];
             check_equal(gty_workspace_save(gty_heap_allocator(), provider, writer, vstr_from_cstr("workspace.ctty"), 16u, &output), GTY_INVALID_DATA);

@@ -147,7 +147,7 @@ static DWORD WINAPI gty_render_thread_main(void *context) {
     gty_render_thread *thread = context;
     (void)gty_render_worker_run(&thread->worker, &thread->pipeline, &thread->scene,
         thread->requests.layout ? &thread->next_change.layout : NULL, thread->clear_rgba,
-        gty_render_worker_backend_bind(thread, &gty_render_native_worker_vtable));
+        gty_render_native_worker_as_gty_render_worker_backend(thread));
     if (!thread->worker.started) abort(); /* Native construction must admit a complete drive. */
     return 0u;
 }
@@ -185,7 +185,7 @@ static gty_status gty_render_thread_create_impl(stl_allocator allocator, gty_ter
     if (status != GTY_OK) return status;
     thread = storage; thread->allocator = allocator;
     status = gty_render_scene_init(allocator, &thread->scene,
-        gty_render_source_backend_bind(thread, &gty_render_io_vtable), termio);
+        gty_render_io_as_gty_render_source_backend(thread), termio);
     if (status != GTY_OK) goto cleanup;
     thread->requests.source = termio;
     if (layout != NULL) {
@@ -313,7 +313,7 @@ static gty_status gty_render_thread_change(gty_render_thread *thread,
     if (backend != NULL) change.backend = *backend;
     if (theme != NULL) change.theme = *theme;
     return gty_render_request_execute(&thread->requests,
-        gty_render_request_backend_bind(thread, &gty_render_native_request_vtable),
+        gty_render_native_request_as_gty_render_request_backend(thread),
         &thread->pipeline.backend, &change, out_after_frame);
 }
 
@@ -385,16 +385,14 @@ CMETA_IMPLEMENTS(gty_render_redraw_backend, gty_render_native_redraw_request, 0u
 gty_status gty_render_thread_request_frame(gty_render_thread *thread,
                                            uint64_t *out_after_frame) {
     if (thread == NULL) return GTY_INVALID_ARGUMENT;
-    return gty_render_redraw_request(gty_render_redraw_backend_bind(thread,
-        &gty_render_native_redraw_request_vtable), out_after_frame);
+    return gty_render_redraw_request(gty_render_native_redraw_request_as_gty_render_redraw_backend(thread), out_after_frame);
 }
 
 gty_status gty_render_thread_wait_presented(gty_render_thread *thread,
                                             uint64_t after_frame,
                                             uint32_t timeout_ms) {
     if (thread == NULL || thread->presented_event == NULL) return GTY_INVALID_ARGUMENT;
-    return gty_render_barrier_wait(gty_render_barrier_backend_bind(thread,
-        &gty_render_native_barrier_vtable), after_frame, timeout_ms);
+    return gty_render_barrier_wait(gty_render_native_barrier_as_gty_render_barrier_backend(thread), after_frame, timeout_ms);
 }
 
 gty_status gty_render_thread_last_status(gty_render_thread *thread) {
@@ -451,7 +449,7 @@ CMETA_IMPLEMENTS(gty_render_stop_backend, gty_render_native_stop, 0u,
 static gty_status gty_render_thread_stop_impl(gty_render_thread *thread, gty_termio *candidate) {
     if (thread == NULL) return GTY_INVALID_ARGUMENT;
     gty_render_native_stop_context context = {thread, candidate};
-    return gty_render_worker_stop(gty_render_stop_backend_bind(&context, &gty_render_native_stop_vtable));
+    return gty_render_worker_stop(gty_render_native_stop_as_gty_render_stop_backend(&context));
 }
 
 gty_status gty_render_thread_stop(gty_render_thread *thread) {

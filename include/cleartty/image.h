@@ -5,8 +5,8 @@
 #include <cleartty/owned_bytes.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <vstr.h>
-#include <tstr.h>
+#include <core/vstr.h>
+#include <core/tstr.h>
 
 /* Immutable, independently retained straight-alpha sRGB RGBA8 pixels.
  * No font or GL ownership. Store limits include both terminal screen banks.

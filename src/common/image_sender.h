@@ -2,7 +2,7 @@
 #define CLEARTTY_IMAGE_SENDER_H
 #include <cleartty/allocation.h>
 #include <cleartty/status.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 typedef gty_status (*gty_image_write_fn)(void *context, vstr bytes);
 /* Synchronous PNG/JPEG -> straight RGBA Kitty transmission. Input/context borrow

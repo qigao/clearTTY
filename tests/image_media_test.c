@@ -4,8 +4,8 @@
 #include <tinytest.h>
 #include "raster_png_fixture.h"
 #include "allocation_fixture.h"
-#include <base64_utils.h>
-#include <fmt.h>
+#include <core/base64.h>
+#include <core/fmt.h>
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>

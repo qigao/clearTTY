@@ -1,5 +1,5 @@
 #include "svg_private.h"
-#include <fmt.h>
+#include <core/fmt.h>
 #include <zlib.h>
 #include <stdlib.h>
 #include <string.h>

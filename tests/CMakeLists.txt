@@ -24,70 +24,70 @@ endfunction()
 add_subdirectory(fuzz)
 find_package(harfbuzz CONFIG REQUIRED)
 cleartty_add_test(cleartty_hb_buffer_allocator_test hb_buffer_allocator_test.c)
-target_link_libraries(cleartty_hb_buffer_allocator_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_buffer_allocator_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 cleartty_add_test(cleartty_hb_blob_allocator_test hb_blob_allocator_test.c)
-target_link_libraries(cleartty_hb_blob_allocator_test PRIVATE ClearTTY::Common Salts::Concurrency Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_blob_allocator_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 cleartty_add_test(cleartty_hb_face_allocator_test hb_face_allocator_test.c)
-target_link_libraries(cleartty_hb_face_allocator_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_face_allocator_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_face_allocator_test PROPERTIES TIMEOUT 30)
 cleartty_add_test(cleartty_hb_font_plan_allocator_test hb_font_plan_allocator_test.c)
 target_link_libraries(cleartty_hb_font_plan_allocator_test PRIVATE ClearTTY::Common harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_font_plan_allocator_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_ot_cache_allocator_test hb_ot_cache_allocator_test.c)
-target_link_libraries(cleartty_hb_ot_cache_allocator_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_ot_cache_allocator_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_ot_cache_allocator_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_shaping_storage_allocator_test hb_shaping_storage_allocator_test.c)
-target_link_libraries(cleartty_hb_shaping_storage_allocator_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_shaping_storage_allocator_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_shaping_storage_allocator_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_unicode_owner_test hb_unicode_owner_test.c)
-target_link_libraries(cleartty_hb_unicode_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_unicode_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_unicode_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_set_owner_test hb_set_owner_test.c)
-target_link_libraries(cleartty_hb_set_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_set_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_set_owner_test PROPERTIES TIMEOUT 30)
 cleartty_add_test(cleartty_hb_lookup_owner_test hb_lookup_owner_test.c)
-target_link_libraries(cleartty_hb_lookup_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_lookup_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_lookup_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_plan_storage_test hb_plan_storage_test.c)
-target_link_libraries(cleartty_hb_plan_storage_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_plan_storage_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_plan_storage_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_script_plan_owner_test hb_script_plan_owner_test.c)
-target_link_libraries(cleartty_hb_script_plan_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_script_plan_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_script_plan_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_aat_owner_test hb_aat_owner_test.c)
-target_link_libraries(cleartty_hb_aat_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_aat_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_aat_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_arabic_owner_test hb_arabic_owner_test.c)
-target_link_libraries(cleartty_hb_arabic_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_arabic_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_arabic_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_kern_owner_test hb_kern_owner_test.c)
-target_link_libraries(cleartty_hb_kern_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_kern_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_kern_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_cff_dict_owner_test hb_cff_dict_owner_test.c)
-target_link_libraries(cleartty_hb_cff_dict_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_cff_dict_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_cff_dict_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_cff_blend_owner_test hb_cff_blend_owner_test.c)
-target_link_libraries(cleartty_hb_cff_blend_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_cff_blend_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_cff_blend_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_cmap_owner_test hb_cmap_owner_test.c)
-target_link_libraries(cleartty_hb_cmap_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_cmap_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_cmap_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_gdef_owner_test hb_gdef_owner_test.c)
-target_link_libraries(cleartty_hb_gdef_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_gdef_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_gdef_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_context_owner_test hb_context_owner_test.c)
-target_link_libraries(cleartty_hb_context_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_context_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_context_owner_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_hb_language_owner_test hb_language_owner_test.c FILTER "selected process language storage")
-target_link_libraries(cleartty_hb_language_owner_test PRIVATE ClearTTY::Common Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_hb_language_owner_test PRIVATE ClearTTY::Common Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_hb_language_owner_test PROPERTIES TIMEOUT 30)
 add_test(NAME cleartty_hb_language_standard_test COMMAND cleartty_hb_language_owner_test --filter "independent process language storage")
 set_tests_properties(cleartty_hb_language_standard_test PROPERTIES TIMEOUT 30)
 cleartty_add_test(cleartty_font_language_test font_language_test.c)
-target_link_libraries(cleartty_font_language_test PRIVATE ClearTTY::Font ClearTTY::Term ClearTTY::VT Salts::Platform harfbuzz::harfbuzz)
+target_link_libraries(cleartty_font_language_test PRIVATE ClearTTY::Font ClearTTY::Term ClearTTY::VT Salts::Core harfbuzz::harfbuzz)
 set_tests_properties(cleartty_font_language_test PROPERTIES ENVIRONMENT "HB_FONT_FUNCS=ft;HB_SHAPER_LIST=fallback" TIMEOUT 30)
 cleartty_add_test(cleartty_base64_test base64_test.c)
-target_link_libraries(cleartty_base64_test PRIVATE ClearTTY::Common Salts::Platform)
+target_link_libraries(cleartty_base64_test PRIVATE ClearTTY::Common Salts::Core)
 cleartty_add_test(cleartty_owned_bytes_test owned_bytes_test.c)
 target_link_libraries(cleartty_owned_bytes_test PRIVATE ClearTTY::Common)
 cleartty_add_test(cleartty_drop_test drop_test.c)
@@ -100,7 +100,7 @@ cleartty_add_test(cleartty_config_diagnostic_test config_diagnostic_test.c)
 target_link_libraries(cleartty_config_diagnostic_test PRIVATE ClearTTY::Control)
 
 cleartty_add_test(cleartty_gpu_budget_test gpu_budget_test.c)
-target_link_libraries(cleartty_gpu_budget_test PRIVATE ClearTTY::Common Salts::Platform)
+target_link_libraries(cleartty_gpu_budget_test PRIVATE ClearTTY::Common Salts::Core)
 
 cleartty_add_test(cleartty_vt_test vt_test.c)
 cleartty_add_test(cleartty_shell_directory_test shell_directory_test.c)
@@ -147,7 +147,7 @@ target_link_libraries(cleartty_font_svg_join_test PRIVATE ClearTTY::Font harfbuz
 cleartty_add_test(cleartty_font_svg_arcs_test font_svg_arcs_test.c)
 target_link_libraries(cleartty_font_svg_arcs_test PRIVATE ClearTTY::Font Freetype::Freetype harfbuzz::harfbuzz ZLIB::ZLIB)
 cleartty_add_test(cleartty_font_svg_region_test font_svg_region_test.c)
-target_link_libraries(cleartty_font_svg_region_test PRIVATE ClearTTY::Font Freetype::Freetype harfbuzz::harfbuzz Salts::CMeta)
+target_link_libraries(cleartty_font_svg_region_test PRIVATE ClearTTY::Font Freetype::Freetype harfbuzz::harfbuzz CMeta::CMeta)
 cleartty_add_test(cleartty_font_svg_tiles_test font_svg_tiles_test.c)
 cleartty_add_test(cleartty_font_svg_math_test font_svg_math_test.c)
 cleartty_add_test(cleartty_font_source_test font_source_test.c)
@@ -271,7 +271,7 @@ target_compile_definitions(cleartty_config_test PRIVATE
 
 cleartty_add_test(cleartty_font_test font_test.c)
 cleartty_add_test(cleartty_font_cache_test font_cache_test.c)
-target_link_libraries(cleartty_font_cache_test PRIVATE ClearTTY::Common Salts::CSTL)
+target_link_libraries(cleartty_font_cache_test PRIVATE ClearTTY::Common CMeta::CSTL)
 cleartty_add_test(cleartty_font_chain_test font_chain_test.c)
 cleartty_add_test(cleartty_font_shared_blob_test font_shared_blob_test.c)
 target_link_libraries(cleartty_font_shared_blob_test PRIVATE ClearTTY::Font harfbuzz::harfbuzz)
@@ -372,7 +372,7 @@ if(WIN32)
     "CLEARTTY_TEST_DUMP_DIR=\"${PROJECT_BINARY_DIR}/Testing/Temporary\"")
   cleartty_add_test(cleartty_font_axes_test font_axes_test.c)
   target_link_libraries(cleartty_font_axes_test PRIVATE ClearTTY::Font ClearTTY::Control
-    Freetype::Freetype harfbuzz::harfbuzz)
+ Freetype::Freetype harfbuzz::harfbuzz)
   target_compile_definitions(cleartty_font_axes_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
   set_tests_properties(cleartty_font_axes_test PROPERTIES TIMEOUT 30)
   cleartty_add_test(cleartty_font_discovery_test font_discovery_test.c)
@@ -395,7 +395,7 @@ if(WIN32)
 
   cleartty_add_test(cleartty_font_golden_test font_golden_test.c)
   target_link_libraries(cleartty_font_golden_test PRIVATE ClearTTY::Font Salts::Core Freetype::Freetype
-    ole32 windowscodecs uuid)
+ ole32 windowscodecs uuid bcrypt)
   target_compile_definitions(cleartty_font_golden_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
     "CLEARTTY_UNPATCHED_FONT_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/data/JetBrainsMonoNoNF-Regular.ttf\""
     "CLEARTTY_NERD_FONT_PATH=\"${PROJECT_SOURCE_DIR}/assets/fonts/JetBrainsMonoNerdFont-Regular.ttf\""
@@ -406,7 +406,7 @@ if(WIN32)
   set_tests_properties(cleartty_font_golden_test PROPERTIES TIMEOUT 30 LABELS golden)
   cleartty_add_test(cleartty_render_golden_test render_golden_test.c)
   target_link_libraries(cleartty_render_golden_test PRIVATE ClearTTY::Render Salts::Core
-    Freetype::Freetype harfbuzz::harfbuzz ole32 windowscodecs uuid)
+ Freetype::Freetype harfbuzz::harfbuzz ole32 windowscodecs uuid bcrypt)
   target_compile_definitions(cleartty_render_golden_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
     "CLEARTTY_RENDER_FONT=\"${CMAKE_CURRENT_SOURCE_DIR}/data/JetBrainsMonoNoNF-Regular.ttf\""
     "CLEARTTY_RENDER_GOLDEN=\"${CMAKE_CURRENT_SOURCE_DIR}/data/golden\""
@@ -562,7 +562,7 @@ if(WIN32)
   set_tests_properties(cleartty_svg_math_gpu_test PROPERTIES TIMEOUT 120 LABELS gpu)
   cleartty_add_test(cleartty_gl_golden_test gl_golden_test.c)
   target_link_libraries(cleartty_gl_golden_test PRIVATE ClearTTY::Win32Render ClearTTY::Platform
-    ole32 windowscodecs uuid opengl32)
+ ole32 windowscodecs uuid opengl32)
   target_compile_definitions(cleartty_gl_golden_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
     "CLEARTTY_GPU_FONT=\"${CMAKE_CURRENT_SOURCE_DIR}/data/JetBrainsMonoNoNF-Regular.ttf\""
     "CLEARTTY_GPU_SYMBOLS=\"${PROJECT_SOURCE_DIR}/assets/fonts/SymbolsOnly/SymbolsNerdFont-Regular.ttf\""
@@ -588,7 +588,7 @@ if(WIN32)
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
       "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
     target_link_libraries(cleartty_app_startup_test PRIVATE cleartty_app_settings ClearTTY::Win32Render
-      shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32 harfbuzz::harfbuzz)
+ shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32 harfbuzz::harfbuzz)
     target_compile_definitions(cleartty_app_startup_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00 "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\""
       "CLEARTTY_PRIMARY_FONT_PATH=\"${PROJECT_SOURCE_DIR}/assets/fonts/JetBrainsMonoNerdFont-Regular.ttf\""
@@ -661,7 +661,7 @@ if(WIN32)
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
       "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
     target_link_libraries(cleartty_app_session_test PRIVATE cleartty_app_settings ClearTTY::Win32Render
-      shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
+ shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_session_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00 "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\"")
     add_dependencies(cleartty_app_session_test cleartty_pty_child)
@@ -676,7 +676,7 @@ if(WIN32)
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
       "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
     target_link_libraries(cleartty_app_detach_test PRIVATE cleartty_app_settings ClearTTY::Win32Render
-      shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
+ shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_detach_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00 "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\""
       "CLEARTTY_PRIMARY_CONFIG_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/data/detach.ini\"")
@@ -695,7 +695,7 @@ if(WIN32)
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
       "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
     target_link_libraries(cleartty_app_profile_test PRIVATE cleartty_app_settings ClearTTY::Win32Render
-      shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
+ shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_profile_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00 "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\""
       "CLEARTTY_PROFILES_CONFIG_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/data/profiles.ini\""
@@ -711,7 +711,7 @@ if(WIN32)
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
       "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
     target_link_libraries(cleartty_app_workspace_test PRIVATE cleartty_app_settings ClearTTY::Win32Render
-      shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
+ shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_workspace_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00 "CLEARTTY_PTY_CHILD_PATH=\"$<TARGET_FILE:cleartty_pty_child>\""
       "CLEARTTY_WORKSPACE_CONFIG_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/data/profiles.ini\""
@@ -758,7 +758,7 @@ if(WIN32)
       target_link_options(cleartty_link_app_fixture PRIVATE -municode)
     endif()
     target_link_libraries(cleartty_link_app_fixture PRIVATE cleartty_app_settings ClearTTY::Win32Render
-      shell32 user32 gdi32 imm32 comdlg32 comctl32 cleartty_warnings)
+ shell32 user32 gdi32 imm32 comdlg32 comctl32 cleartty_warnings)
     target_compile_definitions(cleartty_link_app_fixture PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
       _WIN32_WINNT=0x0A00 WINVER=0x0A00)
     set_target_properties(cleartty_link_app_fixture PROPERTIES FOLDER "ClearTTY/tests")

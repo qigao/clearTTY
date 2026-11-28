@@ -134,7 +134,7 @@ suite("portable workspace restore schedule") {
                 }
             }
         }
-        restore_reset(&f, saved); target = gty_workspace_restore_target_bind(&f, &restore_target_vtable);
+        restore_reset(&f, saved); target = restore_target_as_gty_workspace_restore_target(&f);
     }
     after_each() {
         restore_close(&f); check_equal(f.freed, f.calls); f = (restore_fixture){0};

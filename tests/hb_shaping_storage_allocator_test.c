@@ -1,18 +1,18 @@
 #include "shaping_storage_font_fixture.h"
 #include "allocation_fixture.h"
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
-typedef struct ss_parent {allocation_probe memory;cmeta_mutex_t mutex;cmeta_cond_t condition;bool gate;unsigned entered;} ss_parent;
+typedef struct ss_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool gate;unsigned entered;} ss_parent;
 static void *ss_allocate(void *context,size_t bytes) {
-    ss_parent *parent=context;cmeta_mutex_lock(&parent->mutex);void *storage=NULL;
+    ss_parent *parent=context;sync_mutex_lock(&parent->mutex);void *storage=NULL;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
-    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}
-        while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
-    cmeta_mutex_unlock(&parent->mutex);return status==STL_OK?storage:NULL;
+    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}
+        while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
+    sync_mutex_unlock(&parent->mutex);return status==STL_OK?storage:NULL;
 }
 static void ss_deallocate(void *context,void *storage,size_t bytes) {
-    ss_parent *parent=context;cmeta_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);cmeta_mutex_unlock(&parent->mutex);
+    ss_parent *parent=context;sync_mutex_lock(&parent->mutex);allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);
 }
 static hb_face_allocator_t ss_allocator(ss_parent *parent) {return (hb_face_allocator_t){parent,ss_allocate,ss_deallocate};}
 typedef struct ss_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;int external[2];} ss_graph;
@@ -60,7 +60,7 @@ static bool ss_shape(ss_graph *graph,int offset) {
         result=count==1u && info[0].codepoint==3u && position[0].x_advance==scale/2 && position[0].x_offset==offset;}
     hb_buffer_destroy(buffer);return result;
 }
-typedef struct ss_worker {ss_graph *graph;int offset,coordinate;bool success,normalize;cmeta_thread_t thread;} ss_worker;
+typedef struct ss_worker {ss_graph *graph;int offset,coordinate;bool success,normalize;sync_thread_t thread;} ss_worker;
 static void ss_run(void *context) {ss_worker *worker=context;worker->success=true;
     for(unsigned i=0u;i<16u;++i){if(worker->normalize){const float design[]={650.f,150.f};int values[]={123,456};
             hb_ot_var_normalize_coords(worker->graph->face,2u,design,values);
@@ -71,13 +71,13 @@ suite("selected shaping and avar working storage") {
     static ss_parent parents[2];static ss_graph graph;static ss_worker workers[4];
     const unsigned counts[]={0u,1u,17u};
     before_each() {for(unsigned i=0u;i<2u;++i){parents[i]=(ss_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};
-        cmeta_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+        sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
     after_each() {
-        for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){cmeta_mutex_lock(&parents[i].mutex);parents[i].gate=false;
-            if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);cmeta_mutex_unlock(&parents[i].mutex);}
-        for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}
+        for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;
+            if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+        for(unsigned i=0u;i<4u;++i)if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
         ss_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);
-            cmeta_cond_destroy(&parents[i].condition);cmeta_mutex_destroy(&parents[i].mutex);}
+            sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}
     }
     for(unsigned profile=0u;profile<3u;++profile){for(unsigned api=0u;api<SS_APIS;++api){
     it("maps the authored avar2 two-axis coordinates profile=%u api=%u",profile,api) {
@@ -182,8 +182,8 @@ suite("selected shaping and avar working storage") {
         check_true(ss_create(&graph,counts[profile],true,&parents[0],&parents[1]));size_t retained=parents[0].memory.used;
         parents[0].gate=true;parents[0].entered=0u;
         for(unsigned i=0u;i<4u;++i){workers[i]=(ss_worker){.graph=&graph,.normalize=true,.coordinate=counts[profile]!=0u?12288:8192};
-            check_equal(cmeta_thread_create(&workers[i].thread,ss_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
+            check_equal(sync_thread_create(&workers[i].thread,ss_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
         check_equal(parents[0].entered,4u);check_equal(parents[0].memory.used,retained);
     }
     }
@@ -192,8 +192,8 @@ suite("selected shaping and avar working storage") {
         check_true(ss_create(&graph,counts[profile],false,&parents[0],&parents[1]));check_true(ss_coordinates(&graph,SS_DESIGN));check_true(ss_shape(&graph,64));
         size_t retained=parents[1].memory.used;hb_blob_destroy(graph.source);graph.source=NULL;hb_font_changed(graph.font);hb_font_make_immutable(graph.font);
         parents[1].gate=true;parents[1].entered=0u;
-        for(unsigned i=0u;i<4u;++i){workers[i]=(ss_worker){.graph=&graph,.offset=64};check_equal(cmeta_thread_create(&workers[i].thread,ss_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(ss_worker){.graph=&graph,.offset=64};check_equal(sync_thread_create(&workers[i].thread,ss_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);check_true(workers[i].success);}
         check_equal(parents[1].entered,4u);check_equal(parents[1].memory.used,retained);
     }
     it("rejects concurrent GDEF candidate pressure within the original capacity profile=%u",profile) {
@@ -201,8 +201,8 @@ suite("selected shaping and avar working storage") {
         size_t capacity=parents[1].memory.used;hb_font_changed(graph.font);hb_font_make_immutable(graph.font);
         parents[1].memory.limit=capacity;parents[1].memory.peak=parents[1].memory.used;parents[1].memory.failure=STL_CAPACITY_EXCEEDED;
         parents[1].gate=true;parents[1].entered=0u;
-        for(unsigned i=0u;i<4u;++i){workers[i]=(ss_worker){.graph=&graph,.offset=64};check_equal(cmeta_thread_create(&workers[i].thread,ss_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(ss_worker){.graph=&graph,.offset=64};check_equal(sync_thread_create(&workers[i].thread,ss_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}
         check_equal(parents[1].entered,4u);check_false(hb_font_allocation_successful(graph.font));check_less_equal(parents[1].memory.peak,capacity);
         size_t calls=parents[1].memory.calls;check_false(ss_shape(&graph,64));check_equal(parents[1].memory.calls,calls);
     }

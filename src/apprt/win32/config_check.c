@@ -4,9 +4,9 @@
 #include <cleartty/input.h>
 #include <cleartty/font_families.h>
 #include <cleartty/system_theme.h>
-#include <salts_unicode.h>
-#include <fmt.h>
-#include <tlog.h>
+#include <unicode.h>
+#include <core/fmt.h>
+#include <core/tlog.h>
 #include <windows.h>
 #include <limits.h>
 #include <wchar.h>
@@ -109,13 +109,13 @@ static gty_status check_text(vstr text, check_cluster clusters[CHECK_CLUSTERS], 
     size_t cursor = 0u,total = 0u;
     while (cursor < text.len) {
         if (total == CHECK_CLUSTERS) return GTY_CAPACITY_EXCEEDED;
-        vstr cluster; salts_unicode_status status = salts_unicode_grapheme_next(text,&cursor,&cluster);
+        vstr cluster; unicode_status status = unicode_grapheme_next(text,&cursor,&cluster);
         if (status != SALTS_UNICODE_OK) return GTY_INVALID_DATA;
         check_cluster *item = clusters+total; size_t at = 0u; item->length = 0u;
         while (at < cluster.len) {
             if (item->length == GTY_GRAPHEME_MAX_SCALARS) return GTY_CAPACITY_EXCEEDED;
-            salts_unicode_scalar scalar;
-            if (salts_unicode_utf8_next(cluster,&at,&scalar) != SALTS_UNICODE_OK ||
+            unicode_scalar scalar;
+            if (unicode_utf8_next(cluster,&at,&scalar) != SALTS_UNICODE_OK ||
                 scalar.value < 0x20u || (scalar.value >= 0x7fu && scalar.value <= 0x9fu)) return GTY_INVALID_DATA;
             item->scalars[item->length++] = scalar.value;
         }
@@ -183,9 +183,9 @@ static gty_status check_report(check_output *output,const gty_config *config,con
 int wmain(int argc, wchar_t **argv) {
     const tlog_config_t options = {.min_level=SALTS_LOG_LEVEL_ERROR,.buffer_size=262144u,.pool_size=262144u};
     tlog_t *log = tlog_create(&options); if (log == NULL) return 1;
-    const cmeta_console_sink_opts_t sink_options = {.output=stderr,.use_colors=0,.pattern="{component}: {message}"};
-    cmeta_log_sink_t *sink = cmeta_sink_console_create(&sink_options);
-    if (sink == NULL || tlog_add_sink(log,sink) != 0) { if (sink != NULL) cmeta_sink_destroy(sink); tlog_destroy(log); return 1; }
+    const console_sink_opts_t sink_options = {.output=stderr,.use_colors=0,.pattern="{component}: {message}"};
+    log_sink_t *sink = sink_console_create(&sink_options);
+    if (sink == NULL || tlog_add_sink(log,sink) != 0) { if (sink != NULL) sink_destroy(sink); tlog_destroy(log); return 1; }
     gty_status status = GTY_OK; const char *phase = "arguments";
     gty_owned_bytes path={0},text={0},keys_path={0};
     gty_win32_file keys_text = {0};

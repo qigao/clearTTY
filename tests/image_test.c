@@ -3,7 +3,7 @@
 #include <cleartty/render_state.h>
 #include <cleartty/render.h>
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <string.h>
 #include "image_quota_fixture.h"
 #define IMAGE_PH "\xf4\x8e\xbb\xae"

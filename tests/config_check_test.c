@@ -8,7 +8,7 @@
 #include "font_style_fixture.h"
 #include "allocation_fixture.h"
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <windows.h>
 #include <wchar.h>
 

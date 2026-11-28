@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_FONT_FAMILIES_H
 #define CLEARTTY_FONT_FAMILIES_H
 #include <cleartty/status.h>
-#include <vstr.h>
+#include <core/vstr.h>
 #include <stddef.h>
 
 enum { GTY_FONT_CHAIN_MAX = 8, GTY_FONT_CHAIN_ADDITIONAL_MAX = GTY_FONT_CHAIN_MAX-1 };

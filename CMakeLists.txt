@@ -16,16 +16,11 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
-if(NOT DEFINED ENV{SALTS_ROOT} OR NOT IS_DIRECTORY "$ENV{SALTS_ROOT}")
-  message(FATAL_ERROR "SALTS_ROOT must name the installed Salts SDK for this profile")
-endif()
-
-unset(Salts_DIR CACHE)
-unset(Salts_DIR)
-find_package(Salts CONFIG REQUIRED
-  PATHS "$ENV{SALTS_ROOT}"
-  NO_DEFAULT_PATH
-  NO_CMAKE_FIND_ROOT_PATH)
+# One selected split SDK graph, matching the Stun release baseline.
+find_package(SaltsBase 0.1.8 EXACT CONFIG REQUIRED
+  PATHS "$ENV{SALTS_BASE_ROOT}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+find_package(CMeta 0.1.7 EXACT CONFIG REQUIRED
+  PATHS "$ENV{CMETA_ROOT}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 
 add_library(cleartty_warnings INTERFACE)
 if(MSVC)

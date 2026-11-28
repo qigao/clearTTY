@@ -1,5 +1,5 @@
 #include <cleartty/gpu_budget.h>
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 typedef struct gpu_worker {
@@ -20,12 +20,12 @@ static void gpu_contend(void *context) {
 }
 suite("process GPU byte budget") {
     static gty_gpu_budget budget;
-    static cmeta_thread_t threads[4];
+    static sync_thread_t threads[4];
     static gpu_worker workers[4];
     before_each() { check_equal(gty_gpu_budget_init(&budget,100u),GTY_OK); }
     after_each() {
         for (size_t i = 0u; i < 4u; ++i) if (threads[i] != NULL)
-            check_equal(cmeta_thread_join(&threads[i]),SALTS_OK);
+            check_equal(sync_thread_join(&threads[i]),SALTS_OK);
         uint64_t used = 1u;
         check_equal(gty_gpu_budget_usage(&budget,&used),GTY_OK); check_equal(used,UINT64_C(0));
         check_equal(gty_gpu_budget_destroy(&budget),GTY_OK);
@@ -71,11 +71,11 @@ suite("process GPU byte budget") {
         check_equal(gty_gpu_budget_init(&budget,14u),GTY_OK);
         for (size_t i = 0u; i < 4u; ++i) {
             workers[i] = (gpu_worker){.budget=&budget};
-            check_equal(cmeta_thread_create(&threads[i],gpu_contend,&workers[i]),SALTS_OK);
+            check_equal(sync_thread_create(&threads[i],gpu_contend,&workers[i]),SALTS_OK);
         }
         uint64_t attempts = 0u, accepted = 0u;
         for (size_t i = 0u; i < 4u; ++i) {
-            check_equal(cmeta_thread_join(&threads[i]),SALTS_OK);
+            check_equal(sync_thread_join(&threads[i]),SALTS_OK);
             check_equal(workers[i].status,GTY_OK);
             attempts += workers[i].accepted+workers[i].rejected; accepted += workers[i].accepted;
         }

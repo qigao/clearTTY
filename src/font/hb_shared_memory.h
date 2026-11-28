@@ -2,7 +2,7 @@
 #define CLEARTTY_HB_SHARED_MEMORY_H
 #include "../common/allocation_internal.h"
 #include <hb.h>
-#include <salts/atomic.h>
+#include <atomic/atomic.h>
 #include <stdlib.h>
 
 SALTS_ATOMIC_TYPE(gty_hb_shared_bytes,uint64_t);

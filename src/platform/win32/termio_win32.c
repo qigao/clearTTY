@@ -9,9 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <cstl/vec_alloc.h>
-#include <ring_buffer_spsc.h>
+#include <queue/ring_buffer_spsc.h>
 #include <windows.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 /* Private valid handles: failure is an ownership invariant violation. */
 static void gty_termio_release_handle(HANDLE handle) {

@@ -1,21 +1,21 @@
 #include "plan_storage_font_fixture.h"
 #include "allocation_fixture.h"
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <tinytest.h>
 
 static bool ps_nested_query(void *context);
-typedef struct ps_parent {allocation_probe memory;cmeta_mutex_t mutex;cmeta_cond_t condition;bool gate;unsigned entered;void *nested;bool nested_entered,nested_ok;bool watch_rehash,saw_rehash_overlap;} ps_parent;
-static void *ps_allocate(void *context,size_t bytes) {ps_parent *parent=context;cmeta_mutex_lock(&parent->mutex);void *storage=NULL;
+typedef struct ps_parent {allocation_probe memory;sync_mutex_t mutex;sync_cond_t condition;bool gate;unsigned entered;void *nested;bool nested_entered,nested_ok;bool watch_rehash,saw_rehash_overlap;} ps_parent;
+static void *ps_allocate(void *context,size_t bytes) {ps_parent *parent=context;sync_mutex_lock(&parent->mutex);void *storage=NULL;
     stl_allocator allocator=allocation_probe_allocator(&parent->memory);stl_status status=allocator.allocate(allocator.context,bytes,&storage);
     /* The pinned trivial feature-index entry has three32-bit words. Observe an
      * actual admitted512-slot candidate while its256-slot predecessor is live. */
     if(parent->watch_rehash && status==STL_OK && bytes==512u*3u*sizeof(uint32_t))
         for(unsigned i=0u;i<ALLOCATION_TEST_BLOCKS;++i)if(parent->memory.blocks[i].data!=NULL && parent->memory.blocks[i].bytes==256u*3u*sizeof(uint32_t))parent->saw_rehash_overlap=true;
-    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;cmeta_cond_broadcast(&parent->condition);}while(parent->gate)cmeta_cond_wait(&parent->condition,&parent->mutex);}
+    if(parent->gate){++parent->entered;if(parent->entered==4u){parent->gate=false;sync_cond_broadcast(&parent->condition);}while(parent->gate)sync_cond_wait(&parent->condition,&parent->mutex);}
     void *nested=parent->nested!=NULL && !parent->nested_entered?parent->nested:NULL;if(nested!=NULL)parent->nested_entered=true;
-    cmeta_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ps_nested_query(nested);return status==STL_OK?storage:NULL;}
-static void ps_deallocate(void *context,void *storage,size_t bytes) {ps_parent *parent=context;cmeta_mutex_lock(&parent->mutex);
-    allocation_probe_deallocate(&parent->memory,storage,bytes);cmeta_mutex_unlock(&parent->mutex);}
+    sync_mutex_unlock(&parent->mutex);if(nested!=NULL)parent->nested_ok=ps_nested_query(nested);return status==STL_OK?storage:NULL;}
+static void ps_deallocate(void *context,void *storage,size_t bytes) {ps_parent *parent=context;sync_mutex_lock(&parent->mutex);
+    allocation_probe_deallocate(&parent->memory,storage,bytes);sync_mutex_unlock(&parent->mutex);}
 static hb_face_allocator_t ps_allocator(ps_parent *parent) {return (hb_face_allocator_t){parent,ps_allocate,ps_deallocate};}
 typedef struct ps_graph {hb_blob_t *source;hb_face_t *face;hb_font_t *font;hb_shape_plan_t *plan;hb_buffer_t *buffer;unsigned profile,extras;hb_feature_t features[132];hb_segment_properties_t properties;} ps_graph;
 static void ps_destroy(ps_graph *graph) {hb_shape_plan_destroy(graph->plan);hb_buffer_destroy(graph->buffer);hb_font_destroy(graph->font);hb_face_destroy(graph->face);hb_blob_destroy(graph->source);*graph=(ps_graph){0};}
@@ -51,7 +51,7 @@ static bool ps_shape(ps_graph *graph,unsigned count,bool enabled) {hb_buffer_cle
     if(enabled && graph->profile==TEST_LOOKUP_LIGATURE)return length==1u && info[0].codepoint==4u && positions[0].x_advance==512;
     return length==2u && info[0].codepoint==2u && info[1].codepoint==2u && positions[0].x_advance==((enabled && graph->profile!=TEST_LOOKUP_LIGATURE)?448:512) && positions[1].x_advance==512;
 }
-typedef struct ps_worker {ps_graph *graph;hb_shape_plan_t *plan;cmeta_thread_t thread;bool success,release;} ps_worker;
+typedef struct ps_worker {ps_graph *graph;hb_shape_plan_t *plan;sync_thread_t thread;bool success,release;} ps_worker;
 static void ps_run(void *context) {ps_worker *worker=context;
     if(worker->release){worker->success=ps_validate(worker->graph);ps_destroy(worker->graph);return;}
     const char *shapers[]={"ot",NULL};ps_graph *graph=worker->graph;worker->plan=hb_shape_plan_create_cached(graph->face,&graph->properties,graph->features,graph->extras,shapers);
@@ -61,10 +61,10 @@ suite("selected OT plan maps and builders") {
     static ps_parent parents[2];static ps_graph graph;static ps_worker workers[4];
     const unsigned counts[]={0u,1u,9u,64u,129u};
     before_each(){for(unsigned i=0u;i<2u;++i){parents[i]=(ps_parent){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};
-        cmeta_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);cmeta_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
-    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){cmeta_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)cmeta_cond_broadcast(&parents[i].condition);cmeta_mutex_unlock(&parents[i].mutex);}
-        for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);}hb_shape_plan_destroy(workers[i].plan);workers[i].plan=NULL;}
-        ps_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);cmeta_cond_destroy(&parents[i].condition);cmeta_mutex_destroy(&parents[i].mutex);}}
+        sync_mutex_init(&parents[i].mutex);check_not_null(parents[i].mutex);sync_cond_init(&parents[i].condition);check_not_null(parents[i].condition);}}
+    after_each(){for(unsigned i=0u;i<2u;++i)if(parents[i].mutex!=NULL){sync_mutex_lock(&parents[i].mutex);parents[i].gate=false;if(parents[i].condition!=NULL)sync_cond_broadcast(&parents[i].condition);sync_mutex_unlock(&parents[i].mutex);}
+        for(unsigned i=0u;i<4u;++i){if(workers[i].thread!=NULL){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);}hb_shape_plan_destroy(workers[i].plan);workers[i].plan=NULL;}
+        ps_destroy(&graph);for(unsigned i=0u;i<2u;++i){check_equal(parents[i].memory.used,(size_t)0u);check_equal(parents[i].memory.live,(size_t)0u);sync_cond_destroy(&parents[i].condition);sync_mutex_destroy(&parents[i].mutex);}}
     const hb_script_t scripts[]={HB_SCRIPT_ARABIC,HB_SCRIPT_KHMER,HB_SCRIPT_DEVANAGARI};
     for(unsigned script=0u;script<sizeof(scripts)/sizeof(scripts[0]);++script){for(unsigned capacity=0u;capacity<2u;++capacity){
     it("consumes each multi-pause script builder refusal script=%u capacity=%u",script,capacity) {
@@ -139,7 +139,7 @@ suite("selected OT plan maps and builders") {
     }
     it("destroys final plan arrays on another thread after Face retirement profile=%u",profile) {
         check_true(ps_create(&graph,profile,64u,false,&parents[0],&parents[1]));check_true(ps_plan(&graph,false,graph.extras));hb_font_destroy(graph.font);graph.font=NULL;hb_face_destroy(graph.face);graph.face=NULL;
-        workers[0]=(ps_worker){.graph=&graph,.release=true};check_equal(cmeta_thread_create(&workers[0].thread,ps_run,&workers[0]),SALTS_OK);check_equal(cmeta_thread_join(&workers[0].thread),SALTS_OK);cmeta_thread_destroy(&workers[0].thread);
+        workers[0]=(ps_worker){.graph=&graph,.release=true};check_equal(sync_thread_create(&workers[0].thread,ps_run,&workers[0]),SALTS_OK);check_equal(sync_thread_join(&workers[0].thread),SALTS_OK);sync_thread_destroy(&workers[0].thread);
         check_true(workers[0].success);check_equal(parents[0].memory.used,(size_t)0u);
     }
     for(unsigned refusal=0u;refusal<3u;++refusal){
@@ -152,8 +152,8 @@ suite("selected OT plan maps and builders") {
     for(unsigned refusal=0u;refusal<2u;++refusal){
     it("releases concurrent cached-plan candidates and fences failure profile=%u refusal=%u",profile,refusal) {
         check_true(ps_create(&graph,profile,64u,false,&parents[0],&parents[1]));parents[0].gate=true;if(refusal!=0u)parents[0].memory.fail_at=parents[0].memory.calls+1u;
-        for(unsigned i=0u;i<4u;++i){workers[i]=(ps_worker){.graph=&graph};check_equal(cmeta_thread_create(&workers[i].thread,ps_run,&workers[i]),SALTS_OK);}
-        for(unsigned i=0u;i<4u;++i){check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);cmeta_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
+        for(unsigned i=0u;i<4u;++i){workers[i]=(ps_worker){.graph=&graph};check_equal(sync_thread_create(&workers[i].thread,ps_run,&workers[i]),SALTS_OK);}
+        for(unsigned i=0u;i<4u;++i){check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);sync_thread_destroy(&workers[i].thread);if(refusal==0u)check_true(workers[i].success);}
         check_equal(parents[0].entered,4u);check_equal(hb_face_allocation_successful(graph.face)!=0,refusal==0u);
         if(refusal==0u)for(unsigned i=1u;i<4u;++i)check_equal((void *)workers[i].plan,(void *)workers[0].plan);
         size_t calls=parents[0].memory.calls;check_equal(ps_plan(&graph,true,graph.extras),refusal==0u);check_equal(parents[0].memory.calls,calls);

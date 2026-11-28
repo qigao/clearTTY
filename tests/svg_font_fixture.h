@@ -2,7 +2,7 @@
 #define CLEARTTY_SVG_FONT_FIXTURE_H
 #include <cmeta/compiler.h>
 #include "sbix_overlay_fixture.h"
-#include <tstr.h>
+#include <core/tstr.h>
 #include <zlib.h>
 
 /* Authored vector geometry over the existing authored5-glyph SFNT. The sbix

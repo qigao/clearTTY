@@ -1,12 +1,12 @@
 #include "../src/common/base64.h"
 #include "allocation_fixture.h"
 #include <tinytest.h>
-#include <salts/thread.h>
+#include <threads/threads.h>
 #include <string.h>
 
 typedef struct base64_thread_probe {
     allocation_probe memory;
-    cmeta_thread_t thread;
+    sync_thread_t thread;
     gty_status status;
 } base64_thread_probe;
 static void base64_thread_run(void *context) {
@@ -26,8 +26,8 @@ suite("selected Base64 payload ownership") {
     before_each() { memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}; }
     after_each() {
         for (size_t i=0u;i<8u;++i) if (workers[i].thread!=NULL) {
-            check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK);
-            cmeta_thread_destroy(&workers[i].thread);
+            check_equal(sync_thread_join(&workers[i].thread),SALTS_OK);
+            sync_thread_destroy(&workers[i].thread);
         }
         gty_base64_payload_destroy(&payload);
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
@@ -35,10 +35,10 @@ suite("selected Base64 payload ownership") {
     it("initializes one codec safely for independent concurrent allocator owners") {
         for (size_t i=0u;i<8u;++i) {
             workers[i]=(base64_thread_probe){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};
-            check_equal(cmeta_thread_create(&workers[i].thread,base64_thread_run,&workers[i]),SALTS_OK);
+            check_equal(sync_thread_create(&workers[i].thread,base64_thread_run,&workers[i]),SALTS_OK);
         }
         for (size_t i=0u;i<8u;++i) {
-            check_equal(cmeta_thread_join(&workers[i].thread),SALTS_OK); cmeta_thread_destroy(&workers[i].thread);
+            check_equal(sync_thread_join(&workers[i].thread),SALTS_OK); sync_thread_destroy(&workers[i].thread);
             check_equal(workers[i].status,GTY_OK); check_equal(workers[i].memory.calls,(size_t)32u);
             check_equal(workers[i].memory.used,(size_t)0u); check_equal(workers[i].memory.live,(size_t)0u);
         }

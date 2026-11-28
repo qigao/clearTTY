@@ -18,7 +18,7 @@ static void emoji_be32(uint8_t *out, unsigned value) {
 }
 
 suite("explicit primary color Emoji") {
-    static cmeta_fs_buf_t source;
+    static fs_buf_t source;
     static FT_Library library;
     static FT_Face face;
     static gty_font *font, *candidate;
@@ -57,7 +57,7 @@ suite("explicit primary color Emoji") {
         gty_font_destroy(candidate); gty_font_destroy(font); candidate = font = NULL;
         if (face != NULL) (void)FT_Done_Face(face); face = NULL;
         if (library != NULL) (void)FT_Done_FreeType(library); library = NULL;
-        cmeta_fs_buf_free(&source);
+        fs_buf_free(&source);
     }
     it("preserves FreeType premultiplied color pixels in the single primary atlas") {
         const uint32_t cp = 0x1f600u;

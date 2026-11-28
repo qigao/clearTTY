@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_SVG_ARCS_FIXTURE_H
 #define CLEARTTY_SVG_ARCS_FIXTURE_H
 #include "svg_font_fixture.h"
-#include <fmt.h>
+#include <core/fmt.h>
 #include <math.h>
 
 typedef struct test_svg_arcs_point { double x,y; } test_svg_arcs_point;

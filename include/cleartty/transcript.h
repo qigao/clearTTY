@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_TRANSCRIPT_H
 #define CLEARTTY_TRANSCRIPT_H
 #include <cleartty/terminal.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 enum { GTY_TRANSCRIPT_MAX_BYTES = 64 * 1024 * 1024 };
 /* Plain UTF-8 archival lines, LF-terminated; empty is valid. No other C0/C1

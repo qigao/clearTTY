@@ -2,7 +2,7 @@
 #define CLEARTTY_FONT_CHARSET_INTERNAL_H
 #include <cleartty/status.h>
 #include <cleartty/allocation.h>
-#include <vstr.h>
+#include <core/vstr.h>
 #include <stdint.h>
 #include <stdbool.h>
 /* Constructor-local unique converter owner. Zero state is Unicode identity;

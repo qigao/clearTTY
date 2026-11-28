@@ -30,9 +30,8 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <salts/atomic.h>
+#include "font_refs_internal.h"
 
-SALTS_ATOMIC_TYPE(gty_font_refs, uint32_t);
 
 typedef struct gty_font_data {
     stl_allocator allocator;

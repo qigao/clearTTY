@@ -202,7 +202,7 @@ suite("native launch profile ownership") {
         check_equal(strcmp(app.tab_set.items[2].launch.id.bytes.data,"powershell"),0);
     }
     it("reloads INI key sources and cursor timing through the acknowledged native renderer replacement") {
-        app.services.renderers = gty_app_render_factory_bind(&profile_observed_period, &profile_observed_renderers_vtable);
+        app.services.renderers = profile_observed_renderers_as_gty_app_render_factory(&profile_observed_period);
         reload_path = tstr_format(CLEARTTY_TEST_DUMP_DIR "/cleartty-key-source-{}-{}.ini", GetCurrentProcessId(), GetTickCount64()); check_not_null(reload_path);
         reload_text = tstr_format("include=\"{}\"\ninclude=\"{}/configured-keys.ini\"\n[cursor]\nblink_interval_ms=73\n", app.config_path.bytes.data, CLEARTTY_PROFILE_DIRECTORY "/data");
         check_not_null(reload_text);
