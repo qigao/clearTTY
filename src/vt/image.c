@@ -1,7 +1,7 @@
 #include "image_internal.h"
 #include "../common/allocation_internal.h"
 #include "../common/owned_bytes_internal.h"
-#include <fmt.h>
+#include <core/fmt.h>
 #include <cstl/vec_alloc.h>
 #include <stdatomic.h>
 #include <stdlib.h>
