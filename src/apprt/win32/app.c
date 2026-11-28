@@ -33,7 +33,7 @@
 #include <core/vstr.h>
 #include <core/fmt.h>
 #include <cstl/vec_alloc.h>
-#include <atomic/atomic.h>
+#include "app_cpu_counter.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -92,7 +92,6 @@ typedef struct gty_app_tab_set {
 } gty_app_tab_set;
 
 typedef struct gty_app_process gty_app_process;
-SALTS_ATOMIC_TYPE(gty_app_cpu_counter, uint64_t);
 typedef struct gty_app {
     HINSTANCE instance;
     gty_app_process *process;
