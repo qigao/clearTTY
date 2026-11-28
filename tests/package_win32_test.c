@@ -1,6 +1,6 @@
 #include "../src/platform/win32/file_win32.h"
 #include <tinytest.h>
-#include <fmt.h>
+#include <core/fmt.h>
 #include <cmeta_crypto.h>
 #include <windows.h>
 #include <dbghelp.h>

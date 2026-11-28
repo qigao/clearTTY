@@ -1,4 +1,4 @@
-#include <fmt.h>
+#include <core/fmt.h>
 /* Included after the real native implementation. Workers are stopped/joined
  * before fault injection; only the fixture's sole controller then drives the
  * installed parser sink, FIFO and GUI port. Real worker/ConPTY coverage lives

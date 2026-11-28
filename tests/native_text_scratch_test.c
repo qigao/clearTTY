@@ -2,7 +2,7 @@
 #include "allocation_fixture.h"
 #include <tinytest.h>
 #include <wchar.h>
-#include <fmt.h>
+#include <core/fmt.h>
 
 typedef struct native_text_fixture {
     allocation_probe memory;

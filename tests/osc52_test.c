@@ -1,7 +1,7 @@
 #include <cleartty/terminal.h>
 #include <tinytest.h>
-#include <base64_utils.h>
-#include <fmt.h>
+#include <core/base64.h>
+#include <core/fmt.h>
 #include <string.h>
 #include "allocation_fixture.h"
 
