@@ -34,6 +34,35 @@ suite("VT core") {
         check_equal(terminal.screen.cursor_col, (uint32_t)0u);
     }
 
+    for (unsigned split = 0u; split < 2u; ++split) {
+    for (unsigned control = 0x80u; control <= 0x9fu; ++control) {
+    it("rejects UTF-8 C1 control U+%04X before printing it, split=%u", control, split) {
+        const uint8_t bytes[] = {'A', 0xc2u, (uint8_t)control, 'B'};
+        if (split != 0u) {
+            check_equal(gty_terminal_feed(&terminal, bytes, 2u), GTY_OK);
+            check_equal(gty_terminal_feed(&terminal, bytes + 2u, sizeof(bytes) - 2u), GTY_INVALID_DATA);
+        } else {
+            check_equal(gty_terminal_feed(&terminal, bytes, sizeof(bytes)), GTY_INVALID_DATA);
+        }
+        check_equal(gty_screen_cell(&terminal.screen, 0u, 0u)->codepoint, (uint32_t)'A');
+        check_equal(gty_screen_cell(&terminal.screen, 0u, 1u)->codepoint, (uint32_t)' ');
+        check_equal(terminal.screen.cursor_row, UINT32_C(0));
+        check_equal(terminal.screen.cursor_col, UINT32_C(1));
+        check_equal(terminal.screen.row_states[0].used, UINT32_C(1));
+    }
+    }
+    }
+
+    it("keeps C0 and DEL handling and accepts text immediately above the C1 range") {
+        const char *text = "A\x7f\xc2\xa0\r\nB";
+        check_equal(gty_terminal_feed(&terminal, (const uint8_t *)text, strlen(text)), GTY_OK);
+        check_equal(gty_screen_cell(&terminal.screen, 0u, 0u)->codepoint, (uint32_t)'A');
+        check_equal(gty_screen_cell(&terminal.screen, 0u, 1u)->codepoint, UINT32_C(0xa0));
+        check_equal(gty_screen_cell(&terminal.screen, 1u, 0u)->codepoint, (uint32_t)'B');
+        check_equal(terminal.screen.cursor_row, UINT32_C(1));
+        check_equal(terminal.screen.cursor_col, UINT32_C(1));
+    }
+
     it("normalizes reversed selection endpoints and copies only selected text") {
         const char *text = "abcdef\r\nXYZ";
         gty_selection selection = {0};

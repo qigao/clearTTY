@@ -129,6 +129,54 @@ suite("bounded primary resize reflow") {
         check_true(reflow_text(&wide, "abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nY"));
     }
 
+    for (unsigned reflow = 0u; reflow < 2u; ++reflow) {
+    for (unsigned alternate = 0u; alternate < 2u; ++alternate) {
+    for (unsigned hidden = 0u; hidden < 2u; ++hidden) {
+    it("preserves current and bank-saved pending wraps at identical dimensions, reflow=%u alternate=%u hidden=%u",
+        reflow, alternate, hidden) {
+        check_equal(reflow_feed(&terminal, "abcdefgh\x1b" "7\x1b[?47h\x1b[H12345678\x1b" "7"), GTY_OK);
+        if (alternate == 0u) check_equal(reflow_feed(&terminal, "\x1b[?47l"), GTY_OK);
+        if (hidden != 0u) check_equal(reflow_feed(&terminal, "\x1b[?25l"), GTY_OK);
+        check_equal(gty_screen_init_with_history(gty_heap_allocator(), &narrow, 4u, 8u, 32u), GTY_OK);
+        check_equal(reflow != 0u ? gty_screen_copy_reflowed(&terminal.screen, &narrow) :
+            gty_screen_copy_resized(&terminal.screen, &narrow), GTY_OK);
+        check_equal(narrow.cursor_row, UINT32_C(0)); check_equal(narrow.cursor_col, UINT32_C(8));
+        check_equal(narrow.saved_cursor[0].col, UINT32_C(8));
+        check_equal(narrow.saved_cursor[1].col, UINT32_C(8));
+        check_equal(narrow.cursor_visible, hidden == 0u);
+        check_equal(narrow.alternate_active, alternate != 0u);
+        check_equal(gty_screen_put(&narrow, 'X'), GTY_OK);
+        check_equal(gty_screen_cell(&narrow, 0u, 7u)->codepoint, (uint32_t)(alternate != 0u ? '8' : 'h'));
+        check_equal(gty_screen_cell(&narrow, 1u, 0u)->codepoint, (uint32_t)'X');
+        check_equal(narrow.cursor_row, UINT32_C(1)); check_equal(narrow.cursor_col, UINT32_C(1));
+        gty_screen_restore_cursor(&narrow);
+        check_equal(gty_screen_put(&narrow, 'Y'), GTY_OK);
+        check_equal(gty_screen_cell(&narrow, 0u, 7u)->codepoint, (uint32_t)(alternate != 0u ? '8' : 'h'));
+        check_equal(gty_screen_cell(&narrow, 1u, 0u)->codepoint, (uint32_t)'Y');
+        gty_screen_buffer_mode(&narrow, 47u, alternate == 0u);
+        gty_screen_restore_cursor(&narrow);
+        check_equal(gty_screen_put(&narrow, 'Z'), GTY_OK);
+        check_equal(gty_screen_cell(&narrow, 0u, 7u)->codepoint, (uint32_t)(alternate != 0u ? 'h' : '8'));
+        check_equal(gty_screen_cell(&narrow, 1u, 0u)->codepoint, (uint32_t)'Z');
+    }
+    }
+    }
+    }
+
+    it("retains pending-wrap clipping when the clipping API changes dimensions") {
+        check_equal(reflow_feed(&terminal, "abcdefgh\x1b" "7\x1b[?47h\x1b[H12345678\x1b" "7"), GTY_OK);
+        check_equal(gty_screen_init_with_history(gty_heap_allocator(), &narrow, 2u, 8u, 32u), GTY_OK);
+        check_equal(gty_screen_copy_resized(&terminal.screen, &narrow), GTY_OK);
+        check_equal(narrow.cursor_col, UINT32_C(7));
+        check_equal(narrow.saved_cursor[0].col, UINT32_C(7));
+        check_equal(narrow.saved_cursor[1].col, UINT32_C(7));
+        check_equal(gty_screen_init_with_history(gty_heap_allocator(), &wide, 4u, 4u, 32u), GTY_OK);
+        check_equal(gty_screen_copy_resized(&terminal.screen, &wide), GTY_OK);
+        check_equal(wide.cursor_col, UINT32_C(3));
+        check_equal(wide.saved_cursor[0].col, UINT32_C(3));
+        check_equal(wide.saved_cursor[1].col, UINT32_C(3));
+    }
+
     it("moves Chinese cells and styles byte-for-byte without trimming physical rows") {
         check_equal(reflow_feed(&terminal, "\x1b[31mab\xe4\xb8\xad" "cd\r\nef\xe4\xb8\xad"
             "gh\r\nij\xe4\xb8\xad" "kl\r\nmn\xe4\xb8\xad" "op"), GTY_OK);
