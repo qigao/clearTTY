@@ -71,7 +71,7 @@ jobs:
       - name: Build the complete headless ClearTTY graph
         run: |
           set -euo pipefail
-          cmake --build --preset linux-clang-x64-ci 2>&1 | tee "$CLEARTTY_NATIVE_LOG_DIR/build.log"
+          cmake --build --preset linux-clang-x64-ci -- -k 0 2>&1 | tee "$CLEARTTY_NATIVE_LOG_DIR/build.log"
 
       - name: Run the formal portable core regressions
         run: |
