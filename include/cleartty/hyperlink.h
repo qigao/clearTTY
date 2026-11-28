@@ -2,7 +2,7 @@
 #define CLEARTTY_HYPERLINK_H
 
 #include <cleartty/screen.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 enum { GTY_LINK_MAX_BYTES = 1024, GTY_LINK_MAX_PARAMS = 256,
        GTY_LINK_MAX_SLOTS = 4095, GTY_LINK_MAX_VISIBLE_TARGETS = 64 };

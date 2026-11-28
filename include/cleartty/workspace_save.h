@@ -2,7 +2,7 @@
 #define CLEARTTY_WORKSPACE_SAVE_H
 
 #include <cleartty/workspace_capture.h>
-#include <cmeta_fs.h>
+#include <file/fs.h>
 
 /* Exact synchronous callback accepted by native checkpoint preparation. */
 typedef gty_status (*gty_workspace_previous_validator)(void *context, vstr previous);
@@ -15,7 +15,7 @@ typedef struct gty_workspace_write {
 
 #define GTY_WORKSPACE_WRITER_METHODS(X, I) \
     X(I, R1, gty_status, prepare, const gty_workspace_write *, request) \
-    X(I, R1, gty_status, commit, cmeta_fs_replace_state_t *, out_state) \
+    X(I, R1, gty_status, commit, fs_replace_state_t *, out_state) \
     X(I, V0, void, release, _)
 CMETA_INTERFACE(gty_workspace_writer, GTY_WORKSPACE_WRITER_METHODS);
 

@@ -1,6 +1,6 @@
 #include "grapheme_internal.h"
 #include "../common/allocation_internal.h"
-#include <salts_unicode.h>
+#include <unicode.h>
 #include <string.h>
 #include <assert.h>
 
@@ -206,7 +206,7 @@ gty_status gty_grapheme_extends(gty_grapheme_view existing, uint32_t scalar, boo
     if (scalar < 0x80u) { *out = false; return GTY_OK; }
     for (index = 0u; index < existing.length; ++index) length += gty_grapheme_utf8(existing.scalars[index], bytes + length);
     length += gty_grapheme_utf8(scalar, bytes + length);
-    if (salts_unicode_grapheme_next(vstr_from_buf(bytes, length), &cursor, &cluster) != SALTS_UNICODE_OK)
+    if (unicode_grapheme_next(vstr_from_buf(bytes, length), &cursor, &cluster) != SALTS_UNICODE_OK)
         return GTY_INVALID_DATA;
     *out = cursor == length;
     return GTY_OK;
@@ -225,7 +225,7 @@ uint8_t gty_grapheme_width(gty_grapheme_view text) {
             else if (cp > gty_grapheme_wide_ranges[middle].last) left = middle + 1u;
             else { width = 2u; break; }
         }
-        (void)salts_unicode_scalar_properties(cp, &properties);
+        (void)unicode_scalar_properties(cp, &properties);
         if ((properties & SALTS_UNICODE_PROPERTY_EMOJI) != 0u) emoji = true;
         if ((properties & SALTS_UNICODE_PROPERTY_EMOJI_PRESENTATION) != 0u) presentation = true;
         if (cp == 0xfe0eu) presentation = false;

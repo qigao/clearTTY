@@ -6,7 +6,7 @@
 #include <cmeta/data.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include <vstr.h>
+#include <core/vstr.h>
 #include <cleartty/config_schema.h>
 
 #define GTY_CONFIG_DECLARE(kind, section, type, member, initial, low, high, update) type member;

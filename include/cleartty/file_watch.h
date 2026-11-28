@@ -2,7 +2,7 @@
 #define CLEARTTY_FILE_WATCH_H
 #include <cleartty/allocation.h>
 #include <cleartty/status.h>
-#include <vstr.h>
+#include <core/vstr.h>
 #include <stdint.h>
 #include <stdbool.h>
 

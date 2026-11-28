@@ -6,7 +6,7 @@
 #include <cleartty/font_axes.h>
 #include <cleartty/font_families.h>
 #include <stdbool.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 typedef struct gty_font gty_font;
 enum { GTY_FONT_CHAIN_SOURCE_BYTES = 64 * 1024 * 1024 };

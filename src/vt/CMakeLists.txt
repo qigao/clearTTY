@@ -6,7 +6,7 @@ target_include_directories(cleartty_vt PUBLIC
   $<INSTALL_INTERFACE:include>)
 target_compile_features(cleartty_vt PUBLIC c_std_11)
 target_link_libraries(cleartty_vt
-  PUBLIC ClearTTY::Common Salts::Core Salts::CMeta
-  PRIVATE Salts::Unicode Salts::UriParser unofficial::tre::tre $<BUILD_INTERFACE:cleartty_warnings>)
+ PUBLIC ClearTTY::Common Salts::Core CMeta::CMeta
+ PRIVATE Salts::Unicode Salts::URI unofficial::tre::tre $<BUILD_INTERFACE:cleartty_warnings>)
 set_target_properties(cleartty_vt PROPERTIES EXPORT_NAME VT FOLDER "ClearTTY")
 

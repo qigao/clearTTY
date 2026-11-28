@@ -2,8 +2,8 @@
 #define CLEARTTY_WIN32_FILE_H
 #include <cleartty/status.h>
 #include <cleartty/allocation.h>
-#include <vstr.h>
-#include <cmeta_fs.h>
+#include <core/vstr.h>
+#include <file/fs.h>
 #include <stddef.h>
 
 /* Shared native ordinary-path admission used by publication and notification
@@ -40,7 +40,7 @@ typedef struct gty_win32_source {
 gty_status gty_win32_read_source(stl_allocator allocator, const char *path, size_t max_bytes, gty_win32_source *out);
 void gty_win32_source_destroy(gty_win32_source *source);
 typedef struct gty_win32_publication {
-    cmeta_fs_replace_state_t state;
+    fs_replace_state_t state;
     bool staging_owned; /* May remain after publication/cleanup failure. */
     uint32_t native_error; /* Zero for validation/success; failing Win32 code. */
 } gty_win32_publication;
@@ -65,7 +65,7 @@ gty_status gty_win32_replace_file(stl_allocator allocator, vstr path, vstr stagi
 typedef struct gty_win32_checkpoint gty_win32_checkpoint;
 typedef gty_status (*gty_win32_checkpoint_validator)(void *context, vstr previous);
 typedef struct gty_win32_checkpoint_result {
-    cmeta_fs_replace_state_t state;
+    fs_replace_state_t state;
     uint32_t native_error;
 } gty_win32_checkpoint_result;
 /* Local TxF-capable NTFS only. No alternate writer on unsupported filesystems.

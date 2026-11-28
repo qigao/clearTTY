@@ -221,3 +221,26 @@ native CTest gate. This is a source-level prerequisite for the current
 SDK migration, not evidence that the new SaltsBase/CMeta SDK already builds.
 The remaining native filesystem publication APIs (cmeta_fs.h), Unicode
 names and current CMeta reflection/container contracts still need migration.
+
+## M1d work-in-progress: selected released SDK graph
+
+This migration branch starts from the M1c qualified file tree; do not merge it
+before all production and test sources and build profiles have been ported and
+normal exact-head CI passes. The new CMake graph selects SaltsBase 0.1.8 and
+CMeta 0.1.7, not the historical Salts package. The restore script records real
+published release SHA256 values for Windows LLVM-MinGW x64, Linux Clang
+x64/ARM64, macOS ARM64 and Android x64/ARM64; Windows ARM64 and macOS x64
+remain absent at the selected versions. Only the Windows x64 workflow is wired
+at this stage, not a declaration that all these platforms work.
+
+The existing native workflow replaces the historical patched source build with
+curl-based immutable release restoration and provenance. The script is adapted
+from the reviewed Stun restore implementation because vcpkg-cache v0.1.9
+currently accepts ZIP/tar.xz, whereas these SDK releases use plain tar. No
+alternative SDK, fallback or compatibility header is introduced.
+
+Initial source migration replaces canonical Core/Unicode/FS headers and names
+at reviewed terminal and native call sites. Remaining header/source/fixture
+inventory, current CMeta metadata/allocator API differences and native
+platform ABI are still open. Keep old test semantics and require the full
+configured product and original 31 formal suites before the migration is ready.

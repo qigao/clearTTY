@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_PREEDIT_H
 #define CLEARTTY_PREEDIT_H
 #include <cleartty/render_state.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 enum { GTY_PREEDIT_MAX_UNITS = 256, GTY_PREEDIT_MAX_BYTES = 1024,
        GTY_PREEDIT_MAX_CELLS = GTY_PREEDIT_MAX_UNITS * 2 };

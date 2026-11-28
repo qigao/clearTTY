@@ -2,7 +2,7 @@
 #define CLEARTTY_REGEX_SNAPSHOT_H
 #include <cleartty/regex_matches.h>
 #include <cstl/allocator.h>
-#include <vstr.h>
+#include <core/vstr.h>
 
 enum { GTY_REGEX_SNAPSHOT_MAX_TEXT = 1024 * 1024,
        GTY_REGEX_SNAPSHOT_MAX_STORAGE = 64 * 1024 * 1024 };

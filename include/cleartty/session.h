@@ -10,7 +10,7 @@
 #include <cleartty/transcript.h>
 #include <cleartty/owned_bytes.h>
 #include <cmeta/interface.h>
-#include <tstr.h>
+#include <core/tstr.h>
 
 typedef struct gty_termio gty_termio;
 typedef struct gty_session gty_session;

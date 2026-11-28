@@ -3,7 +3,7 @@
 #include "../../font/legacy_internal.h"
 #include "../../font/source_internal.h"
 #include "../../font/ft_memory.h"
-#include <salts_unicode.h>
+#include <unicode.h>
 #include <windows.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -206,8 +206,8 @@ gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t 
     if (!vstr_is_valid(family) || family.len == 0u) return GTY_INVALID_ARGUMENT;
     if (family.len > 4u * (LF_FACESIZE - 1u)) return GTY_CAPACITY_EXCEEDED;
     while (cursor < family.len) {
-        salts_unicode_scalar scalar;
-        if (salts_unicode_utf8_next(family, &cursor, &scalar) != SALTS_UNICODE_OK ||
+        unicode_scalar scalar;
+        if (unicode_utf8_next(family, &cursor, &scalar) != SALTS_UNICODE_OK ||
             scalar.value < 32u || (scalar.value >= 0x7fu && scalar.value <= 0x9fu)) return GTY_INVALID_DATA;
     }
     units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, family.data, (int)family.len,

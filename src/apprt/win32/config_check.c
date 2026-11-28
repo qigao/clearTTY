@@ -4,9 +4,9 @@
 #include <cleartty/input.h>
 #include <cleartty/font_families.h>
 #include <cleartty/system_theme.h>
-#include <salts_unicode.h>
-#include <fmt.h>
-#include <tlog.h>
+#include <unicode.h>
+#include <core/fmt.h>
+#include <core/tlog.h>
 #include <windows.h>
 #include <limits.h>
 #include <wchar.h>
@@ -109,13 +109,13 @@ static gty_status check_text(vstr text, check_cluster clusters[CHECK_CLUSTERS], 
     size_t cursor = 0u,total = 0u;
     while (cursor < text.len) {
         if (total == CHECK_CLUSTERS) return GTY_CAPACITY_EXCEEDED;
-        vstr cluster; salts_unicode_status status = salts_unicode_grapheme_next(text,&cursor,&cluster);
+        vstr cluster; unicode_status status = unicode_grapheme_next(text,&cursor,&cluster);
         if (status != SALTS_UNICODE_OK) return GTY_INVALID_DATA;
         check_cluster *item = clusters+total; size_t at = 0u; item->length = 0u;
         while (at < cluster.len) {
             if (item->length == GTY_GRAPHEME_MAX_SCALARS) return GTY_CAPACITY_EXCEEDED;
-            salts_unicode_scalar scalar;
-            if (salts_unicode_utf8_next(cluster,&at,&scalar) != SALTS_UNICODE_OK ||
+            unicode_scalar scalar;
+            if (unicode_utf8_next(cluster,&at,&scalar) != SALTS_UNICODE_OK ||
                 scalar.value < 0x20u || (scalar.value >= 0x7fu && scalar.value <= 0x9fu)) return GTY_INVALID_DATA;
             item->scalars[item->length++] = scalar.value;
         }

@@ -18,9 +18,9 @@ target_compile_definitions(cleartty_transport PRIVATE
   WIN32_LEAN_AND_MEAN NOMINMAX
   _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=NTDDI_WIN10_RS5)
 target_link_libraries(cleartty_transport
-  PUBLIC ClearTTY::Common ClearTTY::Term Salts::Core Salts::CMeta
-  PRIVATE kernel32 cleartty-conpty::conpty Salts::Unicode
-    $<BUILD_INTERFACE:cleartty_warnings>)
+ PUBLIC ClearTTY::Common ClearTTY::Term Salts::Core CMeta::CMeta
+ PRIVATE kernel32 cleartty-conpty::conpty Salts::Unicode
+ $<BUILD_INTERFACE:cleartty_warnings>)
 set_target_properties(cleartty_transport PROPERTIES
   EXPORT_NAME Transport FOLDER "ClearTTY")
 
@@ -36,9 +36,9 @@ target_compile_definitions(cleartty_win32_render PRIVATE
   WIN32_LEAN_AND_MEAN NOMINMAX
   _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=NTDDI_WIN10_RS5)
 target_link_libraries(cleartty_win32_render
-  PUBLIC ClearTTY::Transport ClearTTY::Render ClearTTY::Font Salts::Core
-  PRIVATE kernel32 user32 gdi32 opengl32 glad::glad
-    $<BUILD_INTERFACE:cleartty_warnings>)
+ PUBLIC ClearTTY::Transport ClearTTY::Render ClearTTY::Font Salts::Core
+ PRIVATE kernel32 user32 gdi32 opengl32 glad::glad
+ $<BUILD_INTERFACE:cleartty_warnings>)
 set_target_properties(cleartty_win32_render PROPERTIES
   EXPORT_NAME Win32Render FOLDER "ClearTTY")
 
@@ -53,8 +53,8 @@ target_compile_definitions(cleartty_platform PRIVATE
   WIN32_LEAN_AND_MEAN NOMINMAX
   _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=NTDDI_WIN10_RS5)
 target_link_libraries(cleartty_platform
-  PUBLIC ClearTTY::Common ClearTTY::Term ClearTTY::Font Salts::Core
-  PRIVATE kernel32 advapi32 ktmw32 user32 gdi32 dwmapi shell32 ole32 uuid Freetype::Freetype Salts::Unicode
-    $<BUILD_INTERFACE:cleartty_warnings>)
+ PUBLIC ClearTTY::Common ClearTTY::Term ClearTTY::Font Salts::Core
+ PRIVATE kernel32 advapi32 ktmw32 user32 gdi32 dwmapi shell32 ole32 uuid Freetype::Freetype Salts::Unicode
+ $<BUILD_INTERFACE:cleartty_warnings>)
 set_target_properties(cleartty_platform PROPERTIES
   EXPORT_NAME Platform FOLDER "ClearTTY")

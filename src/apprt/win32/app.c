@@ -29,11 +29,11 @@
 #include <cleartty/workspace_restore.h>
 #include <cleartty/workspace_save.h>
 #include <cleartty/transcript.h>
-#include <cmeta_fs.h>
-#include <vstr.h>
-#include <fmt.h>
+#include <file/fs.h>
+#include <core/vstr.h>
+#include <core/fmt.h>
 #include <cstl/vec_alloc.h>
-#include <salts/atomic.h>
+#include <atomic/atomic.h>
 
 #include <windows.h>
 #include <windowsx.h>
@@ -5066,7 +5066,7 @@ static gty_status gty_app_checkpoint_prepare(void *self, const gty_workspace_wri
     return gty_win32_checkpoint_prepare(allocator, request->path, request->contents, request->max_bytes,
         request->validate_previous, request->validation_context, &writer->checkpoint, &writer->process->checkpoint_result);
 }
-static gty_status gty_app_checkpoint_commit(void *self, cmeta_fs_replace_state_t *out_state) {
+static gty_status gty_app_checkpoint_commit(void *self, fs_replace_state_t *out_state) {
     gty_app_checkpoint_writer *writer = self;
     gty_status status = gty_win32_checkpoint_commit(writer->checkpoint, &writer->process->checkpoint_result);
     *out_state = writer->process->checkpoint_result.state;
