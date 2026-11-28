@@ -192,8 +192,32 @@ it observes child titles, input and exit status, worker/session admission,
 registry expiry and selected allocation release. Run it in the existing
 native CTest gate; no new workflow or probe executable.
 
-The split SDK migration remains separate: the production component root still
-uses historical salts_component_context and native filesystem helpers use
-cmeta_fs.h. Current CMeta v0.1.7 and SaltsBase v0.1.8 need real API mapping,
-not target aliases. The source-level boundary change is not evidence that the
-SDK migration, POSIX PTY, gCanvas or FlexUI app has been implemented.
+The split SDK migration remains separate. Current CMeta v0.1.7 and SaltsBase
+v0.1.8 need real API mapping, not target aliases. The source-level boundary
+change is not evidence of a migrated SDK, POSIX PTY or gCanvas/FlexUI app.
+
+## M1c: remove historical dynamic Component graph from fixed linked owners
+
+The recording service has one statically known backend; the existing Win32
+application has three linked factory views and one host open/run/close owner.
+Do not port these fixed graphs to a second service runtime just to preserve
+the retiring WGL application. Bind the existing CMeta typed interfaces directly,
+without changing Session providers, application bootstrap, VT, or graphics.
+Future FlexUI application integration can use its actual host and service graph;
+this does not replace CMeta ACE in Stun or introduce a generic graph engine.
+
+The application root copies the selected allocator and linked service views,
+opens once before publishing the root, and closes exactly once even on
+partial open failure. The original error is returned. Withdraw surface
+admission before close; keep services and allocation live through callbacks.
+Reject stop during run or close; only after successful close may services
+be withdrawn and the root released. The recording service still owns one
+allocation and invalidates the borrowed service before release.
+
+Remove the historical Salts::Component link dependency from Control. Retain
+the existing owner tests, add a reentrant-close regression, and include
+control_test, app_components_test and session_test in the normal Windows
+native CTest gate. This is a source-level prerequisite for the current
+SDK migration, not evidence that the new SaltsBase/CMeta SDK already builds.
+The remaining native filesystem publication APIs (cmeta_fs.h), Unicode
+names and current CMeta reflection/container contracts still need migration.

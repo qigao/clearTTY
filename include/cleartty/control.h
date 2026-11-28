@@ -15,7 +15,7 @@ CMETA_INTERFACE(gty_render_service, GTY_RENDER_SERVICE_METHODS);
 
 typedef struct gty_control_runtime gty_control_runtime;
 
-/* One synchronous owner. Required allocator owns the fixed Component root;
+/* One synchronous owner. Required allocator owns the fixed typed service root;
  * copied context/code and borrowed backend survive stop/destroy. Config is copied.
  * Failure returns NULL and sets required out_status, preserving allocation/native
  * status and releasing partial root. No default allocator. Service views require
@@ -28,7 +28,7 @@ gty_control_runtime *gty_control_create(stl_allocator allocator,gty_recording_ba
 gty_render_service *gty_control_render_service(gty_control_runtime *runtime);
 gty_status gty_control_stop(gty_control_runtime *runtime);
 /* NULL is OK. Success stops and releases through the copied descriptor.
- * Failure keeps ownership with caller; no live graph storage is freed. */
+ * Failure keeps ownership with caller; no live service storage is freed. */
 gty_status gty_control_destroy(gty_control_runtime *runtime);
 
 #endif

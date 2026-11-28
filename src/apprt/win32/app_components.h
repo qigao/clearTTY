@@ -9,7 +9,7 @@
 
 /* Private process services. Requests borrow through create; Session backend
  * views outlive every Session they create, through all operations and close. The
- * Component graph retains the provider until all surface Sessions are closed. */
+ * process root retains the provider until all surface Sessions are closed. */
 typedef struct gty_app_font_request {
     gty_font_source sources[GTY_FONT_CHAIN_MAX];
     size_t source_count;
@@ -45,23 +45,24 @@ typedef struct gty_app_components gty_app_components;
 
 /* Single GUI controller; no live copies. Host and injected views outlive destroy.
  * NULL factories selects native providers; non-NULL must supply all three.
- * Required allocator owns one fixed zeroed root including graph arrays. Its
- * copied context/code outlive destroy, including host close and stopped graph.
+ * Required allocator owns one fixed zeroed root with the typed services. Its
+ * copied context/code outlive destroy, including host close and stopped root.
  * out initially NULL; occupied output is preserved/rejected. Failure closes
  * partial resources, returns original error and preserves output. Native process
  * must select retained storage: root exists before/after runtime activation. */
 gty_status gty_app_components_start(stl_allocator allocator,const gty_app_component_host *host,
     const gty_app_services *factories, gty_app_components **out);
 int gty_app_components_run(gty_app_components *components);
-/* Requests closure of all host-owned surfaces while the graph remains active
+/* Requests closure of all host-owned surfaces while the service root remains live
  * until run returns. A native dispatch callback fences immediately and defers
  * owner release until that callback returns; run drains it before returning.
  * Individual WM_CLOSE is handled by the process surface owner. This operation
- * never frees graph storage during a callback. */
+ * never frees root storage during a callback. */
 void gty_app_components_close_surface(gty_app_components *components);
+/* Rejects stop during a running or closing callback; the root stays live. */
 gty_status gty_app_components_stop(gty_app_components *components);
-/* Call after run returns; a running callback still borrows graph storage.
- * Terminates if stop fails; silently abandoning live graph storage is invalid. */
+/* Call after run returns; a running callback still borrows root storage.
+ * Terminates if stop fails; silently abandoning live root storage is invalid. */
 void gty_app_components_destroy(gty_app_components *components);
 
 #endif

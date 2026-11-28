@@ -7,6 +7,6 @@ target_include_directories(cleartty_control PUBLIC
   $<INSTALL_INTERFACE:include>)
 target_compile_features(cleartty_control PUBLIC c_std_11)
 target_link_libraries(cleartty_control
-  PUBLIC ClearTTY::Render Salts::CMeta Salts::Core Salts::Component Salts::CSTL
+  PUBLIC ClearTTY::Render Salts::CMeta Salts::Core Salts::CSTL
   PRIVATE ZLIB::ZLIB iniparser-static $<BUILD_INTERFACE:cleartty_warnings>)
 set_target_properties(cleartty_control PROPERTIES EXPORT_NAME Control FOLDER "ClearTTY")
