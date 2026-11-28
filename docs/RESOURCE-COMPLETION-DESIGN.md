@@ -229,9 +229,9 @@ unknown configuration limit cannot be claimed to have enforced them.
 Once admitted, the limit stays attached to the original memory owner through
 retained diagnostics and language cleanup until successful memory close.
 Ending runtime admission (`cpu_active`) does not disable byte admission for
-allocations whose owners remain live. A failed diagnostic allocation preserves
-the original operation error; it does not authorize another allocator or a
-temporary suspension of the limit.
+allocations whose owners remain live. An already-latched operation failure
+remains authoritative if subsequent error reporting cannot allocate; reporting
+failure does not authorize another allocator or suspension of the limit.
 
 After coverage and admission tests pass, expose the already planned positive
 uint64 startup-only key in the single schema. Require agreement for restored
