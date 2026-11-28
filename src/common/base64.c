@@ -1,7 +1,7 @@
 #include "base64.h"
 #include "owned_bytes_internal.h"
 #include <libbase64.h>
-#include <salts/thread.h>
+#include <threads/threads.h>
 
 static cmeta_once_t codec_once=SALTS_ONCE_INIT;
 static void codec_initialize(void) {
