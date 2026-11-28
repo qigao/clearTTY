@@ -13,7 +13,7 @@
     "libjpeg-turbo",
     {
       "name": "libiconv",
-      "version>=": "1.19"
+      "version>=": "1.19#1"
     },
     {
       "name": "cleartty-conpty",
