@@ -8,8 +8,9 @@ typedef struct process_fixture {
     allocation_probe memory;
     bool root_live;
     unsigned opens, closes, runs, creates;
-    bool fail_open, close_during_run;
-    gty_status stop_in_run;
+    bool fail_open, close_during_run, reenter_close;
+    gty_status stop_in_run, stop_in_close;
+    int run_in_close;
 } process_fixture;
 
 static gty_status fixture_font(void *self, const gty_app_font_request *request, gty_font **out) {
@@ -52,7 +53,12 @@ static void fixture_close(void *context) {
     const gty_app_font_request request = {0};
     gty_font *out = NULL;
     ++f->closes; f->root_live=f->root_live && f->memory.live==1u;
-    /* Close still borrows live factory providers, even after activate failed. */
+    /* A close callback still borrows the root and its services. */
+    if (f->reenter_close) {
+        f->stop_in_close=gty_app_components_stop(f->runtime);
+        f->run_in_close=gty_app_components_run(f->runtime);
+        gty_app_components_close_surface(f->runtime);
+    }
     if (gty_app_font_factory_create(&f->services.fonts, &request, &out) != GTY_CAPACITY_EXCEEDED)
         f->creates += 100u;
 }
@@ -67,7 +73,7 @@ static int fixture_run(void *context) {
     return 37;
 }
 
-suite("production process Component graph") {
+suite("production linked process service root") {
     static process_fixture f;
     static gty_app_component_host host;
     static gty_app_services factories;
@@ -109,7 +115,7 @@ suite("production process Component graph") {
         check_true(f.runtime==before); check_equal(f.memory.calls,calls); check_equal(f.opens,1u); check_equal(f.closes,0u);
     }
     for (unsigned fits=0u;fits<2u;++fits) {
-    it("admits the exact native graph root extent fits=%u",fits) {
+    it("admits the exact native service root extent fits=%u",fits) {
         check_equal(gty_app_components_start(allocation_probe_allocator(&f.memory),&host,&factories,&f.runtime),GTY_OK);
         size_t bytes=f.memory.used; gty_app_components_destroy(f.runtime); f.runtime=NULL;
         check_equal(f.memory.used,(size_t)0u); f.memory.limit=bytes-(fits?0u:1u);
@@ -152,7 +158,7 @@ suite("production process Component graph") {
         check_equal(f.closes, 1u);
         check_equal(f.creates, 1u);
     }
-    it("permits window closure during run without destroying borrowed graph storage") {
+    it("permits window closure during run without destroying borrowed root storage") {
         f.close_during_run = true;
         check_equal(gty_app_components_start(allocation_probe_allocator(&f.memory),&host, &factories, &f.runtime), GTY_OK);
         check_equal(gty_app_components_run(f.runtime), 37);
@@ -161,6 +167,18 @@ suite("production process Component graph") {
         check_equal(gty_app_components_run(f.runtime), 1);
         check_equal(gty_app_components_stop(f.runtime), GTY_OK);
         check_equal(f.closes, 1u);
+    }
+    it("rejects stop and run during close without releasing the borrowed root") {
+        f.reenter_close=true;
+        check_equal(gty_app_components_start(allocation_probe_allocator(&f.memory),&host,&factories,&f.runtime),GTY_OK);
+        check_equal(gty_app_components_stop(f.runtime),GTY_OK);
+        check_equal(f.stop_in_close,GTY_INVALID_STATE);
+        check_equal(f.run_in_close,1);
+        check_equal(f.closes,1u);
+        check_equal(f.creates,1u);
+        check_equal(f.memory.live,(size_t)1u);
+        check_equal(gty_app_components_stop(f.runtime),GTY_OK);
+        check_equal(f.closes,1u);
     }
     it("rejects incomplete injection without opening any native resource") {
         factories.ptys = gty_session_backend_bind(NULL, NULL);

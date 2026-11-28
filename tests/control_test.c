@@ -2,7 +2,7 @@
 #include <tinytest.h>
 #include "allocation_fixture.h"
 
-suite("component control plane") {
+suite("linked recording service control plane") {
     static gty_recording_backend recording;
     static gty_renderer_config config;
     static gty_control_runtime *runtime;
@@ -16,7 +16,7 @@ suite("component control plane") {
         check_equal(gty_control_destroy(runtime),GTY_OK); runtime=NULL;
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
-    it("resolves, starts, dispatches and stops the recording renderer") {
+    it("binds, dispatches and stops the recording renderer") {
         gty_status status;
         runtime=gty_control_create(allocation_probe_allocator(&memory),&recording,&config,&status);
         check_equal(status,GTY_OK); check_not_null(runtime);
@@ -54,7 +54,7 @@ suite("component control plane") {
         if (fits) check_equal(memory.used,bytes); else check_null(runtime);
     }
     }
-    it("requires complete explicit allocation before creating graph state") {
+    it("requires complete explicit allocation before creating service state") {
         stl_allocator invalid[]={{0},{&memory,allocation_probe_allocate,NULL},{&memory,NULL,allocation_probe_deallocate}};
         for (size_t i=0u;i<sizeof(invalid)/sizeof(*invalid);++i) {
             gty_status status=GTY_OK; runtime=gty_control_create(invalid[i],&recording,&config,&status);
@@ -70,7 +70,7 @@ suite("component control plane") {
         check_equal(gty_control_destroy(NULL),GTY_OK); check_equal(gty_control_stop(NULL),GTY_INVALID_ARGUMENT);
         check_null(gty_control_render_service(NULL)); check_equal(memory.calls,(size_t)0u);
     }
-    it("destroys an active graph after stopping its borrowed service") {
+    it("destroys an active root after stopping its borrowed service") {
         gty_status status; runtime=gty_control_create(allocation_probe_allocator(&memory),&recording,&config,&status);
         check_equal(status,GTY_OK); check_true(gty_render_service_valid(gty_control_render_service(runtime)));
         check_equal(gty_control_destroy(runtime),GTY_OK); runtime=NULL;
