@@ -37,7 +37,7 @@ gty_status gty_workspace_save(stl_allocator allocator, gty_workspace_source sour
          * encoded storage needs to stay pinned during the native commit. */
         gty_owned_bytes_destroy(&bytes);
         if (status == GTY_OK) {
-            cmeta_fs_replace_state_t state = SALTS_FS_REPLACE_NOT_PUBLISHED;
+            fs_replace_state_t state = SALTS_FS_REPLACE_NOT_PUBLISHED;
             status = gty_workspace_writer_commit(&writer, &state);
             if (status == GTY_OK && state != SALTS_FS_REPLACE_PUBLISHED_DURABLE) status = GTY_INVALID_DATA;
         }
