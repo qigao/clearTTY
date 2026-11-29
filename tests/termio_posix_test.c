@@ -1,0 +1,130 @@
+#include <cleartty/termio_posix.h>
+#include <tinytest.h>
+#include <string.h>
+
+static gty_status launch(char *mode, gty_posix_termio **out) {
+    char *argv[] = {"cleartty-posix-child", mode, "/", NULL};
+    char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
+    const gty_posix_termio_options options = {
+        .process = {80u, 24u, CLEARTTY_POSIX_PTY_CHILD, argv, envp, "/"},
+        .history_rows = 32u, .cell_width = 8u, .cell_height = 16u
+    };
+    return gty_posix_termio_launch(gty_heap_allocator(), &options, out);
+}
+
+static bool matches(const gty_render_state *state, uint32_t row, const char *text) {
+    for (uint32_t col = 0u; *text != '\0'; ++col, ++text) {
+        const gty_cell *cell = gty_render_state_cell(state, row, col);
+        if (cell == NULL || cell->codepoint != (uint32_t)(unsigned char)*text) return false;
+    }
+    return true;
+}
+
+static gty_status until_text(gty_posix_termio *io, gty_render_state *state,
+    uint32_t row, const char *text) {
+    for (unsigned turn = 0u; turn < 100u; ++turn) {
+        gty_posix_termio_tick tick;
+        gty_status status = gty_posix_termio_pump(io, 50u, &tick);
+        if (status != GTY_OK) return status;
+        size_t copied;
+        status = gty_posix_termio_sync(io, state, &copied);
+        if (status != GTY_OK) return status;
+        if (matches(state, row, text)) return GTY_OK;
+        gty_render_state_mark_clean(state);
+        if (tick.eof) return GTY_CLOSED;
+    }
+    return GTY_TIMEOUT;
+}
+
+suite("actual POSIX child through shared terminal owner") {
+    static gty_posix_termio *io;
+    static gty_render_state state;
+    before_each() {
+        io = NULL;
+        state = (gty_render_state){0};
+    }
+    after_each() {
+        gty_render_state_destroy(&state);
+        gty_posix_termio_destroy(io);
+        io = NULL;
+    }
+
+    it("runs real VT queries, resize, input, alternate bank and EOF through one parser") {
+        check_equal(launch("terminal", &io), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(until_text(io, &state, 1u, "READY"), GTY_OK);
+        check_true(matches(&state, 0u, "A"));
+        check_equal(gty_render_state_cell(&state, 0u, 0u)->foreground, UINT32_C(0x0a141eff));
+        check_equal(gty_posix_termio_resize(io, 80u, 24u), GTY_OK);
+        check_equal(gty_posix_termio_resize(io, 101u, 37u), GTY_OK);
+        gty_render_state_destroy(&state);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 37u, 101u), GTY_OK);
+        size_t copied;
+        check_equal(gty_posix_termio_sync(io, &state, &copied), GTY_OK);
+        check_true(matches(&state, 0u, "A"));
+        check_true(matches(&state, 1u, "READY"));
+        const uint8_t input[] = "xyz";
+        check_equal(gty_posix_termio_enqueue_input(io, input, sizeof(input) - 1u), GTY_OK);
+        check_equal(until_text(io, &state, 0u, "ALT"), GTY_OK);
+        const uint8_t finish = '!';
+        check_equal(gty_posix_termio_enqueue_input(io, &finish, 1u), GTY_OK);
+        bool eof = false;
+        for (unsigned turn = 0u; turn < 100u && !eof; ++turn) {
+            gty_posix_termio_tick tick;
+            check_equal(gty_posix_termio_pump(io, 50u, &tick), GTY_OK);
+            eof = tick.eof;
+        }
+        check_true(eof);
+        check_equal(gty_posix_termio_sync(io, &state, &copied), GTY_OK);
+        check_true(matches(&state, 0u, "A"));
+        check_true(matches(&state, 1u, "READY"));
+        check_true(matches(&state, 2u, "DONE"));
+        gty_posix_termio_tick tick = {.delay_ms = 99u};
+        check_equal(gty_posix_termio_pump(io, 0u, &tick), GTY_CLOSED);
+        check_equal(tick.delay_ms, 99u);
+        check_equal(gty_posix_termio_stop(io), GTY_OK);
+        uint32_t code;
+        check_equal(gty_posix_termio_poll_exit(io, &code), GTY_OK);
+        check_equal(code, 23u);
+    }
+
+    it("rejects oversized input without publishing any prefix and observes a preposted wake") {
+        check_equal(launch("hold", &io), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(until_text(io, &state, 0u, "PTY-READY"), GTY_OK);
+        const uint8_t byte = 'x';
+        check_equal(gty_posix_termio_enqueue_input(io, &byte, GTY_POSIX_TERMIO_QUEUE_BYTES),
+            GTY_CAPACITY_EXCEEDED);
+        check_equal(gty_posix_termio_wake(io), GTY_OK);
+        gty_posix_termio_tick tick;
+        check_equal(gty_posix_termio_pump(io, 4000u, &tick), GTY_OK);
+        check_true(tick.woken);
+        check_equal(tick.pending_input, (size_t)0u);
+        check_equal(tick.written_bytes, (size_t)0u);
+        check_false(tick.eof);
+        uint32_t code = 99u;
+        check_equal(gty_posix_termio_poll_exit(io, &code), GTY_TIMEOUT);
+        check_equal(code, 99u);
+        check_equal(gty_posix_termio_stop(io), GTY_OK);
+        check_equal(gty_posix_termio_stop(io), GTY_OK);
+        check_equal(gty_posix_termio_enqueue_input(io, &byte, 1u), GTY_CLOSED);
+    }
+
+    it("fences the first real parser failure without replaying the native bytes") {
+        check_equal(launch("invalid-vt", &io), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        gty_status status = GTY_OK;
+        for (unsigned turn = 0u; turn < 100u && status == GTY_OK; ++turn) {
+            gty_posix_termio_tick tick;
+            status = gty_posix_termio_pump(io, 50u, &tick);
+        }
+        check_equal(status, GTY_INVALID_DATA);
+        size_t copied = 99u;
+        check_equal(gty_posix_termio_sync(io, &state, &copied), GTY_INVALID_DATA);
+        check_equal(copied, (size_t)99u);
+        gty_posix_termio_tick tick = {.delay_ms = 99u};
+        check_equal(gty_posix_termio_pump(io, 0u, &tick), GTY_INVALID_DATA);
+        check_equal(tick.delay_ms, 99u);
+        check_equal(gty_posix_termio_stop(io), GTY_OK);
+    }
+}
