@@ -68,11 +68,11 @@ gty_status gty_posix_pty_wait(gty_posix_pty *pty, uint32_t *out_code);
 /* Close the live master and terminate/reap the initial child process group
  * while its leader PID is still owned. This is not an arbitrary descendant
  * tree guarantee (other groups/sessions can escape). Never signal a reaped
- * PID. A group-signal EPERM is a failure unless a non-consuming wait
- * confirms that the still-owned leader has already terminated. In that case
- * retire the child and preserve its natural status; no claim that other
- * group members were signalled. Close is idempotent and retains the wake
- * channel until destroy.
+ * PID. Group-signal EPERM is a failure unless native observation confirms
+ * that the exact still-owned leader is committed to exit (Darwin) or already
+ * waitable (Linux). In that case wait/reap that child once and preserve its
+ * status; no claim that other group members were signalled. No repeated signal
+ * or polling loop. Close is idempotent and retains the wake channel until destroy.
  * Destroy requires successful retirement and all wake producers joined. */
 gty_status gty_posix_pty_close(gty_posix_pty *pty);
 void gty_posix_pty_destroy(gty_posix_pty *pty);
