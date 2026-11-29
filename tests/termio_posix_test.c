@@ -40,14 +40,19 @@ static gty_status until_text(gty_posix_termio *io, gty_render_state *state,
 suite("actual POSIX child through shared terminal owner") {
     static gty_posix_termio *io;
     static gty_render_state state;
+    static bool trace_retirement;
     before_each() {
         io = NULL;
         state = (gty_render_state){0};
+        trace_retirement = false;
     }
     after_each() {
+        if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: snapshot destroy begin\n");
         gty_render_state_destroy(&state);
+        if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy begin\n");
         gty_posix_termio_destroy(io);
         io = NULL;
+        if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy complete\n");
     }
 
     it("runs real VT queries, resize, input, alternate bank and EOF through one parser") {
@@ -115,6 +120,7 @@ suite("actual POSIX child through shared terminal owner") {
 
     for (unsigned live = 1u; live <= 2u; ++live) {
     it("fences the first real parser failure without replaying the native bytes live_child=%u", (unsigned)(live == 1u)) {
+        trace_retirement = true;
         const char *mode = live == 1u ? "invalid-vt-hold" : "invalid-vt";
         fprintf(stderr, "TermIO malformed-VT mode=%s: launch\n", mode);
         /* The child mode is a read-only string borrowed during exec. */
@@ -149,10 +155,7 @@ suite("actual POSIX child through shared terminal owner") {
         status = gty_posix_termio_stop(io);
         fprintf(stderr, "TermIO malformed-VT: stop status=%d\n", (int)status);
         check_equal(status, GTY_OK);
-        fprintf(stderr, "TermIO malformed-VT: destroy begin\n");
-        gty_posix_termio_destroy(io);
-        io = NULL;
-        fprintf(stderr, "TermIO malformed-VT: destroy complete\n");
+
     }
     }
 }
