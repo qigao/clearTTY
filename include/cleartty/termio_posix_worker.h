@@ -86,11 +86,10 @@ gty_status gty_posix_termio_worker_poll(gty_posix_termio_worker *worker,
 gty_status gty_posix_termio_worker_join(gty_posix_termio_worker *worker,
     gty_status *out_execution);
 
-/* Native child observation is allowed only after verified worker join.
- * EOF/worker completion does not necessarily mean that the child has exited.
- * Wait is explicit and can block; for a natural exit wait before stop. */
-gty_status gty_posix_termio_worker_poll_exit(gty_posix_termio_worker *worker,
-    uint32_t *out_code);
+/* Use gty_termio_poll_exit (termio.h) for root-child observation while the
+ * worker runs or after completion. Poll does not reap. The explicit wait
+ * below still requires verified join and can block; for a natural exit wait
+ * before stop. EOF/worker completion need not mean root exit. */
 gty_status gty_posix_termio_worker_wait_exit(gty_posix_termio_worker *worker,
     uint32_t *out_code);
 

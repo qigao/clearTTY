@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -728,7 +729,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_worker_poll(managed, &execution), GTY_TIMEOUT);
         check_equal(execution, GTY_IO_ERROR);
         uint32_t code = 99u;
-        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_INVALID_STATE);
+        check_equal(gty_termio_poll_exit(managed, &code), GTY_TIMEOUT);
         check_equal(code, 99u);
         uint64_t sequence = 99u;
         check_equal(gty_posix_termio_worker_wait_activity(managed, UINT64_MAX, &sequence), GTY_INVALID_ARGUMENT);
@@ -779,8 +780,70 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_worker_resize(managed, 80u, 24u), GTY_CLOSED);
         check_equal(gty_posix_termio_worker_enqueue_input(managed, &finish, 1u), GTY_CLOSED);
         check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
-        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_OK);
+        check_equal(gty_termio_poll_exit(managed, &code), GTY_OK);
         check_equal(code, 23u);
+    }
+
+    for (unsigned eof_first = 0u; eof_first < 2u; ++eof_first) {
+    it("observes root exit without consuming it, independently of EOF, eof_first=%u", eof_first) {
+        check_equal(launch_worker(gty_heap_allocator(), eof_first ? "eof-before-exit" : "exit-observe", &managed), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(worker_until_text(managed, &state, 2u, "EXIT-READY"), GTY_OK);
+        char text[512];
+        size_t length;
+        check_equal(gty_termio_copy_text(managed, text, sizeof(text), &length), GTY_OK);
+        const char *marker = strstr(text, "ROOT-PID:");
+        check_not_null(marker);
+        long pid_value = 0;
+        check_equal(marker != NULL ? sscanf(marker, "ROOT-PID:%ld", &pid_value) : 0, 1);
+        const pid_t child = (pid_t)pid_value;
+        check_greater(child, (pid_t)0);
+        check_equal((long)child, pid_value);
+        if (child <= 0 || (long)child != pid_value) return;
+        uint32_t code = 99u;
+        check_equal(gty_termio_poll_exit(managed, &code), GTY_TIMEOUT);
+        check_equal(code, 99u);
+        const uint8_t finish = '!';
+        check_equal(gty_posix_termio_worker_enqueue_input(managed, &finish, 1u), GTY_OK);
+        gty_status execution;
+        if (eof_first) {
+            /* All slave FDs are closed, but the exact root is held in sigwait.
+             * EOF completion must not be reported as root exit or kill it. */
+            check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
+            check_equal(execution, GTY_OK);
+            check_equal(gty_termio_poll_exit(managed, &code), GTY_TIMEOUT);
+            check_equal(code, 99u);
+            check_equal(kill(child, SIGUSR1), 0);
+        }
+        /* Test-side non-consuming wait is a causal barrier only: never reap.
+         * The production worker owns all observation/reap transitions. */
+        siginfo_t info = {0};
+        int observed;
+        do { observed = waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT); }
+        while (observed < 0 && errno == EINTR);
+        check_equal(observed, 0);
+        check_equal(info.si_pid, child); check_equal(info.si_code, CLD_EXITED);
+        check_equal(info.si_status, 23);
+        check_equal(gty_termio_poll_exit(managed, &code), GTY_OK); check_equal(code, 23u);
+        check_equal(gty_termio_poll_exit(managed, &code), GTY_OK); check_equal(code, 23u);
+        info = (siginfo_t){0};
+        do { observed = waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT); }
+        while (observed < 0 && errno == EINTR);
+        check_equal(observed, 0); check_equal(info.si_pid, child);
+        check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
+        check_equal(execution, GTY_OK);
+        size_t copied;
+        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_true(matches(&state, 3u, "EXIT-FINAL"));
+        check_equal(gty_posix_termio_worker_wait_exit(managed, &code), GTY_OK); check_equal(code, 23u);
+        info = (siginfo_t){0};
+        do { observed = waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT); }
+        while (observed < 0 && errno == EINTR);
+        const int wait_error = errno;
+        check_equal(observed, -1); check_equal(wait_error, ECHILD);
+        check_equal(gty_termio_poll_exit(managed, &code), GTY_OK); check_equal(code, 23u);
+        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+    }
     }
 
     it("managed stop wakes and joins a real held child without discarding the final Screen") {
@@ -793,7 +856,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
         check_equal(execution, GTY_OK);
         uint32_t code = 0u;
-        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_OK);
+        check_equal(gty_termio_poll_exit(managed, &code), GTY_OK);
         check_equal(code, 128u + (uint32_t)SIGKILL);
         size_t copied;
         check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
@@ -881,7 +944,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_true(a_event.finished);
         check_equal(a_event.execution, GTY_OK);
         check_equal(a_event.sequence, a_initial);
-        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_OK);
+        check_equal(gty_termio_poll_exit(managed, &code), GTY_OK);
         check_equal(code, 128u + (uint32_t)SIGKILL);
         check_equal(gty_posix_termio_worker_wait_notification(managed, UINT32_MAX, &a_event), GTY_CLOSED);
         check_equal(poll(fds, 2u, 0), 0);
@@ -1031,10 +1094,10 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_worker_enqueue_input(managed, &byte, 1u), GTY_INVALID_DATA);
         check_equal(gty_posix_termio_worker_resize(managed, 101u, 37u), GTY_INVALID_DATA);
         uint32_t code = 99u;
-        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_TIMEOUT);
+        check_equal(gty_termio_poll_exit(managed, &code), GTY_TIMEOUT);
         check_equal(code, 99u);
         check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
-        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_OK);
+        check_equal(gty_termio_poll_exit(managed, &code), GTY_OK);
         check_equal(code, 128u + (uint32_t)SIGKILL);
         check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
         check_equal(execution, GTY_INVALID_DATA);

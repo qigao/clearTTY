@@ -198,8 +198,18 @@ suite("real Linux and macOS POSIX PTY") {
         check_equal(info.si_pid, child);
         check_equal(info.si_code, CLD_EXITED);
         check_equal(info.si_status, 24);
-        check_equal(gty_posix_pty_close(owner), GTY_OK);
         uint32_t code = 0u;
+        check_equal(gty_posix_pty_poll_exit(owner, &code), GTY_OK);
+        check_equal(code, 24u);
+        check_equal(gty_posix_pty_poll_exit(owner, &code), GTY_OK);
+        /* Poll must not reap: close still owns the original leader/group. */
+        info = (siginfo_t){0};
+        do { result = waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT); }
+        while (result < 0 && errno == EINTR);
+        check_equal(result, 0);
+        check_equal(info.si_pid, child);
+        check_equal(info.si_status, 24);
+        check_equal(gty_posix_pty_close(owner), GTY_OK);
         check_equal(gty_posix_pty_wait(owner, &code), GTY_OK);
         check_equal(code, 24u);
         check_equal(gty_posix_pty_close(owner), GTY_OK);

@@ -542,7 +542,7 @@ typedef enum worker_request_kind {
     WORKER_SELECTION_BEGIN, WORKER_SELECTION_EXTEND, WORKER_SELECTION_END,
     WORKER_SELECTION_CLEAR, WORKER_SELECTION_GET, WORKER_SELECTION_COPY,
     WORKER_FIND, WORKER_SHELL_ACTION, WORKER_BROWSE, WORKER_REGEX_CAPTURE, WORKER_REGEX_CURRENT,
-    WORKER_PREEDIT, WORKER_IME_CURSOR
+    WORKER_PREEDIT, WORKER_IME_CURSOR, WORKER_POLL_EXIT
 } worker_request_kind;
 typedef struct worker_request {
     worker_request_kind kind;
@@ -587,6 +587,7 @@ typedef struct worker_request {
     vstr preedit_text;
     const uint8_t *attributes;
     size_t units, caret;
+    uint32_t *exit_code;
     gty_status status;
 } worker_request;
 
@@ -698,6 +699,10 @@ static gty_status copy_transcript_owner(const gty_screen *screen, stl_allocator 
 /* Sole terminal owner, also after verified native join. These are actual
  * shared Screen operations, not cached GUI values or optional stubs. */
 static gty_status execute_worker_request(gty_posix_termio *io, worker_request *request) {
+    /* Root exit observation belongs to lifecycle, not the terminal-data
+     * error fence. It never consumes output or retires the group. */
+    if (request->kind == WORKER_POLL_EXIT)
+        return gty_posix_termio_poll_exit(io, request->exit_code);
     if (io->failure != GTY_OK) return io->failure;
     gty_screen *screen = &io->terminal.screen;
     switch (request->kind) {
@@ -812,6 +817,8 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
             request->attributes, request->units, request->caret);
     case WORKER_IME_CURSOR:
         return gty_preedit_owner_cursor(io->preedit, screen, &request->row, &request->col);
+    case WORKER_POLL_EXIT:
+        abort(); /* Dispatched before the terminal-data error fence. */
     }
     abort();
 }
@@ -1339,12 +1346,10 @@ gty_render_source_backend gty_posix_render_source_backend(void *context) {
     return gty_posix_source_as_gty_render_source_backend(context);
 }
 
-gty_status gty_posix_termio_worker_poll_exit(gty_posix_termio_worker *worker,
-    uint32_t *out_code) {
-    if (worker == NULL || out_code == NULL) return GTY_INVALID_ARGUMENT;
-    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
-    if (!worker->joined) return GTY_INVALID_STATE;
-    return gty_posix_termio_poll_exit(worker->io, out_code);
+gty_status gty_termio_poll_exit(gty_termio *io, uint32_t *out_code) {
+    if (out_code == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_POLL_EXIT, .exit_code = out_code};
+    return worker_call(io, &request);
 }
 gty_status gty_posix_termio_worker_wait_exit(gty_posix_termio_worker *worker,
     uint32_t *out_code) {
