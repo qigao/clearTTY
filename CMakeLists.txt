@@ -92,7 +92,10 @@ set(CLEARTTY_INSTALL_TARGETS
   cleartty_common cleartty_vt cleartty_term cleartty_render cleartty_font
   cleartty_control)
 if(WIN32)
-  list(APPEND CLEARTTY_INSTALL_TARGETS cleartty_transport cleartty_win32_render cleartty_platform)
+  list(APPEND CLEARTTY_INSTALL_TARGETS cleartty_transport cleartty_win32_render)
+endif()
+if(TARGET cleartty_platform)
+  list(APPEND CLEARTTY_INSTALL_TARGETS cleartty_platform)
 endif()
 if(TARGET cleartty_posix_pty)
   list(APPEND CLEARTTY_INSTALL_TARGETS cleartty_posix_pty cleartty_posix_termio)

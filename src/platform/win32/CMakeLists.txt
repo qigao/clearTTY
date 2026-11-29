@@ -43,7 +43,7 @@ set_target_properties(cleartty_win32_render PROPERTIES
   EXPORT_NAME Win32Render FOLDER "ClearTTY")
 
 add_library(cleartty_platform STATIC
-  font_discovery.c file_win32.c file_watch_win32.c system_theme_win32.c backdrop_win32.c hotkeys_win32.c progress_win32.c notification_win32.c drop_win32.c hint_command_win32.c)
+  font_discovery.c ../font_file.c file_win32.c file_watch_win32.c system_theme_win32.c backdrop_win32.c hotkeys_win32.c progress_win32.c notification_win32.c drop_win32.c hint_command_win32.c)
 add_library(ClearTTY::Platform ALIAS cleartty_platform)
 target_include_directories(cleartty_platform PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
