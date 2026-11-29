@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <threads/threads.h>
 #include "allocation_fixture.h"
 
@@ -113,25 +116,30 @@ static int drive_control_owner(void *context) {
 
 suite("actual POSIX child through shared terminal owner") {
     static gty_posix_termio *io;
-    static gty_posix_termio_worker *managed;
-    static gty_render_state state;
+    static gty_posix_termio_worker *managed, *other;
+    static gty_render_state state, other_state;
     static bool trace_retirement;
     static allocation_probe allocation;
     before_each() {
         io = NULL;
         managed = NULL;
+        other = NULL;
         state = (gty_render_state){0};
+        other_state = (gty_render_state){0};
         trace_retirement = false;
         allocation = (allocation_probe){.limit = SIZE_MAX, .failure = STL_OUT_OF_MEMORY};
     }
     after_each() {
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: snapshot destroy begin\n");
         gty_render_state_destroy(&state);
+        gty_render_state_destroy(&other_state);
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy begin\n");
         gty_posix_termio_destroy(io);
         io = NULL;
         gty_posix_termio_worker_destroy(managed);
         managed = NULL;
+        gty_posix_termio_worker_destroy(other);
+        other = NULL;
         check_equal(allocation.used, (size_t)0u);
         check_equal(allocation.live, (size_t)0u);
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy complete\n");
@@ -427,6 +435,109 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(unchanged, UINT64_C(99));
     }
 
+    it("selects independent native worker descriptors and consumes coalesced activity and completion") {
+        /* Real independent terminal owners. The GUI borrows read descriptors
+         * only for polling; all notification bytes are consumed by the service. */
+        check_equal(launch_worker(gty_heap_allocator(), "control-input", &managed), GTY_OK);
+        check_equal(launch_worker(gty_heap_allocator(), "control-input", &other), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &other_state, 24u, 80u), GTY_OK);
+        int a_fd = -1, b_fd = -1;
+        check_equal(gty_posix_termio_worker_activity_fd(managed, &a_fd), GTY_OK);
+        check_equal(gty_posix_termio_worker_activity_fd(other, &b_fd), GTY_OK);
+        check_greater(a_fd, 2); check_greater(b_fd, 2);
+        check_true(a_fd != b_fd);
+        check_true((fcntl(a_fd, F_GETFD) & FD_CLOEXEC) != 0);
+        check_true((fcntl(b_fd, F_GETFD) & FD_CLOEXEC) != 0);
+        check_true((fcntl(a_fd, F_GETFL) & O_NONBLOCK) != 0);
+        check_true((fcntl(b_fd, F_GETFL) & O_NONBLOCK) != 0);
+        check_equal(worker_until_text(managed, &state, 0u, "PTY-READY"), GTY_OK);
+        check_equal(worker_until_text(other, &other_state, 0u, "PTY-READY"), GTY_OK);
+
+        struct pollfd fds[2] = {{.fd = a_fd, .events = POLLIN},
+                                {.fd = b_fd, .events = POLLIN}};
+        check_equal(poll(fds, 2u, 0), 2);
+        gty_posix_termio_notification a_event, b_event;
+        check_equal(gty_posix_termio_worker_wait_notification(managed, 0u, &a_event), GTY_OK);
+        check_equal(gty_posix_termio_worker_wait_notification(other, 0u, &b_event), GTY_OK);
+        check_false(a_event.finished); check_false(b_event.finished);
+        check_greater(a_event.sequence, UINT64_C(0));
+        check_greater(b_event.sequence, UINT64_C(0));
+        const uint64_t a_initial = a_event.sequence, b_initial = b_event.sequence;
+        check_equal(poll(fds, 2u, 0), 0);
+        a_event.sequence = 99u;
+        check_equal(gty_posix_termio_worker_wait_notification(managed, 15u, &a_event), GTY_TIMEOUT);
+        check_equal(a_event.sequence, UINT64_C(99));
+        size_t copied;
+        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_posix_termio_worker_wait_notification(managed, 0u, &a_event), GTY_TIMEOUT);
+
+        const uint8_t input[] = "xyz";
+        check_equal(gty_posix_termio_worker_enqueue_input(other, input, sizeof(input) - 1u), GTY_OK);
+        int ready;
+        do { ready = poll(fds, 2u, 4000); } while (ready < 0 && errno == EINTR);
+        check_equal(ready, 1);
+        check_equal(fds[0].revents, (short)0);
+        check_true((fds[1].revents & POLLIN) != 0);
+        gty_status execution = GTY_IO_ERROR;
+        check_equal(gty_posix_termio_worker_join(other, &execution), GTY_OK);
+        check_equal(execution, GTY_OK);
+        /* Output plus worker completion coalesced into one pending event. */
+        check_equal(gty_posix_termio_worker_wait_notification(other, 0u, &b_event), GTY_OK);
+        check_true(b_event.finished);
+        check_equal(b_event.execution, GTY_OK);
+        check_greater(b_event.sequence, b_initial);
+        check_equal(gty_posix_termio_worker_sync(other, &other_state, &copied), GTY_OK);
+        check_true(matches(&other_state, 1u, "CONTROLLER-OK"));
+        uint32_t code;
+        check_equal(gty_posix_termio_worker_wait_exit(other, &code), GTY_OK);
+        check_equal(code, 23u);
+        check_equal(gty_posix_termio_worker_wait_notification(other, UINT32_MAX, &b_event), GTY_CLOSED);
+        check_equal(poll(fds, 2u, 0), 0);
+        int retained = -1;
+        check_equal(gty_posix_termio_worker_activity_fd(other, &retained), GTY_OK);
+        check_equal(retained, b_fd);
+
+        /* Stopping an idle worker publishes terminal readiness even with no
+         * newer activity sequence. Join does not invalidate the descriptor. */
+        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        check_equal(poll(fds, 2u, 0), 1);
+        check_true((fds[0].revents & POLLIN) != 0);
+        check_equal(fds[1].revents, (short)0);
+        check_equal(gty_posix_termio_worker_wait_notification(managed, 0u, &a_event), GTY_OK);
+        check_true(a_event.finished);
+        check_equal(a_event.execution, GTY_OK);
+        check_equal(a_event.sequence, a_initial);
+        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_OK);
+        check_equal(code, 128u + (uint32_t)SIGKILL);
+        check_equal(gty_posix_termio_worker_wait_notification(managed, UINT32_MAX, &a_event), GTY_CLOSED);
+        check_equal(poll(fds, 2u, 0), 0);
+
+        /* Deregister our local poll array before retiring the borrowed FD. */
+        fds[0].fd = fds[1].fd = -1;
+        gty_posix_termio_worker_destroy(other); other = NULL;
+        check_equal(fcntl(b_fd, F_GETFD), -1);
+        check_equal(errno, EBADF);
+        gty_posix_termio_worker_destroy(managed); managed = NULL;
+        check_equal(fcntl(a_fd, F_GETFD), -1);
+        check_equal(errno, EBADF);
+    }
+
+    it("native notification wait publishes a real worker failure, not a false clean exit") {
+        check_equal(launch_worker(gty_heap_allocator(), "invalid-vt-hold", &managed), GTY_OK);
+        gty_status execution = GTY_OK;
+        check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
+        check_equal(execution, GTY_INVALID_DATA);
+        gty_posix_termio_notification event;
+        check_equal(gty_posix_termio_worker_wait_notification(managed, UINT32_MAX, &event), GTY_OK);
+        check_true(event.finished);
+        check_equal(event.execution, GTY_INVALID_DATA);
+        event.sequence = 99u;
+        check_equal(gty_posix_termio_worker_wait_notification(managed, 0u, &event), GTY_CLOSED);
+        check_equal(event.sequence, UINT64_C(99));
+        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+    }
+
     it("managed execution failure is independent of successful child retirement and join") {
         check_equal(launch_worker(allocation_probe_allocator(&allocation), "invalid-vt-hold", &managed), GTY_OK);
         gty_status execution = GTY_OK;
@@ -452,12 +563,16 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(execution, GTY_INVALID_DATA);
     }
 
-    it("managed launch refuses selected allocator failure before publishing a worker") {
-        allocation.fail_at = 1u;
+    for (size_t fail_at = 1u; fail_at <= 2u; ++fail_at) {
+    it("managed launch refuses selected allocator failure before publishing a worker allocation=%zu", fail_at) {
+        /* The second selected allocation fails after native notification
+         * descriptors are constructed, before a child is published. */
+        allocation.fail_at = fail_at;
         check_equal(launch_worker(allocation_probe_allocator(&allocation), "hold", &managed), GTY_OUT_OF_MEMORY);
         check_null(managed);
-        check_equal(allocation.calls, (size_t)1u);
+        check_equal(allocation.calls, fail_at);
         check_equal(allocation.used, (size_t)0u);
+    }
     }
 
     for (unsigned live = 1u; live <= 2u; ++live) {
