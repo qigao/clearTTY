@@ -1,6 +1,7 @@
 #include <cleartty/termio_posix.h>
 #include <tinytest.h>
 #include <string.h>
+#include <stdio.h>
 
 static gty_status launch(char *mode, gty_posix_termio **out) {
     char *argv[] = {"cleartty-posix-child", mode, "/", NULL};
@@ -112,21 +113,46 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_enqueue_input(io, &byte, 1u), GTY_CLOSED);
     }
 
-    it("fences the first real parser failure without replaying the native bytes") {
-        check_equal(launch("invalid-vt", &io), GTY_OK);
-        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
-        gty_status status = GTY_OK;
+    for (unsigned live = 1u; live <= 2u; ++live) {
+    it("fences the first real parser failure without replaying the native bytes live_child=%u", (unsigned)(live == 1u)) {
+        const char *mode = live == 1u ? "invalid-vt-hold" : "invalid-vt";
+        fprintf(stderr, "TermIO malformed-VT mode=%s: launch\n", mode);
+        /* The child mode is a read-only string borrowed during exec. */
+        gty_status status = launch(live == 1u ? "invalid-vt-hold" : "invalid-vt", &io);
+        fprintf(stderr, "TermIO malformed-VT: launch status=%d\n", (int)status);
+        check_equal(status, GTY_OK);
+        status = gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u);
+        fprintf(stderr, "TermIO malformed-VT: snapshot init status=%d\n", (int)status);
+        check_equal(status, GTY_OK);
         for (unsigned turn = 0u; turn < 100u && status == GTY_OK; ++turn) {
             gty_posix_termio_tick tick;
             status = gty_posix_termio_pump(io, 50u, &tick);
         }
+        fprintf(stderr, "TermIO malformed-VT: first pump terminal status=%d\n", (int)status);
         check_equal(status, GTY_INVALID_DATA);
         size_t copied = 99u;
-        check_equal(gty_posix_termio_sync(io, &state, &copied), GTY_INVALID_DATA);
+        status = gty_posix_termio_sync(io, &state, &copied);
+        fprintf(stderr, "TermIO malformed-VT: fenced sync status=%d\n", (int)status);
+        check_equal(status, GTY_INVALID_DATA);
         check_equal(copied, (size_t)99u);
         gty_posix_termio_tick tick = {.delay_ms = 99u};
-        check_equal(gty_posix_termio_pump(io, 0u, &tick), GTY_INVALID_DATA);
+        status = gty_posix_termio_pump(io, 0u, &tick);
+        fprintf(stderr, "TermIO malformed-VT: fenced pump status=%d\n", (int)status);
+        check_equal(status, GTY_INVALID_DATA);
         check_equal(tick.delay_ms, 99u);
-        check_equal(gty_posix_termio_stop(io), GTY_OK);
+        if (live == 1u) {
+            uint32_t code = 99u;
+            check_equal(gty_posix_termio_poll_exit(io, &code), GTY_TIMEOUT);
+            check_equal(code, 99u);
+        }
+        fprintf(stderr, "TermIO malformed-VT: stop begin\n");
+        status = gty_posix_termio_stop(io);
+        fprintf(stderr, "TermIO malformed-VT: stop status=%d\n", (int)status);
+        check_equal(status, GTY_OK);
+        fprintf(stderr, "TermIO malformed-VT: destroy begin\n");
+        gty_posix_termio_destroy(io);
+        io = NULL;
+        fprintf(stderr, "TermIO malformed-VT: destroy complete\n");
+    }
     }
 }
