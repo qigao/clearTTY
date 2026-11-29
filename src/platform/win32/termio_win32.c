@@ -5,6 +5,7 @@
 #include <cleartty/hyperlink.h>
 #include "../link_current_internal.h"
 #include "../../term/navigation_owner_internal.h"
+#include "../../term/preedit_owner_internal.h"
 #include "image_media_win32.h"
 #include "../../common/owned_bytes_internal.h"
 
@@ -884,14 +885,9 @@ gty_status gty_termio_preedit(gty_termio *termio, vstr text, const uint8_t *attr
 gty_status gty_termio_ime_cursor(gty_termio *termio, uint32_t *out_row, uint32_t *out_col) {
     if (termio == NULL || out_row == NULL || out_col == NULL) return GTY_INVALID_ARGUMENT;
     EnterCriticalSection(&termio->terminal_lock);
-    const gty_screen *s = &termio->terminal.screen;
-    uint32_t row = s->cursor_row, col = s->cursor_col < s->cols ? s->cursor_col : s->cols - 1u;
-    const gty_cell *cell = gty_screen_view_cell(s, s->view_offset == 0u ? row : 0u, col);
-    if (s->view_offset == 0u && gty_cell_is_continuation(cell) && col != 0u) --col;
-    gty_status status = s->view_offset != 0u ? GTY_OK :
-        gty_preedit_cursor(termio->preedit, s->rows, s->cols, row, col, &row, &col);
+    const gty_status status = gty_preedit_owner_cursor(termio->preedit, &termio->terminal.screen,
+        out_row, out_col);
     LeaveCriticalSection(&termio->terminal_lock);
-    if (status == GTY_OK) { *out_row = row; *out_col = col; }
     return status;
 }
 
@@ -1029,11 +1025,9 @@ gty_status gty_termio_sync_render_state(gty_termio *termio,
     bool held = gty_screen_synchronized_output(&termio->terminal.screen);
     if (status == GTY_OK && !held)
         gty_selection_owner_overlay(&termio->selected, &termio->terminal.screen, render_state);
-    if (status == GTY_OK && !held && termio->terminal.screen.view_offset == 0u && !termio->terminal.screen._browse.active) {
-        size_t touched;
-        status = gty_preedit_apply(termio->preedit, render_state, &touched);
-        if (status == GTY_OK && *out_rows_copied == 0u) *out_rows_copied = touched;
-    }
+    if (status == GTY_OK)
+        status = gty_preedit_owner_overlay(termio->preedit, &termio->terminal.screen,
+            render_state, out_rows_copied);
     LeaveCriticalSection(&termio->terminal_lock);
     return status;
 }

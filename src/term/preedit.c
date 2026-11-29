@@ -1,4 +1,4 @@
-#include <cleartty/preedit.h>
+#include "preedit_owner_internal.h"
 #include "../common/allocation_internal.h"
 
 static const uint32_t preedit_foreground = UINT32_C(0xffffffff);
@@ -168,4 +168,28 @@ gty_status gty_preedit_apply(const gty_preedit *p, gty_render_state *state, size
     state->cursor_visible = true; state->cursor_style = GTY_CURSOR_STEADY_BAR;
     *out_rows = (size_t)(place.last - place.first) + 1u;
     return GTY_OK;
+}
+
+gty_status gty_preedit_owner_cursor(const gty_preedit *preedit, const gty_screen *screen,
+    uint32_t *out_row, uint32_t *out_col) {
+    uint32_t row = screen->cursor_row;
+    uint32_t col = screen->cursor_col < screen->cols ? screen->cursor_col : screen->cols - 1u;
+    if (screen->view_offset != 0u) {
+        *out_row = row;
+        *out_col = col;
+        return GTY_OK;
+    }
+    const gty_cell *cell = gty_screen_view_cell(screen, row, col);
+    if (gty_cell_is_continuation(cell) && col != 0u) --col;
+    return gty_preedit_cursor(preedit, screen->rows, screen->cols, row, col, out_row, out_col);
+}
+
+gty_status gty_preedit_owner_overlay(const gty_preedit *preedit, const gty_screen *screen,
+    gty_render_state *state, size_t *out_rows) {
+    if (gty_screen_synchronized_output(screen) || screen->view_offset != 0u || screen->_browse.active)
+        return GTY_OK;
+    size_t touched;
+    const gty_status status = gty_preedit_apply(preedit, state, &touched);
+    if (status == GTY_OK && *out_rows == 0u) *out_rows = touched;
+    return status;
 }

@@ -35,7 +35,8 @@ gty_status gty_posix_termio_worker_sync(gty_posix_termio_worker *worker,
     gty_render_state *state, size_t *out_rows);
 
 /* Wait for a new owner activity sequence (initial cursor 0): actual native
- * output, changed geometry, or shared Screen timer/generation change. This
+ * output, changed geometry, shared Screen timer/generation change or explicit
+ * composition update. Retained-model changes after join also publish activity. This
  * is a coalescing notification, not a frame ACK or a guarantee of visible
  * damage. A snapshot request alone does not publish activity. If a newer
  * sequence already exists, return immediately; after clean completion with
@@ -67,9 +68,10 @@ gty_status gty_posix_termio_worker_activity_fd(gty_posix_termio_worker *worker,
  * UINT32_MAX waits indefinitely. Finite waits use one monotonic poll budget.
  * A producer racing with consumption either belongs to this snapshot or
  * leaves the descriptor readable again. Return TIMEOUT while active and idle,
- * CLOSED after the terminal notification has been consumed, or the transport
+ * CLOSED when finished and idle, or the transport
  * failure. OK may carry an execution error in the terminal event. Outputs
- * unchanged on non-OK. Existing wait_activity observes the same sequence
+ * unchanged on non-OK. A later retained-model update can rearm the latch even
+ * after terminal completion. Existing wait_activity observes the same sequence
  * without consuming this native notification. */
 gty_status gty_posix_termio_worker_wait_notification(gty_posix_termio_worker *worker,
     uint32_t timeout_ms, gty_posix_termio_notification *out);
