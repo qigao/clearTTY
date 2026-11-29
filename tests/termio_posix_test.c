@@ -1,6 +1,7 @@
 #include <cleartty/render_source_posix.h>
 #include <cleartty/termio.h>
 #include <cleartty/session_native.h>
+#include <cleartty/keyboard.h>
 #include <tinytest.h>
 #include <string.h>
 #include <stdio.h>
@@ -638,7 +639,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
         options.clipboard_permissions = 0u;
         options.keyboard_protocol = true;
-        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_STATE);
+        check_equal(gty_posix_termio_launch(selected, &options, &io), GTY_INVALID_STATE);
         options.keyboard_protocol = false;
         options.notifications.desktop = true;
         check_equal(gty_posix_termio_launch(selected, &options, &io), GTY_INVALID_STATE);
@@ -1464,6 +1465,68 @@ suite("native POSIX Session provider without a graphics host") {
         size_t copied;
         check_equal(gty_termio_sync_render_state(borrowed,&state,&copied),GTY_OK);
         check_true(matches(&state,3u,"NOTICE-DONE"));
+    }
+
+
+    for (unsigned enabled = 0u; enabled < 2u; ++enabled) {
+    it("negotiates only the admitted Kitty capability and sends exact normalized events through a real Session enabled=%u", enabled) {
+        char *argv[] = {"cleartty-posix-child", enabled != 0u ? "keyboard" : "keyboard-disabled", "/", NULL};
+        char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
+        const gty_session_options options = {
+            .cols=80u,.rows=24u,.history_rows=32u,.cell_width=8u,.cell_height=16u,
+            .directory=vstr_from_cstr("/"),.cursor_style=GTY_CURSOR_DEFAULT_STYLE,
+            .colors=gty_terminal_colors_defaults(),.launch_kind=GTY_SESSION_LAUNCH_POSIX,
+            .posix={CLEARTTY_POSIX_PTY_CHILD,argv,envp},
+            .keyboard_protocol=enabled != 0u
+        };
+        check_equal(gty_session_create(allocator,registry,&session_group,&thread_group,
+            backend,&options,&session),GTY_OK);
+        gty_termio *borrowed = gty_session_io(session);
+        check_equal(gty_render_state_init(allocator,&state,24u,80u),GTY_OK);
+        check_equal(worker_until_text(borrowed,&state,0u,enabled != 0u ? "KEY-READY" : "KEY-DISABLED"),GTY_OK);
+        gty_vt_input_modes modes;
+        check_equal(gty_session_input_modes(session,&modes),GTY_OK);
+        check_equal(modes.keyboard_flags,enabled != 0u ? (uint8_t)GTY_KBD_FLAGS : (uint8_t)0u);
+        if (enabled != 0u) {
+            check_true(modes.application_cursor); check_true(modes.bracketed_paste);
+            char packet[128];
+            gty_keyboard_result result;
+            gty_keyboard_event event = {.key='a',.shifted_key='A',.base_key='a',
+                .modifiers=GTY_KBD_SHIFT,.type=GTY_KBD_REPEAT,.text_key=true,.text=vstr_from_cstr("A")};
+            check_equal(gty_keyboard_encode(modes.keyboard_flags,&event,packet,sizeof(packet),&result),GTY_OK);
+            check_equal(result.route,GTY_KBD_PACKET);
+            check_equal(gty_session_enqueue_input(session,vstr_from_buf(packet,result.length)),GTY_OK);
+            event.type = GTY_KBD_RELEASE; event.text = (vstr){0};
+            check_equal(gty_keyboard_encode(modes.keyboard_flags,&event,packet,sizeof(packet),&result),GTY_OK);
+            check_equal(result.route,GTY_KBD_PACKET);
+            check_equal(gty_session_enqueue_input(session,vstr_from_buf(packet,result.length)),GTY_OK);
+            event = (gty_keyboard_event){.key=0u,.type=GTY_KBD_PRESS,.text_key=true,
+                .text=vstr_from_cstr("\xe4\xb8\xad\xf0\x9f\x98\x80")};
+            check_equal(gty_keyboard_encode(modes.keyboard_flags,&event,packet,sizeof(packet),&result),GTY_OK);
+            check_equal(result.route,GTY_KBD_PACKET);
+            check_equal(gty_session_enqueue_input(session,vstr_from_buf(packet,result.length)),GTY_OK);
+            check_equal(worker_until_text(borrowed,&state,1u,"KEY-EVENTS"),GTY_OK);
+            check_equal(gty_termio_resize(borrowed,101u,37u),GTY_OK);
+            check_equal(gty_session_input_modes(session,&modes),GTY_OK);
+            check_equal(modes.keyboard_flags,(uint8_t)GTY_KBD_FLAGS);
+            uint32_t rows,cols;
+            check_equal(gty_session_dimensions(session,&rows,&cols),GTY_OK);
+            check_equal(rows,37u); check_equal(cols,101u);
+            gty_render_state_destroy(&state);
+            check_equal(gty_render_state_init(allocator,&state,37u,101u),GTY_OK);
+            check_equal(gty_session_enqueue_input(session,vstr_from_cstr("g")),GTY_OK);
+            check_equal(worker_until_text(borrowed,&state,0u,"KEY-RESET"),GTY_OK);
+            check_equal(gty_session_input_modes(session,&modes),GTY_OK);
+            check_equal(modes.keyboard_flags,(uint8_t)0u);
+        }
+        check_equal(gty_session_enqueue_input(session,vstr_from_cstr("z")),GTY_OK);
+        gty_status execution;
+        uint32_t code;
+        check_equal(gty_posix_termio_worker_join(borrowed,&execution),GTY_OK);
+        check_equal(execution,GTY_OK);
+        check_equal(gty_posix_termio_worker_wait_exit(borrowed,&code),GTY_OK);
+        check_equal(code,23u);
+    }
     }
 
 }

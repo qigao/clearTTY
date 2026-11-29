@@ -157,6 +157,49 @@ int main(int argc, char **argv) {
         return 23;
     }
 
+    if (strcmp(argv[1], "keyboard") == 0 || strcmp(argv[1], "keyboard-disabled") == 0) {
+        const int enabled = strcmp(argv[1], "keyboard") == 0;
+        if (!enabled) {
+            uint8_t queries[] = "\x1b[?u\x1b[>3u\x1b[?u\x1b[c";
+            const char expected[] = "\x1b[?1;0c";
+            uint8_t replies[sizeof(expected) - 1u];
+            uint8_t marker[] = "\x1b[2J\x1b[HKEY-DISABLED";
+            if (!transfer(STDOUT_FILENO, queries, sizeof(queries) - 1u, 1) ||
+                !transfer(STDIN_FILENO, replies, sizeof(replies), 0) ||
+                memcmp(replies, expected, sizeof(replies)) != 0 ||
+                !transfer(STDOUT_FILENO, marker, sizeof(marker) - 1u, 1)) return 87;
+        } else {
+            uint8_t queries[] = "\x1b[?u\x1b[>3u\x1b[?u\x1b[?1049h\x1b[?u\x1b[>31u\x1b[?u\x1b[?1;2004h";
+            const char expected[] = "\x1b[?0u\x1b[?3u\x1b[?0u\x1b[?31u";
+            uint8_t replies[sizeof(expected) - 1u];
+            uint8_t ready_marker[] = "\x1b[2J\x1b[HKEY-READY";
+            if (!transfer(STDOUT_FILENO, queries, sizeof(queries) - 1u, 1) ||
+                !transfer(STDIN_FILENO, replies, sizeof(replies), 0) ||
+                memcmp(replies, expected, sizeof(replies)) != 0 ||
+                !transfer(STDOUT_FILENO, ready_marker, sizeof(ready_marker) - 1u, 1)) return 88;
+            const char expected_events[] = "\x1b[97:65;2:2;65u\x1b[97:65;2:3u\x1b[0;1;20013:128512u";
+            uint8_t events[sizeof(expected_events) - 1u];
+            uint8_t checked[] = "\x1b[2;1HKEY-EVENTS";
+            uint8_t proceed;
+            if (!transfer(STDIN_FILENO, events, sizeof(events), 0) ||
+                memcmp(events, expected_events, sizeof(events)) != 0 ||
+                !transfer(STDOUT_FILENO, checked, sizeof(checked) - 1u, 1) ||
+                !transfer(STDIN_FILENO, &proceed, 1u, 0) || proceed != 'g') return 89;
+            if (ioctl(STDIN_FILENO, TIOCGWINSZ, &size) != 0 ||
+                size.ws_col != 101u || size.ws_row != 37u) return 90;
+            uint8_t resets[] = "\x1b[<u\x1b[?u\x1b[?1049l\x1b[?u\x1b[=4;2u\x1b[?u\x1b[!p\x1b[?u\x1b" "c\x1b[?u";
+            const char expected_resets[] = "\x1b[?0u\x1b[?3u\x1b[?7u\x1b[?7u\x1b[?0u";
+            uint8_t reset_replies[sizeof(expected_resets) - 1u];
+            uint8_t reset_marker[] = "\x1b[2J\x1b[HKEY-RESET";
+            if (!transfer(STDOUT_FILENO, resets, sizeof(resets) - 1u, 1) ||
+                !transfer(STDIN_FILENO, reset_replies, sizeof(reset_replies), 0) ||
+                memcmp(reset_replies, expected_resets, sizeof(reset_replies)) != 0 ||
+                !transfer(STDOUT_FILENO, reset_marker, sizeof(reset_marker) - 1u, 1)) return 91;
+        }
+        uint8_t finish;
+        return transfer(STDIN_FILENO, &finish, 1u, 0) && finish == 'z' ? 23 : 92;
+    }
+
     if (strcmp(argv[1], "notices") == 0) {
         uint8_t first[] = "\x1b[2J\x1b[H\x1b]9;first\x07" "NOTICE-READY";
         if (!transfer(STDOUT_FILENO, first, sizeof(first) - 1u, 1)) return 84;
