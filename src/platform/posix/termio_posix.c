@@ -22,7 +22,7 @@ struct gty_posix_termio {
     ring_spsc_t *active_write;
     size_t active_remaining;
     bool prefer_input, eof, write_closed, stopped;
-    gty_status failure; /* Sole I/O owner. */
+    gty_status failure, retirement_status; /* Sole I/O owner. */
     /* Short publication critical section only. No poll, wait/reap, parser,
      * snapshot or allocator callback runs with this lock held. */
     mtx_t admission_lock;
@@ -325,15 +325,20 @@ gty_status gty_posix_termio_wake(gty_posix_termio *io) {
 }
 gty_status gty_posix_termio_stop(gty_posix_termio *io) {
     if (io == NULL) return GTY_INVALID_ARGUMENT;
+    if (io->retirement_status != GTY_OK) return io->retirement_status;
     if (io->stopped) return GTY_OK;
     lock_admission(io);
     io->stop_requested = true;
     if (io->admission_status == GTY_OK) io->admission_status = GTY_CLOSED;
     unlock_admission(io);
     gty_status status = gty_posix_pty_close(io->pty);
-    if (status != GTY_OK) return status;
-    status = gty_screen_set_synchronized_output(&io->terminal.screen, false);
-    if (status != GTY_OK) return status;
+    if (status == GTY_OK)
+        status = gty_screen_set_synchronized_output(&io->terminal.screen, false);
+    if (status != GTY_OK) {
+        io->retirement_status = status;
+        (void)fail(io, status);
+        return status;
+    }
     io->stopped = true;
     return GTY_OK;
 }
