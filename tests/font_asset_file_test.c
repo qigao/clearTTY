@@ -57,6 +57,34 @@ suite("native explicit font file assets") {
         check_equal(count,(size_t)2u);
         check_greater(test_font_atlas(font).length,(size_t)0u);
     }
+    it("discovers actual installed upright faces with exact weights and rejects family substitution") {
+#if defined(_WIN32)
+        const char *family = "Consolas";
+#elif defined(__APPLE__)
+        const char *family = "Menlo";
+#else
+        const char *family = "DejaVu Sans Mono";
+#endif
+        stl_allocator allocator = allocation_probe_allocator(&memory);
+        check_equal(gty_font_asset_family(allocator,vstr_from_cstr(family),400u,&regular),GTY_OK);
+        check_equal(regular.weight,400u);
+        check_equal(gty_font_asset_family(allocator,vstr_from_cstr(family),700u,&bold),GTY_OK);
+        check_equal(bold.weight,700u);
+        check_equal(memory.live,(size_t)2u);
+        check_equal(memory.used,regular.bytes.len+bold.bytes.len+2u);
+        check_equal(gty_font_asset_family(allocator,vstr_from_cstr("ClearTTY no such family 7"),400u,&sized),GTY_INVALID_DATA);
+        check_null(sized.bytes.data);
+        const char bad[] = {'A','\0','B'};
+        check_equal(gty_font_asset_family(allocator,vstr_from_buf(bad,sizeof(bad)),400u,&sized),GTY_INVALID_DATA);
+        check_equal(gty_font_asset_family(allocator,vstr_from_cstr("12345678901234567890123456789012"),400u,&sized),GTY_CAPACITY_EXCEEDED);
+        check_equal(gty_font_asset_family(allocator,vstr_from_cstr(family),700u,&regular),GTY_INVALID_STATE);
+        const gty_font_options options = {18u,4096u,4096u,8u,true};
+        const gty_font_axes axes = {0};
+        check_equal(gty_font_create_configured(gty_heap_allocator(),
+            (gty_font_source){bold.bytes,bold.face_index},&options,1.0f,&axes,700u,&font),GTY_OK);
+        gty_font_asset_destroy(&bold);
+        check_true(test_font_has_codepoint(font,'A'));
+    }
     it("rejects non-file sources wrong physical weight and selected allocation failure without publication") {
         stl_allocator allocator = allocation_probe_allocator(&memory);
         check_equal(gty_font_asset_file(allocator,CLEARTTY_FONT_DIRECTORY,400u,&regular),GTY_IO_ERROR);

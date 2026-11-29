@@ -64,6 +64,12 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
+      - name: Install native Linux font discovery service
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig-dev fonts-dejavu-mono
+
       - name: Set up vcpkg with the curl and files cache
         id: vcpkg
         uses: qigao/vcpkg-cache/.github/actions/setup-vcpkg-curl-cache@ec58174a83d92c8423feeb9d4aac05219bb03424 # v0.1.9

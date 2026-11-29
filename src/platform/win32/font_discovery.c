@@ -3,7 +3,6 @@
 #include "../font_file_internal.h"
 #include "../../font/asset_internal.h"
 #include "../../common/allocation_internal.h"
-#include <unicode.h>
 #include <windows.h>
 #include <string.h>
 
@@ -49,18 +48,10 @@ gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t 
     wchar_t actual[LF_FACESIZE];
     gty_font_asset candidate = {0};
     uint8_t *names = NULL; size_t names_bytes = 0u;
-    size_t cursor = 0u;
     DWORD tag, length, names_length;
     int units;
-    gty_status status = gty_font_asset_admit(allocator, weight, out);
+    gty_status status = gty_font_asset_family_admit(allocator, family, weight, out);
     if (status != GTY_OK) return status;
-    if (!vstr_is_valid(family) || family.len == 0u) return GTY_INVALID_ARGUMENT;
-    if (family.len > 4u * (LF_FACESIZE - 1u)) return GTY_CAPACITY_EXCEEDED;
-    while (cursor < family.len) {
-        unicode_scalar scalar;
-        if (unicode_utf8_next(family, &cursor, &scalar) != SALTS_UNICODE_OK ||
-            scalar.value < 32u || (scalar.value >= 0x7fu && scalar.value <= 0x9fu)) return GTY_INVALID_DATA;
-    }
     units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, family.data, (int)family.len,
         query.lfFaceName, LF_FACESIZE - 1);
     if (units == 0) return GetLastError() == ERROR_INSUFFICIENT_BUFFER ? GTY_CAPACITY_EXCEEDED : GTY_INVALID_DATA;
@@ -100,7 +91,9 @@ gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t 
     names = storage; status = GTY_INVALID_DATA;
     if (GetFontData(dc, tag, 0u, face_storage, length) != length ||
         GetFontData(dc, 0x656d616eu, 0u, names, names_length) != names_length) goto cleanup;
-    status = gty_font_asset_select(allocator, &candidate, weight, vstr_from_buf((const char *)names,names_length),0u);
+    const gty_font_face_query face = {.match=GTY_FONT_FACE_NAME_TABLE,.weight=weight,
+        .identity=vstr_from_buf((const char *)names,names_length)};
+    status = gty_font_asset_select(allocator, &candidate, &face);
 cleanup:
     if (previous != NULL && previous != HGDI_ERROR) (void)SelectObject(dc, previous);
     if (font != NULL) (void)DeleteObject(font);
