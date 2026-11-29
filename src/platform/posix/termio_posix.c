@@ -4,6 +4,7 @@
 
 #include <cstl/vec_alloc.h>
 #include <queue/ring_buffer_spsc.h>
+#include <threads/threads.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <time.h>
@@ -21,8 +22,36 @@ struct gty_posix_termio {
     ring_spsc_t *active_write;
     size_t active_remaining;
     bool prefer_input, eof, write_closed, stopped;
-    gty_status failure;
+    gty_status failure; /* Sole I/O owner. */
+    /* Short publication critical section only. No poll, wait/reap, parser,
+     * snapshot or allocator callback runs with this lock held. */
+    mtx_t admission_lock;
+    gty_status admission_status; /* OK, CLOSED or first published error. */
+    bool stop_requested;
 };
+
+static void lock_admission(gty_posix_termio *io) {
+    if (mtx_lock(&io->admission_lock) != thrd_success) abort();
+}
+static void unlock_admission(gty_posix_termio *io) {
+    if (mtx_unlock(&io->admission_lock) != thrd_success) abort();
+}
+static void fence_input(gty_posix_termio *io) {
+    lock_admission(io);
+    if (io->admission_status == GTY_OK) io->admission_status = GTY_CLOSED;
+    unlock_admission(io);
+}
+
+/* Called after publication while admission is serialized. A failed wake
+ * cannot undo already copied input or a stop request. Retain the first
+ * error; the controller must arrange owner quiescence before destruction. */
+static gty_status notify_owner(gty_posix_termio *io) {
+    gty_status status = gty_posix_pty_wake(io->pty);
+    if (status != GTY_OK &&
+        (io->admission_status == GTY_OK || io->admission_status == GTY_CLOSED))
+        io->admission_status = status;
+    return status;
+}
 
 static gty_status enqueue(ring_spsc_t *ring, const uint8_t *bytes, size_t length) {
     if (length == 0u) return GTY_OK;
@@ -49,9 +78,28 @@ static gty_status advance(gty_posix_termio *io, uint32_t *out_delay) {
 }
 
 static gty_status fail(gty_posix_termio *io, gty_status status) {
-    if (io->failure == GTY_OK) io->failure = status;
+    lock_admission(io);
+    if (io->failure == GTY_OK) {
+        io->failure = io->admission_status != GTY_OK && io->admission_status != GTY_CLOSED
+            ? io->admission_status : status;
+    }
+    io->admission_status = io->failure;
+    unlock_admission(io);
     (void)gty_screen_set_synchronized_output(&io->terminal.screen, false);
     return io->failure;
+}
+
+/* Only the I/O owner executes the requested shutdown. Observe the fence at
+ * turn boundaries, including immediately after a blocked poll is awakened. */
+static gty_status service_control(gty_posix_termio *io) {
+    lock_admission(io);
+    const gty_status status = io->admission_status;
+    const bool stop = io->stop_requested;
+    unlock_admission(io);
+    if (status != GTY_OK && status != GTY_CLOSED) return fail(io, status);
+    if (!stop) return GTY_OK;
+    const gty_status retired = gty_posix_termio_stop(io);
+    return retired == GTY_OK ? GTY_CLOSED : fail(io, retired);
 }
 
 gty_status gty_posix_termio_launch(stl_allocator allocator,
@@ -69,6 +117,11 @@ gty_status gty_posix_termio_launch(stl_allocator allocator,
     if (status != GTY_OK) return status;
     gty_posix_termio *io = storage;
     io->allocator = allocator;
+    const int lock_status = mtx_init(&io->admission_lock, mtx_plain);
+    if (lock_status != thrd_success) {
+        allocator.deallocate(allocator.context, storage, bytes);
+        return lock_status == thrd_nomem ? GTY_OUT_OF_MEMORY : GTY_DEPENDENCY_ERROR;
+    }
     status = gty_terminal_init_with_history(allocator, &io->terminal,
         options->process.rows, options->process.cols, options->history_rows);
     if (status != GTY_OK) goto cleanup;
@@ -98,6 +151,7 @@ cleanup_terminal:
     vec_alloc_destroy(io->ring_controls);
     gty_terminal_destroy(&io->terminal);
 cleanup:
+    mtx_destroy(&io->admission_lock);
     allocator.deallocate(allocator.context, storage, bytes);
     return status;
 }
@@ -105,9 +159,30 @@ cleanup:
 gty_status gty_posix_termio_enqueue_input(gty_posix_termio *io,
     const uint8_t *bytes, size_t length) {
     if (io == NULL || (length != 0u && bytes == NULL)) return GTY_INVALID_ARGUMENT;
-    if (io->failure != GTY_OK) return io->failure;
-    if (io->stopped || io->eof || io->write_closed) return GTY_CLOSED;
-    return enqueue(io->input, bytes, length);
+    lock_admission(io);
+    gty_status status = io->admission_status;
+    if (status == GTY_OK) {
+        status = enqueue(io->input, bytes, length);
+        if (status == GTY_OK && length != 0u) status = notify_owner(io);
+    }
+    unlock_admission(io);
+    return status;
+}
+
+gty_status gty_posix_termio_request_stop(gty_posix_termio *io) {
+    if (io == NULL) return GTY_INVALID_ARGUMENT;
+    lock_admission(io);
+    gty_status status = io->admission_status;
+    if (status == GTY_OK || status == GTY_CLOSED) {
+        status = GTY_OK;
+        if (!io->stop_requested) {
+            io->stop_requested = true;
+            io->admission_status = GTY_CLOSED;
+            status = notify_owner(io);
+        }
+    }
+    unlock_admission(io);
+    return status;
 }
 
 /* The initially claimed contiguous span is the arbitration boundary. Partial
@@ -136,7 +211,11 @@ static gty_status flush_one(gty_posix_termio *io, size_t *out_written) {
     size_t written;
     gty_status status = gty_posix_pty_write(io->pty, span, count, &written);
     if (status == GTY_TIMEOUT) return GTY_OK;
-    if (status == GTY_CLOSED) { io->write_closed = true; return GTY_OK; }
+    if (status == GTY_CLOSED) {
+        io->write_closed = true;
+        fence_input(io);
+        return GTY_OK;
+    }
     if (status != GTY_OK) return status;
     if (written == 0u || written > count) return GTY_INVALID_DATA;
     ring_spsc_read_release(io->active_write, written);
@@ -153,9 +232,12 @@ gty_status gty_posix_termio_pump(gty_posix_termio *io, uint32_t timeout_ms,
     gty_posix_termio_tick *out_tick) {
     if (io == NULL || out_tick == NULL) return GTY_INVALID_ARGUMENT;
     if (io->failure != GTY_OK) return io->failure;
-    if (io->stopped || io->eof) return GTY_CLOSED;
+    if (io->stopped) return GTY_CLOSED;
+    gty_status status = service_control(io);
+    if (status != GTY_OK) return status;
+    if (io->eof) return GTY_CLOSED;
     gty_posix_termio_tick tick = {0};
-    gty_status status = advance(io, &tick.delay_ms);
+    status = advance(io, &tick.delay_ms);
     if (status != GTY_OK) return fail(io, status);
     unsigned events = GTY_POSIX_PTY_READ | GTY_POSIX_PTY_WAKE;
     if (!io->write_closed &&
@@ -166,6 +248,8 @@ gty_status gty_posix_termio_pump(gty_posix_termio *io, uint32_t timeout_ms,
     unsigned ready = 0u;
     status = gty_posix_pty_poll(io->pty, events, wait, &ready);
     if (status != GTY_OK && status != GTY_TIMEOUT) return fail(io, status);
+    status = service_control(io);
+    if (status != GTY_OK) return status;
     status = advance(io, &tick.delay_ms);
     if (status != GTY_OK) return fail(io, status);
     tick.woken = (ready & GTY_POSIX_PTY_WAKE) != 0u;
@@ -175,12 +259,15 @@ gty_status gty_posix_termio_pump(gty_posix_termio *io, uint32_t timeout_ms,
         if (status == GTY_CLOSED) {
             io->eof = true;
             io->write_closed = true;
+            fence_input(io);
             status = gty_screen_set_synchronized_output(&io->terminal.screen, false);
         } else if (status == GTY_OK) {
             status = gty_terminal_feed(&io->terminal, bytes, tick.read_bytes);
         } else if (status == GTY_TIMEOUT) status = GTY_OK;
         if (status != GTY_OK) return fail(io, status);
     }
+    status = service_control(io);
+    if (status != GTY_OK) return status;
     if (!io->write_closed && (ready & GTY_POSIX_PTY_WRITE) != 0u) {
         status = flush_one(io, &tick.written_bytes);
         if (status != GTY_OK) return fail(io, status);
@@ -239,6 +326,10 @@ gty_status gty_posix_termio_wake(gty_posix_termio *io) {
 gty_status gty_posix_termio_stop(gty_posix_termio *io) {
     if (io == NULL) return GTY_INVALID_ARGUMENT;
     if (io->stopped) return GTY_OK;
+    lock_admission(io);
+    io->stop_requested = true;
+    if (io->admission_status == GTY_OK) io->admission_status = GTY_CLOSED;
+    unlock_admission(io);
     gty_status status = gty_posix_pty_close(io->pty);
     if (status != GTY_OK) return status;
     status = gty_screen_set_synchronized_output(&io->terminal.screen, false);
@@ -257,6 +348,7 @@ void gty_posix_termio_destroy(gty_posix_termio *io) {
     gty_posix_pty_destroy(io->pty);
     vec_alloc_destroy(io->ring_controls);
     gty_terminal_destroy(&io->terminal);
+    mtx_destroy(&io->admission_lock);
     stl_allocator allocator = io->allocator;
     allocator.deallocate(allocator.context, io, sizeof(*io));
 }
