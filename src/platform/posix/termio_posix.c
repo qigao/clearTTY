@@ -3,6 +3,7 @@
 #include <cleartty/terminal.h>
 #include "../../common/owned_bytes_internal.h"
 #include "posix_io_internal.h"
+#include "../link_current_internal.h"
 
 #include <cstl/vec_alloc.h>
 #include <queue/ring_buffer_spsc.h>
@@ -513,7 +514,9 @@ typedef enum worker_request_kind {
     WORKER_RENDER_DIMENSIONS, WORKER_RENDER_METRICS, WORKER_RENDER_SYNC,
     WORKER_RENDER_RELEASE, WORKER_RENDER_REBASE,
     WORKER_HISTORY, WORKER_SCROLL, WORKER_TRANSCRIPT, WORKER_INPUT_MODES,
-    WORKER_TITLE, WORKER_DIRECTORY, WORKER_PROGRESS, WORKER_PASTE
+    WORKER_TITLE, WORKER_DIRECTORY, WORKER_PROGRESS, WORKER_PASTE,
+    WORKER_COPY_TEXT, WORKER_CURSOR, WORKER_COPY_HYPERLINK,
+    WORKER_LINKS_SNAPSHOT, WORKER_LINK_CURRENT
 } worker_request_kind;
 typedef struct worker_request {
     worker_request_kind kind;
@@ -536,6 +539,14 @@ typedef struct worker_request {
     bool title_reported;
     const uint8_t *input;
     size_t input_length;
+    uint32_t row, col;
+    char *destination;
+    size_t capacity, *out_length;
+    uint64_t *out_generation;
+    const gty_link_snapshot *links;
+    gty_link_snapshot **out_links;
+    size_t link_index;
+    bool *out_current;
     gty_status status;
 } worker_request;
 
@@ -698,6 +709,23 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
         return GTY_OK;
     case WORKER_PASTE:
         return enqueue_paste_owner(io, request->input, request->input_length);
+    case WORKER_COPY_TEXT:
+        return gty_screen_copy_text(screen, request->destination, request->capacity, request->out_length);
+    case WORKER_CURSOR:
+        request->row = screen->cursor_row;
+        request->col = screen->cursor_col < screen->cols ? screen->cursor_col : screen->cols - 1u;
+        return GTY_OK;
+    case WORKER_COPY_HYPERLINK: {
+        const gty_status status = gty_screen_copy_hyperlink(screen, request->row, request->col,
+            request->destination, request->capacity, request->out_length);
+        if (status == GTY_OK || status == GTY_CAPACITY_EXCEEDED)
+            *request->out_generation = screen->generation;
+        return status;
+    }
+    case WORKER_LINKS_SNAPSHOT:
+        return gty_screen_links_snapshot(screen, request->out_links);
+    case WORKER_LINK_CURRENT:
+        return gty_link_current_owner(screen, request->links, request->link_index, request->out_current);
     }
     abort();
 }
@@ -1022,14 +1050,57 @@ gty_status gty_termio_enqueue_paste(gty_termio *io, const uint8_t *bytes, size_t
     return worker_call(io, &request);
 }
 
-static gty_status posix_source_dimensions(void *context, gty_termio *io,
-    uint32_t *rows, uint32_t *cols) {
-    (void)context;
+gty_status gty_termio_copy_text(gty_termio *io, char *destination,
+    size_t capacity, size_t *out_length) {
+    worker_request request = {.kind = WORKER_COPY_TEXT, .destination = destination,
+        .capacity = capacity, .out_length = out_length};
+    return worker_call(io, &request);
+}
+
+gty_status gty_termio_cursor(gty_termio *io, uint32_t *out_row, uint32_t *out_col) {
+    if (out_row == NULL || out_col == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_CURSOR};
+    const gty_status status = worker_call(io, &request);
+    if (status == GTY_OK) { *out_row = request.row; *out_col = request.col; }
+    return status;
+}
+
+gty_status gty_termio_copy_hyperlink(gty_termio *io, uint32_t row, uint32_t col,
+    char *destination, size_t capacity, size_t *out_length, uint64_t *out_generation) {
+    if (out_generation == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_COPY_HYPERLINK, .row = row, .col = col,
+        .destination = destination, .capacity = capacity, .out_length = out_length,
+        .out_generation = out_generation};
+    return worker_call(io, &request);
+}
+
+gty_status gty_termio_links_snapshot(gty_termio *io, gty_link_snapshot **out) {
+    if (out == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_LINKS_SNAPSHOT, .out_links = out};
+    return worker_call(io, &request);
+}
+
+gty_status gty_termio_link_current(gty_termio *io, const gty_link_snapshot *snapshot,
+    size_t index, bool *out_current) {
+    if (snapshot == NULL || out_current == NULL ||
+        snapshot->count > GTY_LINK_MAX_VISIBLE_TARGETS || index >= snapshot->count)
+        return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_LINK_CURRENT, .links = snapshot,
+        .link_index = index, .out_current = out_current};
+    return worker_call(io, &request);
+}
+
+gty_status gty_termio_dimensions(gty_termio *io, uint32_t *rows, uint32_t *cols) {
     if (rows == NULL || cols == NULL) return GTY_INVALID_ARGUMENT;
     worker_request request = {.kind = WORKER_RENDER_DIMENSIONS};
     const gty_status status = worker_call(io, &request);
     if (status == GTY_OK) { *rows = request.rows; *cols = request.cols; }
     return status;
+}
+static gty_status posix_source_dimensions(void *context, gty_termio *io,
+    uint32_t *rows, uint32_t *cols) {
+    (void)context;
+    return gty_termio_dimensions(io, rows, cols);
 }
 static gty_status posix_source_resize(void *context, gty_termio *io,
     uint16_t cols, uint16_t rows) {
