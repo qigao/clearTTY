@@ -1,4 +1,5 @@
 #include <cleartty/glyph_batch.h>
+#include <cleartty/render_scene.h>
 
 gty_status gty_glyph_batch_validate(const gty_glyph_layout *layout,
     const gty_cell_text *cells, size_t count, uint64_t *out_paint_work) {
