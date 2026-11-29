@@ -1,0 +1,14 @@
+add_library(cleartty_posix_pty STATIC pty_posix.c)
+add_library(ClearTTY::PosixPTY ALIAS cleartty_posix_pty)
+target_include_directories(cleartty_posix_pty PUBLIC
+  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_compile_features(cleartty_posix_pty PUBLIC c_std_11)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_compile_definitions(cleartty_posix_pty PRIVATE _GNU_SOURCE)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  target_compile_definitions(cleartty_posix_pty PRIVATE _DARWIN_C_SOURCE)
+endif()
+target_link_libraries(cleartty_posix_pty PUBLIC ClearTTY::Common
+  PRIVATE $<BUILD_INTERFACE:cleartty_warnings>)
+set_target_properties(cleartty_posix_pty PROPERTIES EXPORT_NAME PosixPTY FOLDER "ClearTTY")
