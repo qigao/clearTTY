@@ -321,11 +321,33 @@ gty_status gty_posix_pty_poll_exit(gty_posix_pty *pty, uint32_t *out_code) {
 gty_status gty_posix_pty_wait(gty_posix_pty *pty, uint32_t *out_code) {
     return wait_child(pty, 0, out_code);
 }
+/* Darwin's POSIX killpg path can report EPERM for a group containing
+ * only exited members. Observe the still-owned child's terminal state
+ * without consuming it; a real permission failure against a live child
+ * remains an error. Never signal an unrelated/reaped PID or assume that
+ * an unobserved child has exited. */
+static gty_status observe_child_exit(pid_t child, bool *out_exited) {
+    siginfo_t info = {0};
+    int result;
+    do { result = waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT); }
+    while (result < 0 && errno == EINTR);
+    if (result != 0) return GTY_DEPENDENCY_ERROR;
+    *out_exited = info.si_pid == child &&
+        (info.si_code == CLD_EXITED || info.si_code == CLD_KILLED ||
+         info.si_code == CLD_DUMPED);
+    return GTY_OK;
+}
+
 gty_status gty_posix_pty_close(gty_posix_pty *pty) {
     if (pty == NULL) return GTY_INVALID_ARGUMENT;
     if (!pty->reaped) {
-        if (kill(-pty->child, SIGKILL) != 0 && errno != ESRCH)
-            return GTY_DEPENDENCY_ERROR;
+        if (kill(-pty->child, SIGKILL) != 0 && errno != ESRCH) {
+            if (errno != EPERM) return GTY_DEPENDENCY_ERROR;
+            bool exited;
+            gty_status status = observe_child_exit(pty->child, &exited);
+            if (status != GTY_OK) return status;
+            if (!exited) return GTY_DEPENDENCY_ERROR;
+        }
         uint32_t code;
         gty_status status = gty_posix_pty_wait(pty, &code);
         if (status != GTY_OK) return status;
