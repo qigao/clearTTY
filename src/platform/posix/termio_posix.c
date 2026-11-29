@@ -10,6 +10,9 @@
 #include <time.h>
 
 enum { GTY_POSIX_TERMIO_CHUNK = 16384 };
+typedef enum resize_phase {
+    RESIZE_EMPTY, RESIZE_PENDING, RESIZE_CLAIMED, RESIZE_ACK
+} resize_phase;
 
 struct gty_posix_termio {
     stl_allocator allocator;
@@ -28,6 +31,10 @@ struct gty_posix_termio {
     mtx_t admission_lock;
     gty_status admission_status; /* OK, CLOSED or first published error. */
     bool stop_requested;
+    resize_phase resize_phase;
+    uint64_t resize_token;
+    uint16_t resize_cols, resize_rows;
+    gty_status resize_result;
 };
 
 static void lock_admission(gty_posix_termio *io) {
@@ -36,9 +43,18 @@ static void lock_admission(gty_posix_termio *io) {
 static void unlock_admission(gty_posix_termio *io) {
     if (mtx_unlock(&io->admission_lock) != thrd_success) abort();
 }
+/* Admission lock held. A claimed operation is exclusively owned by the
+ * pump; never cancel it or overwrite an already published ACK. */
+static void cancel_pending_resize(gty_posix_termio *io, gty_status status) {
+    if (io->resize_phase == RESIZE_PENDING) {
+        io->resize_result = status;
+        io->resize_phase = RESIZE_ACK;
+    }
+}
 static void fence_input(gty_posix_termio *io) {
     lock_admission(io);
     if (io->admission_status == GTY_OK) io->admission_status = GTY_CLOSED;
+    cancel_pending_resize(io, io->admission_status);
     unlock_admission(io);
 }
 
@@ -47,9 +63,11 @@ static void fence_input(gty_posix_termio *io) {
  * error; the controller must arrange owner quiescence before destruction. */
 static gty_status notify_owner(gty_posix_termio *io) {
     gty_status status = gty_posix_pty_wake(io->pty);
-    if (status != GTY_OK &&
-        (io->admission_status == GTY_OK || io->admission_status == GTY_CLOSED))
-        io->admission_status = status;
+    if (status != GTY_OK) {
+        if (io->admission_status == GTY_OK || io->admission_status == GTY_CLOSED)
+            io->admission_status = status;
+        cancel_pending_resize(io, io->admission_status);
+    }
     return status;
 }
 
@@ -84,22 +102,46 @@ static gty_status fail(gty_posix_termio *io, gty_status status) {
             ? io->admission_status : status;
     }
     io->admission_status = io->failure;
+    cancel_pending_resize(io, io->failure);
     unlock_admission(io);
     (void)gty_screen_set_synchronized_output(&io->terminal.screen, false);
     return io->failure;
 }
 
-/* Only the I/O owner executes the requested shutdown. Observe the fence at
- * turn boundaries, including immediately after a blocked poll is awakened. */
-static gty_status service_control(gty_posix_termio *io) {
-    lock_admission(io);
-    const gty_status status = io->admission_status;
-    const bool stop = io->stop_requested;
-    unlock_admission(io);
-    if (status != GTY_OK && status != GTY_CLOSED) return fail(io, status);
-    if (!stop) return GTY_OK;
-    const gty_status retired = gty_posix_termio_stop(io);
-    return retired == GTY_OK ? GTY_CLOSED : fail(io, retired);
+static gty_status resize_owner(gty_posix_termio *io, uint16_t cols, uint16_t rows);
+
+/* Only the I/O owner executes the request. Claim under admission, execute
+ * outside it, publish one exact result; stop has priority over untaken work.
+ * At most one resize per pump, even if the controller consumes its ACK and
+ * immediately posts another. Recheck the stop/error fence after execution. */
+static gty_status service_control(gty_posix_termio *io, bool *serviced, bool *resized) {
+    for (;;) {
+        lock_admission(io);
+        const gty_status status = io->admission_status;
+        const bool stop = io->stop_requested;
+        const bool claim = status == GTY_OK && !stop && !*serviced &&
+            io->resize_phase == RESIZE_PENDING;
+        const uint16_t cols = io->resize_cols, rows = io->resize_rows;
+        if (claim) io->resize_phase = RESIZE_CLAIMED;
+        unlock_admission(io);
+        if (status != GTY_OK && status != GTY_CLOSED) return fail(io, status);
+        if (stop) {
+            const gty_status retired = gty_posix_termio_stop(io);
+            return retired == GTY_OK ? GTY_CLOSED : fail(io, retired);
+        }
+        if (!claim) return GTY_OK;
+        *serviced = true;
+        const bool changed = io->terminal.screen.cols != cols || io->terminal.screen.rows != rows;
+        const gty_status applied = resize_owner(io, cols, rows);
+        lock_admission(io);
+        if (io->resize_phase != RESIZE_CLAIMED) abort();
+        io->resize_result = applied;
+        io->resize_phase = RESIZE_ACK;
+        unlock_admission(io);
+        if (applied == GTY_OK) *resized = changed;
+        if (io->failure != GTY_OK) return io->failure;
+        /* Precommit resize failure is an error ACK, not a failed pump. */
+    }
 }
 
 gty_status gty_posix_termio_launch(stl_allocator allocator,
@@ -169,6 +211,47 @@ gty_status gty_posix_termio_enqueue_input(gty_posix_termio *io,
     return status;
 }
 
+gty_status gty_posix_termio_request_resize(gty_posix_termio *io,
+    uint16_t cols, uint16_t rows, uint64_t *out_token) {
+    if (io == NULL || out_token == NULL || cols == 0u || rows == 0u ||
+        cols > GTY_MAX_SCREEN_COLS || rows > GTY_MAX_SCREEN_ROWS)
+        return GTY_INVALID_ARGUMENT;
+    lock_admission(io);
+    gty_status status = io->admission_status;
+    if (status == GTY_OK) {
+        if (io->resize_phase != RESIZE_EMPTY || io->resize_token == UINT64_MAX) {
+            status = GTY_CAPACITY_EXCEEDED;
+        } else {
+            ++io->resize_token;
+            io->resize_cols = cols;
+            io->resize_rows = rows;
+            io->resize_phase = RESIZE_PENDING;
+            status = notify_owner(io);
+            if (status == GTY_OK) *out_token = io->resize_token;
+            else io->resize_phase = RESIZE_EMPTY; /* No token was published. */
+        }
+    }
+    unlock_admission(io);
+    return status;
+}
+
+gty_status gty_posix_termio_take_resize(gty_posix_termio *io,
+    uint64_t token, gty_status *out_result) {
+    if (io == NULL || token == 0u || out_result == NULL) return GTY_INVALID_ARGUMENT;
+    lock_admission(io);
+    gty_status status = GTY_INVALID_STATE;
+    if (io->resize_phase != RESIZE_EMPTY && token == io->resize_token) {
+        status = GTY_TIMEOUT;
+        if (io->resize_phase == RESIZE_ACK) {
+            *out_result = io->resize_result;
+            io->resize_phase = RESIZE_EMPTY;
+            status = GTY_OK;
+        }
+    }
+    unlock_admission(io);
+    return status;
+}
+
 gty_status gty_posix_termio_request_stop(gty_posix_termio *io) {
     if (io == NULL) return GTY_INVALID_ARGUMENT;
     lock_admission(io);
@@ -179,6 +262,7 @@ gty_status gty_posix_termio_request_stop(gty_posix_termio *io) {
             io->stop_requested = true;
             io->admission_status = GTY_CLOSED;
             status = notify_owner(io);
+            cancel_pending_resize(io, io->admission_status);
         }
     }
     unlock_admission(io);
@@ -233,10 +317,11 @@ gty_status gty_posix_termio_pump(gty_posix_termio *io, uint32_t timeout_ms,
     if (io == NULL || out_tick == NULL) return GTY_INVALID_ARGUMENT;
     if (io->failure != GTY_OK) return io->failure;
     if (io->stopped) return GTY_CLOSED;
-    gty_status status = service_control(io);
+    bool resize_serviced = false;
+    gty_posix_termio_tick tick = {0};
+    gty_status status = service_control(io, &resize_serviced, &tick.resized);
     if (status != GTY_OK) return status;
     if (io->eof) return GTY_CLOSED;
-    gty_posix_termio_tick tick = {0};
     status = advance(io, &tick.delay_ms);
     if (status != GTY_OK) return fail(io, status);
     unsigned events = GTY_POSIX_PTY_READ | GTY_POSIX_PTY_WAKE;
@@ -244,11 +329,12 @@ gty_status gty_posix_termio_pump(gty_posix_termio *io, uint32_t timeout_ms,
         (ring_spsc_read_available(io->input) != 0u ||
          ring_spsc_read_available(io->replies) != 0u))
         events |= GTY_POSIX_PTY_WRITE;
-    const uint32_t wait = tick.delay_ms < timeout_ms ? tick.delay_ms : timeout_ms;
+    const uint32_t wait = resize_serviced ? 0u :
+        (tick.delay_ms < timeout_ms ? tick.delay_ms : timeout_ms);
     unsigned ready = 0u;
     status = gty_posix_pty_poll(io->pty, events, wait, &ready);
     if (status != GTY_OK && status != GTY_TIMEOUT) return fail(io, status);
-    status = service_control(io);
+    status = service_control(io, &resize_serviced, &tick.resized);
     if (status != GTY_OK) return status;
     status = advance(io, &tick.delay_ms);
     if (status != GTY_OK) return fail(io, status);
@@ -266,7 +352,7 @@ gty_status gty_posix_termio_pump(gty_posix_termio *io, uint32_t timeout_ms,
         } else if (status == GTY_TIMEOUT) status = GTY_OK;
         if (status != GTY_OK) return fail(io, status);
     }
-    status = service_control(io);
+    status = service_control(io, &resize_serviced, &tick.resized);
     if (status != GTY_OK) return status;
     if (!io->write_closed && (ready & GTY_POSIX_PTY_WRITE) != 0u) {
         status = flush_one(io, &tick.written_bytes);
@@ -292,8 +378,9 @@ gty_status gty_posix_termio_sync(gty_posix_termio *io, gty_render_state *state,
     return gty_render_state_sync(state, &io->terminal.screen, out_rows);
 }
 
-gty_status gty_posix_termio_resize(gty_posix_termio *io, uint16_t cols, uint16_t rows) {
-    if (io == NULL || cols == 0u || rows == 0u) return GTY_INVALID_ARGUMENT;
+static gty_status resize_owner(gty_posix_termio *io, uint16_t cols, uint16_t rows) {
+    if (cols == 0u || rows == 0u || cols > GTY_MAX_SCREEN_COLS || rows > GTY_MAX_SCREEN_ROWS)
+        return GTY_INVALID_ARGUMENT;
     if (io->failure != GTY_OK) return io->failure;
     if (io->stopped || io->eof) return GTY_CLOSED;
     gty_screen *screen = &io->terminal.screen;
@@ -309,6 +396,17 @@ gty_status gty_posix_termio_resize(gty_posix_termio *io, uint16_t cols, uint16_t
     status = gty_posix_pty_resize(io->pty, cols, rows);
     gty_screen_destroy(&previous);
     return status == GTY_OK ? GTY_OK : fail(io, status);
+}
+
+gty_status gty_posix_termio_resize(gty_posix_termio *io, uint16_t cols, uint16_t rows) {
+    if (io == NULL) return GTY_INVALID_ARGUMENT;
+    lock_admission(io);
+    const bool idle = io->resize_phase == RESIZE_EMPTY;
+    const gty_status status = io->admission_status;
+    unlock_admission(io);
+    if (status != GTY_OK) return status;
+    if (!idle) return GTY_INVALID_STATE;
+    return resize_owner(io, cols, rows);
 }
 
 gty_status gty_posix_termio_poll_exit(gty_posix_termio *io, uint32_t *out_code) {
@@ -330,6 +428,7 @@ gty_status gty_posix_termio_stop(gty_posix_termio *io) {
     lock_admission(io);
     io->stop_requested = true;
     if (io->admission_status == GTY_OK) io->admission_status = GTY_CLOSED;
+    cancel_pending_resize(io, io->admission_status);
     unlock_admission(io);
     gty_status status = gty_posix_pty_close(io->pty);
     if (status == GTY_OK)
