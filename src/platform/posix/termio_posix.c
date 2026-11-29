@@ -1,6 +1,7 @@
 #include <cleartty/termio_posix_worker.h>
 #include <cleartty/terminal.h>
 #include "../../common/allocation_internal.h"
+#include "posix_io_internal.h"
 
 #include <cstl/vec_alloc.h>
 #include <queue/ring_buffer_spsc.h>
@@ -88,11 +89,9 @@ static gty_status reply(void *context, const uint8_t *bytes, size_t length) {
 }
 
 static gty_status advance(gty_posix_termio *io, uint32_t *out_delay) {
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return GTY_DEPENDENCY_ERROR;
-    const uint64_t ms = (uint64_t)now.tv_sec * UINT64_C(1000) +
-        (uint64_t)now.tv_nsec / UINT64_C(1000000);
-    return gty_terminal_advance_time(&io->terminal, ms, out_delay);
+    uint64_t ms;
+    const gty_status status = clock_ms(&ms);
+    return status == GTY_OK ? gty_terminal_advance_time(&io->terminal, ms, out_delay) : status;
 }
 
 static gty_status fail(gty_posix_termio *io, gty_status status) {
@@ -474,6 +473,8 @@ struct gty_posix_termio_worker {
     cnd_t changed;
     thrd_t thread;
     bool finished, joined;
+    int event[2]; /* Stable from launch through join; gate protects the latch. */
+    bool notification_pending;
     uint64_t activity;
     gty_status execution, shutdown_failure;
     gty_render_state *snapshot;
@@ -494,10 +495,29 @@ static void worker_wait_changed(gty_posix_termio_worker *worker) {
     if (cnd_wait(&worker->changed, &worker->gate) != thrd_success) abort();
 }
 
+/* Gate held. The pipe is a binary latch, not an event queue. Only this
+ * service writes/reads it, and the borrowed descriptor is poll-only.
+ * A broken private descriptor is an ownership invariant violation, not
+ * permission to leave a GUI waiter blocked with a false success. */
+static void worker_notify(gty_posix_termio_worker *worker) {
+    if (worker->notification_pending) return;
+    const uint8_t byte = 1u;
+    ssize_t count;
+    do { count = write(worker->event[1], &byte, 1u); } while (count < 0 && errno == EINTR);
+    if (count != 1) {
+        const int error = errno;
+        fprintf(stderr, "ClearTTY POSIX worker: notification write returned %ld, errno=%d\n",
+            (long)count, error);
+        abort();
+    }
+    worker->notification_pending = true;
+}
+
 /* Gate held. This counter cannot alias a previous observation. */
 static void worker_activity(gty_posix_termio_worker *worker) {
     if (worker->activity == UINT64_MAX) abort();
     ++worker->activity;
+    worker_notify(worker);
 }
 
 static int worker_main(void *context) {
@@ -524,6 +544,7 @@ static int worker_main(void *context) {
             worker->execution = worker->io->failure != GTY_OK
                 ? worker->io->failure : execution;
             worker->finished = true;
+            worker_notify(worker);
             worker_changed(worker);
             worker_unlock(worker);
             return 0;
@@ -565,10 +586,15 @@ gty_status gty_posix_termio_worker_launch(stl_allocator allocator,
     if (status != GTY_OK) return status;
     gty_posix_termio_worker *worker = storage;
     worker->allocator = allocator;
+    worker->event[0] = worker->event[1] = -1;
     int rc = mtx_init(&worker->gate, mtx_plain);
     if (rc != thrd_success) { status = thread_error(rc); goto free_owner; }
     rc = cnd_init(&worker->changed);
     if (rc != thrd_success) { status = thread_error(rc); goto free_gate; }
+    if (!private_pipe(worker->event, true)) {
+        status = GTY_DEPENDENCY_ERROR;
+        goto free_condition;
+    }
     status = gty_posix_termio_launch(allocator, options, &worker->io);
     if (status != GTY_OK) goto free_condition;
     rc = thrd_create(&worker->thread, worker_main, worker);
@@ -581,6 +607,8 @@ gty_status gty_posix_termio_worker_launch(stl_allocator allocator,
     return GTY_OK;
 
 free_condition:
+    release_fd(worker->event[0]);
+    release_fd(worker->event[1]);
     cnd_destroy(&worker->changed);
 free_gate:
     mtx_destroy(&worker->gate);
@@ -636,6 +664,59 @@ gty_status gty_posix_termio_worker_wait_activity(gty_posix_termio_worker *worker
     }
     worker_unlock(worker);
     return status;
+}
+
+gty_status gty_posix_termio_worker_activity_fd(gty_posix_termio_worker *worker,
+    int *out_fd) {
+    if (worker == NULL || out_fd == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    *out_fd = worker->event[0];
+    return GTY_OK;
+}
+
+/* Gate held. No other producer or consumer can interleave the byte removal
+ * with the snapshot and latch reset. A later publication makes it readable. */
+static gty_status take_notification(gty_posix_termio_worker *worker,
+    gty_posix_termio_notification *out) {
+    if (!worker->notification_pending)
+        return worker->finished ? GTY_CLOSED : GTY_TIMEOUT;
+    uint8_t byte;
+    ssize_t count;
+    do { count = read(worker->event[0], &byte, 1u); } while (count < 0 && errno == EINTR);
+    if (count != 1 || byte != 1u) {
+        const int error = errno;
+        fprintf(stderr, "ClearTTY POSIX worker: notification read returned %ld, errno=%d\n",
+            (long)count, error);
+        abort();
+    }
+    *out = (gty_posix_termio_notification){
+        .sequence = worker->activity, .finished = worker->finished,
+        .execution = worker->finished ? worker->execution : GTY_OK
+    };
+    worker->notification_pending = false;
+    return GTY_OK;
+}
+
+gty_status gty_posix_termio_worker_wait_notification(gty_posix_termio_worker *worker,
+    uint32_t timeout_ms, gty_posix_termio_notification *out) {
+    if (worker == NULL || out == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    worker_lock(worker);
+    gty_status status = take_notification(worker, out);
+    worker_unlock(worker);
+    if (status != GTY_TIMEOUT || timeout_ms == 0u) return status;
+    struct pollfd fd = {.fd = worker->event[0], .events = POLLIN};
+    status = poll_ready(&fd, 1u, timeout_ms);
+    if (status != GTY_OK) return status;
+    if ((fd.revents & (POLLNVAL | POLLHUP | POLLERR)) != 0 ||
+        (fd.revents & POLLIN) == 0)
+        return GTY_DEPENDENCY_ERROR;
+    worker_lock(worker);
+    status = take_notification(worker, out);
+    worker_unlock(worker);
+    /* The sole controller is the sole consumer. Readiness cannot vanish. */
+    if (status != GTY_OK) abort();
+    return GTY_OK;
 }
 
 gty_status gty_posix_termio_worker_poll(gty_posix_termio_worker *worker,
@@ -732,6 +813,8 @@ void gty_posix_termio_worker_destroy(gty_posix_termio_worker *worker) {
     if (worker == NULL) return;
     if (gty_posix_termio_worker_stop(worker) != GTY_OK) abort();
     gty_posix_termio_destroy(worker->io);
+    release_fd(worker->event[0]);
+    release_fd(worker->event[1]);
     cnd_destroy(&worker->changed);
     mtx_destroy(&worker->gate);
     stl_allocator allocator = worker->allocator;
