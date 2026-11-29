@@ -72,7 +72,7 @@ jobs:
 
       - name: Set up vcpkg with the curl and files cache
         id: vcpkg
-        uses: qigao/vcpkg-cache/.github/actions/setup-vcpkg-curl-cache@ec58174a83d92c8423feeb9d4aac05219bb03424 # v0.1.9
+        uses: qigao/vcpkg-cache/.github/actions/setup-vcpkg-curl-cache@fb4283a43bd2e224408e3966bb28f0ee8a715f14 # merged #323; release pin pending
         with:
           mode: read
           restore-packages: "false"

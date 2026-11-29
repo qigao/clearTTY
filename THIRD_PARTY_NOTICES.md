@@ -11,7 +11,7 @@ version-selection mechanism. Data-only imports are identified separately below.
 | Dependency | Resolved version | Source | License |
 | --- | --- | --- | --- |
 | glad | 0.1.36 | https://github.com/Dav1dde/glad | MIT; generated Khronos material also carries Apache-2.0/Khronos notices |
-| FreeType | 2.13.3, local port revision3 | https://gitlab.freedesktop.org/freetype/freetype | FreeType License (FTL), selected from its dual-license offer |
+| FreeType | 2.13.3, shared vcpkg-cache port revision3 | https://gitlab.freedesktop.org/freetype/freetype | FreeType License (FTL), selected from its dual-license offer |
 | libpng | 1.6.59 | https://github.com/pnggroup/libpng/tree/v1.6.59 | PNG Reference Library License v2 |
 | libjpeg-turbo | 3.2.0, local port revision1 | https://github.com/libjpeg-turbo/libjpeg-turbo/tree/3.2.0 | IJG License; BSD-3-Clause (see installed notices) |
 | aklomp/base64 | 0.5.2, port revision1; commit9e8ed65048ff0f703fad3deb03bf66ac7f78a4d7 | https://github.com/aklomp/base64 | BSD-2-Clause |
@@ -494,7 +494,7 @@ limitations under the License.
 
 ## FreeType allocation rollback patch and vcpkg port recipe
 
-ports/freetype pins upstream VER-2-13-3 with the original archive SHA512. The
+The shared [vcpkg-cache FreeType port](https://github.com/qigao/vcpkg-cache/tree/fb4283a43bd2e224408e3966bb28f0ee8a715f14/ports/freetype) pins upstream VER-2-13-3 with the original archive SHA512. The
 recipe and its original patches come from microsoft/vcpkg's2.13.3 port tree
 8a2c633dcc14eaabdb31cf4637242f4e3c2f3fa2; original files were verified against
 the installed SPDX checksums before editing. Source: https://github.com/microsoft/vcpkg.
@@ -808,8 +808,9 @@ error and existing non-null mappings, with no retry or replacement language.
 See ports/harfbuzz/language-conversion-failure.md and its patch; the twenty-second
 note ships with original copyright. No current GUI caller selects this reverse API.
 
-ClearTTY FreeType local revision3 rolls back the empty variation blend shell
+The shared FreeType port revision3 rolls back the empty variation blend shell
 when its initial mmvar allocation fails, preventing a destructor NULL dereference
 while preserving the original error. The existing hash/BDF rollback patches and
-original notices remain. See ports/freetype/variation-allocation-rollback.md and
-variation-allocation-rollback.patch; this note ships with original copyright.
+original notices remain. The shared port retains the identical variation-allocation-rollback
+patch and installs its note under share/freetype. ClearTTY packages that installed
+note and the original copyright; no local FreeType overlay remains.

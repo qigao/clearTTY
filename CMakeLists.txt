@@ -175,7 +175,7 @@ install(FILES ports/harfbuzz/language-owner-allocator.md
   DESTINATION "${CMAKE_INSTALL_DATADIR}/cleartty/licenses/harfbuzz" COMPONENT Runtime)
 install(FILES ports/harfbuzz/language-conversion-failure.md
   DESTINATION "${CMAKE_INSTALL_DATADIR}/cleartty/licenses/harfbuzz" COMPONENT Runtime)
-install(FILES ports/freetype/variation-allocation-rollback.md
+install(FILES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/freetype/variation-allocation-rollback.md"
   DESTINATION "${CMAKE_INSTALL_DATADIR}/cleartty/licenses/freetype" COMPONENT Runtime)
 
 if(CLEARTTY_BUILD_PACKAGE)
