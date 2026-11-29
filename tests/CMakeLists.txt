@@ -234,6 +234,8 @@ cleartty_add_test(cleartty_render_request_test render_request_test.c)
 target_link_libraries(cleartty_render_request_test PRIVATE ClearTTY::Render)
 cleartty_add_test(cleartty_render_frame_test render_frame_test.c)
 target_link_libraries(cleartty_render_frame_test PRIVATE ClearTTY::Render)
+cleartty_add_test(cleartty_glyph_batch_test glyph_batch_test.c)
+target_link_libraries(cleartty_glyph_batch_test PRIVATE ClearTTY::Render)
 
 cleartty_add_test(cleartty_grapheme_test grapheme_test.c)
 target_link_libraries(cleartty_grapheme_test PRIVATE ClearTTY::Render)

@@ -1,4 +1,5 @@
 #include <cleartty/font.h>
+#include <cleartty/glyph_batch.h>
 #include <cleartty/terminal.h>
 #include <tinytest.h>
 #include <math.h>
@@ -89,6 +90,22 @@ suite("bounded COLRv1 paint graphs") {
         check_equal(cells[0].bearing_x, (int16_t)geometry[kind][0]);
         check_equal(cells[0].bearing_y, (int16_t)(12 - geometry[kind][1]));
         check_equal(cells[0].glyph_w, (uint32_t)geometry[kind][2]); check_equal(cells[0].glyph_h, (uint32_t)geometry[kind][3]);
+        gty_font_metrics metrics;
+        check_equal(gty_font_get_metrics(font, &metrics), GTY_OK);
+        gty_glyph_layout layout = {
+            .cols = state.cols, .rows = state.rows,
+            .cell_width = metrics.cell_width, .cell_height = metrics.cell_height,
+            .atlas_width = atlas.width, .atlas_height = atlas.height,
+            .atlas_count = 1u, .rgba_mask = UINT32_C(1)
+        };
+        check_equal(gty_font_get_paints(font, &layout.paints, &layout.paint_count), GTY_OK);
+        uint64_t paint_work;
+        check_equal(gty_glyph_batch_validate(&layout, cells, count, &paint_work), GTY_OK);
+        gty_glyph_rect dst = gty_glyph_destination(&layout, &cells[0]);
+        check_equal(dst.x, (int32_t)geometry[kind][0]);
+        check_equal(dst.y, (int32_t)(12 - geometry[kind][1]));
+        check_equal(dst.width, (uint32_t)geometry[kind][2]);
+        check_equal(dst.height, (uint32_t)geometry[kind][3]);
         unsigned x = cells[0].glyph_w / 2u, y = cells[0].glyph_h / 2u;
         const uint8_t *pixel = atlas.pixels + ((size_t)(cells[0].glyph_y + y) * atlas.width + cells[0].glyph_x + x) * 4u;
         bool blue = kind == TEST_COLR_REFERENCE || kind == TEST_COLR_NESTED_CLIP || kind == TEST_COLR_SRC_OVER;

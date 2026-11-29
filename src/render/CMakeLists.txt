@@ -1,4 +1,4 @@
-add_library(cleartty_render STATIC cell_builder.c frame.c render_scene.c render_pipeline.c render_pipeline_frame.c render_request.c render_worker.c render_barrier.c)
+add_library(cleartty_render STATIC cell_builder.c frame.c render_scene.c render_pipeline.c render_pipeline_frame.c render_request.c render_worker.c render_barrier.c glyph_batch.c)
 add_library(ClearTTY::Render ALIAS cleartty_render)
 target_include_directories(cleartty_render PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
