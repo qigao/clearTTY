@@ -7,6 +7,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -25,7 +26,11 @@ struct gty_posix_pty {
 };
 
 static void release_fd(int fd) {
-    if (fd >= 0 && close(fd) != 0) abort();
+    if (fd >= 0 && close(fd) != 0) {
+        const int error = errno;
+        fprintf(stderr, "ClearTTY POSIX PTY: close(fd=%d) failed, errno=%d\n", fd, error);
+        abort();
+    }
 }
 
 static bool private_fd(int *fd) {
@@ -304,10 +309,19 @@ static gty_status wait_child(gty_posix_pty *pty, int flags, uint32_t *out_code) 
         int status;
         pid_t result = reap(pty->child, &status, flags);
         if (result == 0) return GTY_TIMEOUT;
-        if (result != pty->child) return GTY_DEPENDENCY_ERROR;
+        if (result != pty->child) {
+            const int error = errno;
+            fprintf(stderr, "ClearTTY POSIX PTY: waitpid(child=%ld, flags=%d) returned %ld, errno=%d\n",
+                (long)pty->child, flags, (long)result, error);
+            return GTY_DEPENDENCY_ERROR;
+        }
         if (WIFEXITED(status)) pty->exit_code = (uint32_t)WEXITSTATUS(status);
         else if (WIFSIGNALED(status)) pty->exit_code = 128u + (uint32_t)WTERMSIG(status);
-        else abort();
+        else {
+            fprintf(stderr, "ClearTTY POSIX PTY: waitpid(child=%ld) returned nonterminal status=%d\n",
+                (long)pty->child, status);
+            abort();
+        }
         pty->reaped = true;
         pty->child = 0;
     }
@@ -331,7 +345,12 @@ static gty_status observe_child_exit(pid_t child, bool *out_exited) {
     int result;
     do { result = waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT); }
     while (result < 0 && errno == EINTR);
-    if (result != 0) return GTY_DEPENDENCY_ERROR;
+    if (result != 0) {
+        const int error = errno;
+        fprintf(stderr, "ClearTTY POSIX PTY: waitid(child=%ld, WEXITED|WNOHANG|WNOWAIT) failed, errno=%d\n",
+            (long)child, error);
+        return GTY_DEPENDENCY_ERROR;
+    }
     *out_exited = info.si_pid == child &&
         (info.si_code == CLD_EXITED || info.si_code == CLD_KILLED ||
          info.si_code == CLD_DUMPED);
@@ -342,11 +361,20 @@ gty_status gty_posix_pty_close(gty_posix_pty *pty) {
     if (pty == NULL) return GTY_INVALID_ARGUMENT;
     if (!pty->reaped) {
         if (kill(-pty->child, SIGKILL) != 0 && errno != ESRCH) {
-            if (errno != EPERM) return GTY_DEPENDENCY_ERROR;
+            const int error = errno;
+            if (error != EPERM) {
+                fprintf(stderr, "ClearTTY POSIX PTY: kill(group=%ld, SIGKILL) failed, errno=%d\n",
+                    (long)pty->child, error);
+                return GTY_DEPENDENCY_ERROR;
+            }
             bool exited;
             gty_status status = observe_child_exit(pty->child, &exited);
             if (status != GTY_OK) return status;
-            if (!exited) return GTY_DEPENDENCY_ERROR;
+            if (!exited) {
+                fprintf(stderr, "ClearTTY POSIX PTY: group=%ld returned EPERM and leader is not yet waitable\n",
+                    (long)pty->child);
+                return GTY_DEPENDENCY_ERROR;
+            }
         }
         uint32_t code;
         gty_status status = gty_posix_pty_wait(pty, &code);
@@ -358,7 +386,11 @@ gty_status gty_posix_pty_close(gty_posix_pty *pty) {
 }
 void gty_posix_pty_destroy(gty_posix_pty *pty) {
     if (pty == NULL) return;
-    if (gty_posix_pty_close(pty) != GTY_OK) abort();
+    const gty_status status = gty_posix_pty_close(pty);
+    if (status != GTY_OK) {
+        fprintf(stderr, "ClearTTY POSIX PTY: destroy cannot retire child, status=%d\n", (int)status);
+        abort();
+    }
     release_fd(pty->wake[0]);
     release_fd(pty->wake[1]);
     stl_allocator allocator = pty->allocator;
