@@ -88,6 +88,15 @@ int main(int argc, char **argv) {
         return transfer(STDOUT_FILENO, (uint8_t *)&child, sizeof(child), 1) ? 24 : 54;
     }
 
+    if (strcmp(argv[1], "control-resize") == 0) {
+        int received;
+        if (sigwait(&signals, &received) != 0 || received != SIGWINCH ||
+            ioctl(STDIN_FILENO, TIOCGWINSZ, &size) != 0 ||
+            size.ws_col != 101u || size.ws_row != 37u) return 59;
+        uint8_t confirmed[] = "\x1b[37;1HRESIZE-OK";
+        return transfer(STDOUT_FILENO, confirmed, sizeof(confirmed) - 1u, 1) ? 23 : 60;
+    }
+
     if (strcmp(argv[1], "control-input") == 0) {
         uint8_t input[3];
         if (!transfer(STDIN_FILENO, input, sizeof(input), 0) ||

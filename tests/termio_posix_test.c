@@ -5,15 +5,20 @@
 #include <stdlib.h>
 #include <signal.h>
 #include <threads/threads.h>
+#include "allocation_fixture.h"
 
-static gty_status launch(char *mode, gty_posix_termio **out) {
+static gty_status launch_with(stl_allocator allocator, char *mode, gty_posix_termio **out) {
     char *argv[] = {"cleartty-posix-child", mode, "/", NULL};
     char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
     const gty_posix_termio_options options = {
         .process = {80u, 24u, CLEARTTY_POSIX_PTY_CHILD, argv, envp, "/"},
         .history_rows = 32u, .cell_width = 8u, .cell_height = 16u
     };
-    return gty_posix_termio_launch(gty_heap_allocator(), &options, out);
+    return gty_posix_termio_launch(allocator, &options, out);
+}
+
+static gty_status launch(char *mode, gty_posix_termio **out) {
+    return launch_with(gty_heap_allocator(), mode, out);
 }
 
 static bool matches(const gty_render_state *state, uint32_t row, const char *text) {
@@ -47,7 +52,7 @@ typedef struct control_run {
     gty_posix_termio *io;
     gty_status status, exit_status;
     uint32_t code;
-    size_t written;
+    size_t written, resized;
     bool eof, closed_tick_unchanged;
 } control_run;
 
@@ -61,6 +66,7 @@ static int drive_control_owner(void *context) {
             break;
         }
         run->written += tick.written_bytes;
+        if (tick.resized) ++run->resized;
         if (tick.eof) {
             run->eof = true;
             break;
@@ -76,10 +82,12 @@ suite("actual POSIX child through shared terminal owner") {
     static gty_posix_termio *io;
     static gty_render_state state;
     static bool trace_retirement;
+    static allocation_probe allocation;
     before_each() {
         io = NULL;
         state = (gty_render_state){0};
         trace_retirement = false;
+        allocation = (allocation_probe){.limit = SIZE_MAX, .failure = STL_OUT_OF_MEMORY};
     }
     after_each() {
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: snapshot destroy begin\n");
@@ -87,6 +95,8 @@ suite("actual POSIX child through shared terminal owner") {
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy begin\n");
         gty_posix_termio_destroy(io);
         io = NULL;
+        check_equal(allocation.used, (size_t)0u);
+        check_equal(allocation.live, (size_t)0u);
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy complete\n");
     }
 
@@ -210,6 +220,107 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_stop(io), GTY_OK);
     }
 
+    it("serializes an exact resize ACK and rejects pending or unconsumed replacement") {
+        check_equal(launch("control-resize", &io), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(until_text(io, &state, 0u, "PTY-READY"), GTY_OK);
+        uint64_t token = 0u, rejected = 99u;
+        check_equal(gty_posix_termio_request_resize(io, 0u, 24u, &rejected), GTY_INVALID_ARGUMENT);
+        check_equal(rejected, UINT64_C(99));
+        check_equal(gty_posix_termio_request_resize(io, 80u, 24u, &token), GTY_OK);
+        check_greater(token, UINT64_C(0));
+        gty_status ack = GTY_IO_ERROR;
+        check_equal(gty_posix_termio_take_resize(io, token, &ack), GTY_TIMEOUT);
+        check_equal(ack, GTY_IO_ERROR);
+        check_equal(gty_posix_termio_take_resize(io, token + 1u, &ack), GTY_INVALID_STATE);
+        check_equal(gty_posix_termio_request_resize(io, 101u, 37u, &rejected), GTY_CAPACITY_EXCEEDED);
+        check_equal(rejected, UINT64_C(99));
+        check_equal(gty_posix_termio_resize(io, 101u, 37u), GTY_INVALID_STATE);
+        gty_posix_termio_tick tick;
+        check_equal(gty_posix_termio_pump(io, UINT32_MAX, &tick), GTY_OK);
+        check_false(tick.resized);
+        check_equal(gty_posix_termio_request_resize(io, 101u, 37u, &rejected), GTY_CAPACITY_EXCEEDED);
+        check_equal(gty_posix_termio_take_resize(io, token, &ack), GTY_OK);
+        check_equal(ack, GTY_OK);
+        check_equal(gty_posix_termio_take_resize(io, token, &ack), GTY_INVALID_STATE);
+
+        control_run run = {.io = io, .status = GTY_INVALID_STATE, .exit_status = GTY_INVALID_STATE};
+        thrd_t thread;
+        int created = thrd_create(&thread, drive_control_owner, &run);
+        check_equal(created, thrd_success);
+        if (created != thrd_success) return;
+        uint64_t next = 0u;
+        const gty_status posted = gty_posix_termio_request_resize(io, 101u, 37u, &next);
+        if (posted != GTY_OK) (void)gty_posix_termio_request_stop(io);
+        int result;
+        if (thrd_join(thread, &result) != thrd_success) abort();
+        check_equal(result, 0);
+        check_equal(posted, GTY_OK);
+        check_greater(next, token);
+        check_equal(run.status, GTY_OK);
+        check_true(run.eof);
+        check_equal(run.resized, (size_t)1u);
+        check_equal(run.exit_status, GTY_OK);
+        check_equal(run.code, 23u);
+        check_equal(gty_posix_termio_take_resize(io, token, &ack), GTY_INVALID_STATE);
+        check_equal(gty_posix_termio_take_resize(io, next, &ack), GTY_OK);
+        check_equal(ack, GTY_OK);
+        check_equal(gty_posix_termio_request_resize(io, 80u, 24u, &rejected), GTY_CLOSED);
+        gty_render_state_destroy(&state);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 37u, 101u), GTY_OK);
+        size_t copied;
+        check_equal(gty_posix_termio_sync(io, &state, &copied), GTY_OK);
+        check_true(matches(&state, 36u, "RESIZE-OK"));
+    }
+
+    it("cancels an untaken resize before stop without changing the retained grid") {
+        check_equal(launch("hold", &io), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(until_text(io, &state, 0u, "PTY-READY"), GTY_OK);
+        uint64_t token = 0u;
+        check_equal(gty_posix_termio_request_resize(io, 101u, 37u, &token), GTY_OK);
+        check_equal(gty_posix_termio_request_stop(io), GTY_OK);
+        gty_status ack = GTY_IO_ERROR;
+        check_equal(gty_posix_termio_take_resize(io, token, &ack), GTY_OK);
+        check_equal(ack, GTY_CLOSED);
+        uint64_t rejected = 99u;
+        check_equal(gty_posix_termio_request_resize(io, 80u, 24u, &rejected), GTY_CLOSED);
+        check_equal(rejected, UINT64_C(99));
+        gty_posix_termio_tick tick = {.delay_ms = 99u};
+        check_equal(gty_posix_termio_pump(io, UINT32_MAX, &tick), GTY_CLOSED);
+        check_equal(tick.delay_ms, 99u);
+        size_t copied;
+        check_equal(gty_posix_termio_sync(io, &state, &copied), GTY_OK);
+        check_true(matches(&state, 0u, "PTY-READY"));
+        uint32_t code = 0u;
+        check_equal(gty_posix_termio_poll_exit(io, &code), GTY_OK);
+        check_equal(code, 128u + (uint32_t)SIGKILL);
+    }
+
+    it("returns a precommit allocation failure in the exact resize ACK and retains the old grid") {
+        check_equal(launch_with(allocation_probe_allocator(&allocation), "hold", &io), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(until_text(io, &state, 0u, "PTY-READY"), GTY_OK);
+        uint64_t token = 0u;
+        check_equal(gty_posix_termio_request_resize(io, 101u, 37u, &token), GTY_OK);
+        const size_t retained = allocation.used;
+        allocation.fail_at = allocation.calls + 1u;
+        gty_posix_termio_tick tick;
+        check_equal(gty_posix_termio_pump(io, UINT32_MAX, &tick), GTY_OK);
+        check_false(tick.resized);
+        gty_status ack = GTY_OK;
+        check_equal(gty_posix_termio_take_resize(io, token, &ack), GTY_OK);
+        check_equal(ack, GTY_OUT_OF_MEMORY);
+        check_equal(allocation.calls, allocation.fail_at);
+        check_equal(allocation.used, retained);
+        size_t copied;
+        check_equal(gty_posix_termio_sync(io, &state, &copied), GTY_OK);
+        check_true(matches(&state, 0u, "PTY-READY"));
+        const uint8_t byte = 'x';
+        check_equal(gty_posix_termio_enqueue_input(io, &byte, 1u), GTY_OK);
+        check_equal(gty_posix_termio_stop(io), GTY_OK);
+    }
+
     for (unsigned live = 1u; live <= 2u; ++live) {
     it("fences the first real parser failure without replaying the native bytes live_child=%u", (unsigned)(live == 1u)) {
         trace_retirement = true;
@@ -241,6 +352,9 @@ suite("actual POSIX child through shared terminal owner") {
         const uint8_t byte = 'x';
         check_equal(gty_posix_termio_enqueue_input(io, &byte, 1u), GTY_INVALID_DATA);
         check_equal(gty_posix_termio_request_stop(io), GTY_INVALID_DATA);
+        uint64_t token = 99u;
+        check_equal(gty_posix_termio_request_resize(io, 101u, 37u, &token), GTY_INVALID_DATA);
+        check_equal(token, UINT64_C(99));
         if (live == 1u) {
             uint32_t code = 99u;
             check_equal(gty_posix_termio_poll_exit(io, &code), GTY_TIMEOUT);

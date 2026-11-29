@@ -16,7 +16,7 @@ typedef struct gty_posix_termio_options {
 typedef struct gty_posix_termio_tick {
     size_t read_bytes, written_bytes;
     size_t pending_input, pending_replies;
-    bool woken, eof, write_closed;
+    bool woken, eof, write_closed, resized; /* A changed grid committed this turn. */
     uint32_t delay_ms; /* Next shared terminal timer; UINT32_MAX idle. */
 } gty_posix_termio_tick;
 
@@ -24,7 +24,8 @@ typedef struct gty_posix_termio_tick {
  * plus two fixed Salts byte rings. No private parser or native worker thread.
  * Launch, pump, sync, resize, wait, stop and destroy require one serialized
  * I/O/lifecycle owner. One external controller may concurrently enqueue input,
- * request stop or wake; those calls must pin the owner through return. Launch borrows
+ * publish/consume resize, request stop or wake; those calls must pin the owner
+ * through return. Launch borrows
  * options only through return and constructs all parser/queue storage before
  * starting the child. Native PTY launch coordination still applies. No claim
  * of keyboard extension, clipboard, external media or complete Session ABI. */
@@ -43,7 +44,9 @@ gty_status gty_posix_termio_enqueue_input(gty_posix_termio *io,
 
 /* At most one bounded native read and write per turn. The wait is bounded by
  * caller timeout and the shared terminal timer; idle timeout is a successful
- * empty tick. A partial native write retains its unconsumed span ahead of the
+ * empty tick. Service at most one resize request per turn; return promptly
+ * after a resize already handled at entry, even for an infinite wait.
+ * A partial native write retains its unconsumed span ahead of the
  * other channel. EOF is published once, releases synchronized output, and
  * retains the final screen; later pump returns CLOSED. An admitted stop request
  * is serviced on the I/O owner at turn boundaries (before/after poll, before
@@ -61,7 +64,28 @@ gty_status gty_posix_termio_pump(gty_posix_termio *io, uint32_t timeout_ms,
  * native child. Native resize failure after commit fences further execution. */
 gty_status gty_posix_termio_sync(gty_posix_termio *io, gty_render_state *state,
     size_t *out_rows);
+/* Direct owner operation for a serialized host. Do not mix with a live
+ * controller resize transaction; that transaction completes via its ACK. */
 gty_status gty_posix_termio_resize(gty_posix_termio *io, uint16_t cols, uint16_t rows);
+
+/* One fixed controller request slot: pending, claimed, or unconsumed ACK.
+ * Request copies validated dimensions, allocates a nonzero monotonic token,
+ * and wakes the owner. OK means publication only. Full slot -> CAPACITY_EXCEEDED;
+ * token exhaustion -> CAPACITY_EXCEEDED. A wake failure fences admission and
+ * returns no token; no native resize is executed for that rejected publication.
+ * Output token unchanged on error. Same-size request is a successful no-op. */
+gty_status gty_posix_termio_request_resize(gty_posix_termio *io,
+    uint16_t cols, uint16_t rows, uint64_t *out_token);
+/* Nonblocking exact-token ACK consume: TIMEOUT while pending/claimed,
+ * INVALID_STATE for empty/stale/wrong token. OK publishes the owner's operation
+ * status (including an allocation or native error) and releases the slot.
+ * Untaken requests are cancelled with CLOSED on stop/EOF/write-close, or the
+ * first failure on error. A claimed request finishes before owner stop; its
+ * ACK describes that operation, not a guarantee of a later frame or child
+ * redraw. Acknowledged geometry is not reserved against later operations.
+ * Outputs unchanged unless ACK consumed. All calls serialize on admission. */
+gty_status gty_posix_termio_take_resize(gty_posix_termio *io,
+    uint64_t token, gty_status *out_result);
 gty_status gty_posix_termio_poll_exit(gty_posix_termio *io, uint32_t *out_code);
 /* Blocking child wait; drain output first to avoid a full native PTY queue.
  * Unlike stop, this does not signal or terminate the child. */
