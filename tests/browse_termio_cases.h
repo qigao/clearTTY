@@ -66,7 +66,7 @@ suite("native browse selection owner") {
         check_equal(gty_termio_copy_for_clipboard(&io,text,sizeof(text),&length),GTY_OK); check_equal(text,"\xe4\xb8\xad" "c");
         check_equal(browse_test_move(&io,GTY_TEXT_LEFT,2u,&state),GTY_OK);
         check_equal(gty_termio_copy_for_clipboard(&io,text,sizeof(text),&length),GTY_OK); check_equal(text,"b\xe4\xb8\xad");
-        check_equal(memory.calls,calls); check_equal(io.selection_row_count,1u);
+        check_equal(memory.calls,calls); check_equal(io.selected.selection_row_count,1u);
     }
     it("extends word selections through soft wraps with the shared separator policy") {
         check_equal(browse_test_feed(&io,"abcdefghij kl"),GTY_OK);
@@ -76,7 +76,7 @@ suite("native browse selection owner") {
         check_equal(gty_termio_copy_for_clipboard(&io,text,sizeof(text),&length),GTY_OK); check_equal(text,"abcdefghij");
         check_equal(browse_test_move(&io,GTY_TEXT_WORD_NEXT,1u,&state),GTY_OK);
         check_equal(gty_termio_copy_for_clipboard(&io,text,sizeof(text),&length),GTY_OK); check_equal(text,"abcdefghij kl");
-        check_equal(state.unit,GTY_SELECT_WORD); check_equal(io.selection_row_count,2u);
+        check_equal(state.unit,GTY_SELECT_WORD); check_equal(io.selected.selection_row_count,2u);
     }
     it("selects logical lines across soft wraps and retains hard copy boundaries") {
         check_equal(browse_test_feed(&io,"abcdefghij\r\nnext"),GTY_OK);
@@ -94,7 +94,7 @@ suite("native browse selection owner") {
         check_equal(browse_test_select(&io,GTY_SELECT_RECTANGLE,&state),GTY_OK);
         check_equal(browse_test_move(&io,GTY_TEXT_DOWN,1u,&state),GTY_OK);
         check_equal(gty_termio_copy_for_clipboard(&io,text,sizeof(text),&length),GTY_OK); check_equal(text,"\xe4\xb8\xad\r\nb");
-        check_true(io.selection.rectangular); check_equal(state.unit,GTY_SELECT_RECTANGLE);
+        check_true(io.selected.selection.rectangular); check_equal(state.unit,GTY_SELECT_RECTANGLE);
     }
     it("exports complete combining and ZWJ graphemes through the existing clipboard-copy path") {
         check_equal(browse_test_feed(&io,"e\xcc\x81 \xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb"),GTY_OK);
@@ -107,11 +107,11 @@ suite("native browse selection owner") {
     }
     it("ends selection on clear while keeping mode and clears a prior pointer range on entry") {
         check_equal(browse_test_feed(&io,"abc"),GTY_OK);
-        check_equal(gty_termio_selection_begin_unit(&io,0u,0u,GTY_SELECT_WORD),GTY_OK); check_true(io.selection.active);
-        check_equal(browse_test_op(&io,GTY_BROWSE_ENTER,&state),GTY_OK); check_false(io.selection.active);
+        check_equal(gty_termio_selection_begin_unit(&io,0u,0u,GTY_SELECT_WORD),GTY_OK); check_true(io.selected.selection.active);
+        check_equal(browse_test_op(&io,GTY_BROWSE_ENTER,&state),GTY_OK); check_false(io.selected.selection.active);
         check_equal(browse_test_select(&io,GTY_SELECT_CHARACTER,&state),GTY_OK);
-        check_equal(browse_test_op(&io,GTY_BROWSE_CLEAR,&state),GTY_OK); check_true(state.cursor.active); check_false(state.selecting); check_false(io.selection.active);
-        check_equal(browse_test_move(&io,GTY_TEXT_LEFT,1u,&state),GTY_OK); check_false(io.selection.active);
+        check_equal(browse_test_op(&io,GTY_BROWSE_CLEAR,&state),GTY_OK); check_true(state.cursor.active); check_false(state.selecting); check_false(io.selected.selection.active);
+        check_equal(browse_test_move(&io,GTY_TEXT_LEFT,1u,&state),GTY_OK); check_false(io.selected.selection.active);
     }
     it("remaps the same visual anchor with surviving rows and cancels it on eviction") {
         check_equal(browse_test_feed(&io,"abc\r\ndef\r\nghi\r\njkl"),GTY_OK);
@@ -119,12 +119,12 @@ suite("native browse selection owner") {
         check_equal(browse_test_seek(&io,1u,1u,&state),GTY_OK);
         check_equal(browse_test_select(&io,GTY_SELECT_CHARACTER,&state),GTY_OK);
         check_equal(browse_test_feed(&io,"\r\nmno\r\npqr\r\nstu\r\nvwx"),GTY_OK);
-        gty_termio_revalidate_selection(&io);
+        gty_selection_owner_revalidate(&io.selected, &io.terminal.screen);
         check_equal(browse_test_op(&io,GTY_BROWSE_GET,&state),GTY_OK); check_true(state.selecting);
-        check_equal(io.selection_anchor_row,0u); check_equal(state.cursor.point.row,0u);
+        check_equal(io.selected.selection_anchor_row,0u); check_equal(state.cursor.point.row,0u);
         check_equal(browse_test_move(&io,GTY_TEXT_RIGHT,1u,&state),GTY_OK);
         check_equal(gty_termio_copy_for_clipboard(&io,text,sizeof(text),&length),GTY_OK); check_equal(text,"ef");
-        check_equal(browse_test_feed(&io,"\r\nyz"),GTY_OK); gty_termio_revalidate_selection(&io);
+        check_equal(browse_test_feed(&io,"\r\nyz"),GTY_OK); gty_selection_owner_revalidate(&io.selected, &io.terminal.screen);
         check_equal(browse_test_op(&io,GTY_BROWSE_GET,&state),GTY_OK); check_true(state.cursor.active); check_false(state.selecting);
     }
     it("cancels overwritten selection without leaving mode or extending an expired anchor") {
@@ -132,18 +132,18 @@ suite("native browse selection owner") {
         check_equal(browse_test_op(&io,GTY_BROWSE_ENTER,&state),GTY_OK);
         check_equal(browse_test_seek(&io,0u,1u,&state),GTY_OK);
         check_equal(browse_test_select(&io,GTY_SELECT_WORD,&state),GTY_OK);
-        check_equal(browse_test_feed(&io,"\x1b[Hxxx"),GTY_OK); gty_termio_revalidate_selection(&io);
+        check_equal(browse_test_feed(&io,"\x1b[Hxxx"),GTY_OK); gty_selection_owner_revalidate(&io.selected, &io.terminal.screen);
         check_equal(browse_test_op(&io,GTY_BROWSE_GET,&state),GTY_OK); check_true(state.cursor.active); check_false(state.selecting);
-        check_equal(browse_test_move(&io,GTY_TEXT_RIGHT,1u,&state),GTY_OK); check_false(io.selection.active);
+        check_equal(browse_test_move(&io,GTY_TEXT_RIGHT,1u,&state),GTY_OK); check_false(io.selected.selection.active);
     }
     it("retains mode while reset and bank changes invalidate selected rows") {
         check_equal(browse_test_feed(&io,"abc"),GTY_OK);
         check_equal(browse_test_op(&io,GTY_BROWSE_ENTER,&state),GTY_OK);
         check_equal(browse_test_select(&io,GTY_SELECT_LINE,&state),GTY_OK);
-        check_equal(browse_test_feed(&io,"\x1b[?1049h"),GTY_OK); gty_termio_revalidate_selection(&io);
+        check_equal(browse_test_feed(&io,"\x1b[?1049h"),GTY_OK); gty_selection_owner_revalidate(&io.selected, &io.terminal.screen);
         check_equal(browse_test_op(&io,GTY_BROWSE_GET,&state),GTY_OK); check_true(state.cursor.active); check_false(state.selecting);
         check_equal(browse_test_select(&io,GTY_SELECT_CHARACTER,&state),GTY_OK);
-        check_equal(browse_test_feed(&io,"\x1b" "c"),GTY_OK); gty_termio_revalidate_selection(&io);
+        check_equal(browse_test_feed(&io,"\x1b" "c"),GTY_OK); gty_selection_owner_revalidate(&io.selected, &io.terminal.screen);
         check_equal(browse_test_op(&io,GTY_BROWSE_GET,&state),GTY_OK); check_true(state.cursor.active); check_false(state.selecting);
     }
     it("searches from the browse point and moves it through exact and existing TRE results") {
@@ -155,7 +155,7 @@ suite("native browse selection owner") {
         check_equal(gty_termio_find(&io,vstr_from_cstr("one"),false,true,&match),GTY_OK); check_true(match.found); check_equal(match.row,1u);
         check_equal(browse_test_op(&io,GTY_BROWSE_GET,&state),GTY_OK); check_false(state.selecting); check_equal(state.cursor.point.row,1u); check_equal(state.cursor.point.col,0u);
         check_equal(gty_termio_find(&io,vstr_from_cstr("one"),false,false,&match),GTY_OK); check_true(match.wrapped); check_equal(match.row,0u);
-        check_equal(browse_test_move(&io,GTY_TEXT_WORD_NEXT,1u,&state),GTY_OK); check_false(io.selection.active); check_equal(state.cursor.point.col,4u);
+        check_equal(browse_test_move(&io,GTY_TEXT_WORD_NEXT,1u,&state),GTY_OK); check_false(io.selected.selection.active); check_equal(state.cursor.point.col,4u);
         check_equal(gty_termio_find_regex(&io,vstr_from_cstr("o.e"),true,true,&match),GTY_OK); check_true(match.found); check_equal(match.row,0u); check_equal(match.first_col,0u);
         check_equal(browse_test_op(&io,GTY_BROWSE_GET,&state),GTY_OK); check_equal(state.cursor.point.col,0u);
         check_equal(gty_termio_copy_for_clipboard(&io,text,sizeof(text),&length),GTY_OK); check_equal(text,"one");
@@ -168,14 +168,14 @@ suite("native browse selection owner") {
         check_equal(browse_test_seek(&io,0u,0u,&state),GTY_OK);
         io.terminal.screen.row_tokens[0] = 0u;
         uint64_t generation = io.terminal.screen.generation;
-        check_equal(browse_test_select(&io,GTY_SELECT_LINE,&state),GTY_CAPACITY_EXCEEDED); check_false(io.selection.active);
+        check_equal(browse_test_select(&io,GTY_SELECT_LINE,&state),GTY_CAPACITY_EXCEEDED); check_false(io.selected.selection.active);
         check_equal(io.terminal.screen.generation,generation);
         io.terminal.screen.row_tokens[0] = 42u;
         check_equal(browse_test_select(&io,GTY_SELECT_CHARACTER,&state),GTY_OK);
         io.terminal.screen.row_tokens[1] = 0u; generation = io.terminal.screen.generation;
         check_equal(browse_test_move(&io,GTY_TEXT_DOWN,1u,&state),GTY_CAPACITY_EXCEEDED);
         check_equal(io.terminal.screen.generation,generation); check_equal(io.terminal.screen._browse.point.row,0u);
-        check_true(io.selection_browsing); check_equal(io.selection.last_row,0u);
+        check_true(io.selected.selection_browsing); check_equal(io.selected.selection.last_row,0u);
     }
     it("propagates malformed target data before cursor commit and preserves caller state") {
         check_equal(browse_test_op(&io,GTY_BROWSE_ENTER,&state),GTY_OK);
