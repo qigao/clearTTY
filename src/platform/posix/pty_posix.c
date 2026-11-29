@@ -16,6 +16,8 @@
 struct gty_posix_pty {
     stl_allocator allocator;
     int master;
+    /* Immutable after publication, retained through close until final destroy. */
+    int wake[2];
     pid_t child;
     uint16_t cols, rows;
     bool reaped;
@@ -37,6 +39,25 @@ static bool private_fd(int *fd) {
     return fcntl(*fd, F_SETFD, FD_CLOEXEC) == 0;
 }
 
+static bool private_pipe(int fd[2], bool nonblocking) {
+#if defined(__linux__)
+    if (pipe2(fd, O_CLOEXEC | (nonblocking ? O_NONBLOCK : 0)) != 0)
+        return false;
+#elif defined(__APPLE__)
+    if (pipe(fd) != 0) return false;
+#else
+#error "Select an explicitly supported POSIX PTY platform"
+#endif
+    if (!private_fd(&fd[0]) || !private_fd(&fd[1])) return false;
+#if defined(__APPLE__)
+    if (nonblocking &&
+        (fcntl(fd[0], F_SETFL, O_NONBLOCK) != 0 ||
+         fcntl(fd[1], F_SETFL, O_NONBLOCK) != 0))
+        return false;
+#endif
+    return true;
+}
+
 static bool set_size(int fd, uint16_t cols, uint16_t rows) {
     struct winsize size = {0};
     size.ws_col = cols;
@@ -52,9 +73,10 @@ static _Noreturn void child_failure(int fd) {
 }
 
 static _Noreturn void launch_child(const gty_posix_pty_options *options, int master, int slave,
-    int report_read, int report_write) {
+    int report_read, int report_write, const int wake[2]) {
     /* Native child path: no allocator, stdio, locale, logging or host locks. */
     if (close(report_read) != 0 || close(master) != 0 ||
+        close(wake[0]) != 0 || close(wake[1]) != 0 ||
         setsid() < 0 || ioctl(slave, TIOCSCTTY, 0) != 0)
         child_failure(report_write);
 
@@ -102,6 +124,7 @@ gty_status gty_posix_pty_launch(stl_allocator allocator,
     gty_posix_pty *pty = storage;
     pty->allocator = allocator;
     pty->master = -1;
+    pty->wake[0] = pty->wake[1] = -1;
     pty->cols = options->cols;
     pty->rows = options->rows;
 
@@ -116,18 +139,11 @@ gty_status gty_posix_pty_launch(stl_allocator allocator,
     slave = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (!private_fd(&slave) || !set_size(slave, options->cols, options->rows))
         goto fail;
-#if defined(__linux__)
-    if (pipe2(report, O_CLOEXEC) != 0) goto fail;
-#elif defined(__APPLE__)
-    if (pipe(report) != 0) goto fail;
-#else
-#error "Select an explicitly supported POSIX PTY platform"
-#endif
-    if (!private_fd(&report[0]) || !private_fd(&report[1])) goto fail;
+    if (!private_pipe(report, false) || !private_pipe(pty->wake, true)) goto fail;
 
     pid_t child = fork();
     if (child < 0) goto fail;
-    if (child == 0) launch_child(options, pty->master, slave, report[0], report[1]);
+    if (child == 0) launch_child(options, pty->master, slave, report[0], report[1], pty->wake);
 
     release_fd(slave);
     slave = -1;
@@ -153,6 +169,8 @@ fail:
     release_fd(report[1]);
     release_fd(slave);
     release_fd(pty->master);
+    release_fd(pty->wake[0]);
+    release_fd(pty->wake[1]);
     allocator.deallocate(allocator.context, storage, bytes);
     return status;
 }
@@ -164,15 +182,40 @@ static gty_status clock_ms(uint64_t *out) {
     return GTY_OK;
 }
 
+gty_status gty_posix_pty_wake(gty_posix_pty *pty) {
+    if (pty == NULL) return GTY_INVALID_ARGUMENT;
+    /* The read end stays live until every producer has quiesced. */
+    const uint8_t byte = 1u;
+    ssize_t n;
+    do { n = write(pty->wake[1], &byte, 1u); } while (n < 0 && errno == EINTR);
+    if (n == 1 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)))
+        return GTY_OK;
+    return GTY_DEPENDENCY_ERROR;
+}
+
+static gty_status consume_wake(int fd) {
+    /* Bounded drain: a constantly active producer cannot monopolize poll.
+     * Excess pending bytes remain readable on the next dispatch. */
+    uint8_t bytes[4096];
+    ssize_t n;
+    do { n = read(fd, bytes, sizeof(bytes)); } while (n < 0 && errno == EINTR);
+    return n > 0 ? GTY_OK : GTY_DEPENDENCY_ERROR;
+}
+
 gty_status gty_posix_pty_poll(gty_posix_pty *pty, unsigned events,
     uint32_t timeout_ms, unsigned *out_ready) {
-    const unsigned mask = GTY_POSIX_PTY_READ | GTY_POSIX_PTY_WRITE;
+    const unsigned mask = GTY_POSIX_PTY_READ | GTY_POSIX_PTY_WRITE | GTY_POSIX_PTY_WAKE;
     if (pty == NULL || out_ready == NULL || events == 0u || (events & ~mask) != 0u)
         return GTY_INVALID_ARGUMENT;
     if (pty->master < 0) return GTY_CLOSED;
-    struct pollfd fd = {.fd = pty->master};
-    if ((events & GTY_POSIX_PTY_READ) != 0u) fd.events |= POLLIN;
-    if ((events & GTY_POSIX_PTY_WRITE) != 0u) fd.events |= POLLOUT;
+    struct pollfd fds[2] = {
+        {.fd = (events & (GTY_POSIX_PTY_READ | GTY_POSIX_PTY_WRITE)) != 0u
+            ? pty->master : -1},
+        {.fd = (events & GTY_POSIX_PTY_WAKE) != 0u ? pty->wake[0] : -1,
+         .events = POLLIN}
+    };
+    if ((events & GTY_POSIX_PTY_READ) != 0u) fds[0].events |= POLLIN;
+    if ((events & GTY_POSIX_PTY_WRITE) != 0u) fds[0].events |= POLLOUT;
     const bool infinite = timeout_ms == UINT32_MAX;
     uint64_t start = 0u;
     if (!infinite) {
@@ -182,15 +225,22 @@ gty_status gty_posix_pty_poll(gty_posix_pty *pty, unsigned events,
     uint64_t remaining = timeout_ms;
     for (;;) {
         const int delay = infinite ? -1 : remaining > (uint64_t)INT_MAX ? INT_MAX : (int)remaining;
-        int result = poll(&fd, 1u, delay);
+        int result = poll(fds, 2u, delay);
         if (result > 0) {
-            if ((fd.revents & POLLNVAL) != 0) return GTY_DEPENDENCY_ERROR;
+            if ((fds[0].revents & POLLNVAL) != 0 ||
+                (fds[1].revents & (POLLNVAL | POLLHUP | POLLERR)) != 0)
+                return GTY_DEPENDENCY_ERROR;
             unsigned ready = 0u;
-            if ((fd.revents & (POLLIN | POLLHUP | POLLERR)) != 0)
+            if ((fds[0].revents & (POLLIN | POLLHUP | POLLERR)) != 0)
                 ready |= GTY_POSIX_PTY_READ;
-            if ((fd.revents & POLLOUT) != 0 &&
-                (fd.revents & (POLLHUP | POLLERR)) == 0)
+            if ((fds[0].revents & POLLOUT) != 0 &&
+                (fds[0].revents & (POLLHUP | POLLERR)) == 0)
                 ready |= GTY_POSIX_PTY_WRITE;
+            if ((fds[1].revents & POLLIN) != 0) {
+                gty_status status = consume_wake(pty->wake[0]);
+                if (status != GTY_OK) return status;
+                ready |= GTY_POSIX_PTY_WAKE;
+            }
             ready &= events;
             if (ready == 0u) return GTY_CLOSED;
             *out_ready = ready;
@@ -287,6 +337,8 @@ gty_status gty_posix_pty_close(gty_posix_pty *pty) {
 void gty_posix_pty_destroy(gty_posix_pty *pty) {
     if (pty == NULL) return;
     if (gty_posix_pty_close(pty) != GTY_OK) abort();
+    release_fd(pty->wake[0]);
+    release_fd(pty->wake[1]);
     stl_allocator allocator = pty->allocator;
     allocator.deallocate(allocator.context, pty, sizeof(*pty));
 }

@@ -315,3 +315,27 @@ terminal identity, argv/env/cwd, initial size, SIGWINCH and resized dimensions,
 exact 8192-byte binary input/output, EOF, exit status, close/reap, failed exec/cwd,
 and selected allocator failure. Windows ConPTY and its existing gate are unchanged.
 Native evidence is pending until the exact candidate HEAD passes CI.
+
+### M4b — Interruptible native POSIX owner wait
+
+M4a #32 merged at `d116efe0f21bcdc711c9de3cd102b68051563cfb`. Exact tested HEAD
+`5ed2c39e295e7864eb36b2851e68b5713c5dbbb2` passed [Native Windows #48](https://github.com/qigao/clearTTY/actions/runs/46210792860) (510/510 build, 41/41 CTests)
+and [Native Portable Core #26](https://github.com/qigao/clearTTY/actions/runs/46210792893) (360/360 build and 49/49 CTests on each Linux x64/ARM64 and macOS ARM64).
+
+The existing native PTY now owns a separate nonblocking CLOEXEC wake pipe.
+Only wake publication is concurrently callable. The serialized I/O owner polls
+READ, WRITE and/or WAKE against the same timeout budget. A wake is independent of
+child output/exit, consumes a bounded batch of notifications and is not a counted
+request queue. Full-pipe notification coalescing preserves pending work without
+blocking producers. The caller still owns publication/synchronization of control
+requests and the lifecycle fence. Both wake descriptors remain pinned after PTY
+close until all producers join and the owner is destroyed. Launch failure and
+forked-child paths retire the private descriptors; the existing Darwin descriptor
+creation/fork coordination requirement is unchanged.
+
+The existing real native PTY suite now verifies simultaneous child output and
+preposted wake, cross-thread owner notification followed by join, a 131072-wake
+burst with bounded drain and idle timeout, and wake lifetime through close.
+No test exclusions or additional CI probes. Full native acceptance is pending.
+Actual input/control queue integration, cancellation request admission, I/O worker
+termination and complete TermIO/Session support remain separate tasks.

@@ -16,7 +16,7 @@ typedef struct gty_posix_pty_options {
     const char *directory; /* NULL inherits cwd; otherwise absolute path. */
 } gty_posix_pty_options;
 
-/* Single lifecycle/I/O owner; serialize all operations, including launches.
+/* Single lifecycle/I/O owner; serialize operations other than wake, including launches.
  * Host must coordinate fork/spawn with descriptor creation (Darwin pipe +
  * CLOEXEC), keep unrelated descriptors CLOEXEC and not reap this child or
  * suppress SIGCHLD reaping. No allocator calls in the forked child.
@@ -28,11 +28,25 @@ typedef struct gty_posix_pty_options {
 gty_status gty_posix_pty_launch(stl_allocator allocator,
     const gty_posix_pty_options *options, gty_posix_pty **out_pty);
 
-enum { GTY_POSIX_PTY_READ = 1u, GTY_POSIX_PTY_WRITE = 2u };
-/* Poll the live master for requested directions; UINT32_MAX waits indefinitely.
+enum {
+    GTY_POSIX_PTY_READ = 1u, GTY_POSIX_PTY_WRITE = 2u,
+    GTY_POSIX_PTY_WAKE = 4u
+};
+/* Publish a coalescible owner wake, including from a different thread. This is
+ * the only concurrent operation: it neither reads nor mutates lifecycle state,
+ * closes the master, nor cancels a child. Callers pin the owner through return;
+ * all wake producers must be fenced and joined before destroy. Wakes may still
+ * be published after close while the owner remains pinned. A full wake pipe
+ * already contains a pending notification. It is not a counted message queue.
+ * Request data and its synchronization belong to the caller. */
+gty_status gty_posix_pty_wake(gty_posix_pty *pty);
+
+/* Poll the live master and/or wake channel; UINT32_MAX waits indefinitely.
  * HUP is readable so queued output can drain before EOF. Finite waits use one
- * monotonic budget across EINTR. No busy loop; output changes only on OK.
- * This slice has no cross-thread cancellation or independent half-close. */
+ * monotonic budget across EINTR. A selected wake consumes a bounded batch of
+ * pending notifications; simultaneous terminal readiness is preserved.
+ * No busy loop; output changes only on OK. A wake is not a terminal EOF or an
+ * input message. Independent half-close remains unsupported. */
 gty_status gty_posix_pty_poll(gty_posix_pty *pty, unsigned events,
     uint32_t timeout_ms, unsigned *out_ready);
 
@@ -54,7 +68,8 @@ gty_status gty_posix_pty_wait(gty_posix_pty *pty, uint32_t *out_code);
 /* Close the live master and terminate/reap the initial child process group
  * while its leader PID is still owned. This is not an arbitrary descendant
  * tree guarantee (other groups/sessions can escape). Never signal a reaped
- * PID. Close is idempotent; destroy requires successful retirement. */
+ * PID. Close is idempotent and retains the wake channel until destroy.
+ * Destroy requires successful retirement and all wake producers joined. */
 gty_status gty_posix_pty_close(gty_posix_pty *pty);
 void gty_posix_pty_destroy(gty_posix_pty *pty);
 
