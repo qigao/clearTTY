@@ -2,6 +2,8 @@
 #include "allocation_fixture.h"
 #include <tinytest.h>
 #include <signal.h>
+#include <errno.h>
+#include <sys/wait.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -174,6 +176,33 @@ suite("real Linux and macOS POSIX PTY") {
         events = 99u;
         check_equal(gty_posix_pty_poll(owner, GTY_POSIX_PTY_WAKE, 0u, &events), GTY_CLOSED);
         check_equal(events, 99u);
+    }
+
+    it("closes a naturally exited but unreaped child without losing its exit status") {
+        check_equal(launch(allocation_probe_allocator(&memory), "exit-unreaped",
+            CLEARTTY_POSIX_PTY_CHILD, "/", &owner), GTY_OK);
+        uint8_t ready[9];
+        check_equal(read_exact(owner, ready, sizeof(ready)), GTY_OK);
+        check_equal(memcmp(ready, "PTY-READY", sizeof(ready)), 0);
+        pid_t child = 0;
+        check_equal(read_exact(owner, (uint8_t *)&child, sizeof(child)), GTY_OK);
+        check_greater(child, (pid_t)0);
+        if (child <= 0) return;
+        /* Observe a real exited child without reaping or modifying it. The
+         * production owner still owns its PID and sole wait/reap obligation. */
+        siginfo_t info = {0};
+        int result;
+        do { result = waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT); }
+        while (result < 0 && errno == EINTR);
+        check_equal(result, 0);
+        check_equal(info.si_pid, child);
+        check_equal(info.si_code, CLD_EXITED);
+        check_equal(info.si_status, 24);
+        check_equal(gty_posix_pty_close(owner), GTY_OK);
+        uint32_t code = 0u;
+        check_equal(gty_posix_pty_wait(owner, &code), GTY_OK);
+        check_equal(code, 24u);
+        check_equal(gty_posix_pty_close(owner), GTY_OK);
     }
 
     it("terminates and reaps the owned child, preserves status, and closes the master once") {
