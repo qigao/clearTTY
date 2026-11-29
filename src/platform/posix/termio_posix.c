@@ -1,4 +1,4 @@
-#include <cleartty/termio_posix.h>
+#include <cleartty/termio_posix_worker.h>
 #include <cleartty/terminal.h>
 #include "../../common/allocation_internal.h"
 
@@ -252,19 +252,24 @@ gty_status gty_posix_termio_take_resize(gty_posix_termio *io,
     return status;
 }
 
+/* Admission lock held. Managed shutdown may publish its distinct stop even
+ * after an input/resize notification error, without replaying that operation
+ * or replacing its first error. The controller never closes the live PTY. */
+static gty_status publish_stop_locked(gty_posix_termio *io) {
+    if (io->stop_requested) return GTY_OK;
+    io->stop_requested = true;
+    if (io->admission_status == GTY_OK) io->admission_status = GTY_CLOSED;
+    const gty_status status = notify_owner(io);
+    cancel_pending_resize(io, io->admission_status);
+    return status;
+}
+
 gty_status gty_posix_termio_request_stop(gty_posix_termio *io) {
     if (io == NULL) return GTY_INVALID_ARGUMENT;
     lock_admission(io);
     gty_status status = io->admission_status;
-    if (status == GTY_OK || status == GTY_CLOSED) {
-        status = GTY_OK;
-        if (!io->stop_requested) {
-            io->stop_requested = true;
-            io->admission_status = GTY_CLOSED;
-            status = notify_owner(io);
-            cancel_pending_resize(io, io->admission_status);
-        }
-    }
+    if (status == GTY_OK || status == GTY_CLOSED)
+        status = publish_stop_locked(io);
     unlock_admission(io);
     return status;
 }
@@ -455,4 +460,280 @@ void gty_posix_termio_destroy(gty_posix_termio *io) {
     mtx_destroy(&io->admission_lock);
     stl_allocator allocator = io->allocator;
     allocator.deallocate(allocator.context, io, sizeof(*io));
+}
+
+
+/* Managed service over the same owner pump. The gate protects published
+ * worker completion and one synchronous snapshot borrow. Never hold it
+ * across the pump, snapshot execution, child wait or thread join. The only
+ * nested lock order is controller gate -> TermIO admission. */
+struct gty_posix_termio_worker {
+    stl_allocator allocator;
+    gty_posix_termio *io;
+    mtx_t gate;
+    cnd_t changed;
+    thrd_t thread;
+    bool finished, joined;
+    uint64_t activity;
+    gty_status execution, shutdown_failure;
+    gty_render_state *snapshot;
+    gty_status snapshot_status;
+    size_t snapshot_rows;
+};
+
+static void worker_lock(gty_posix_termio_worker *worker) {
+    if (mtx_lock(&worker->gate) != thrd_success) abort();
+}
+static void worker_unlock(gty_posix_termio_worker *worker) {
+    if (mtx_unlock(&worker->gate) != thrd_success) abort();
+}
+static void worker_changed(gty_posix_termio_worker *worker) {
+    if (cnd_broadcast(&worker->changed) != thrd_success) abort();
+}
+static void worker_wait_changed(gty_posix_termio_worker *worker) {
+    if (cnd_wait(&worker->changed, &worker->gate) != thrd_success) abort();
+}
+
+/* Gate held. This counter cannot alias a previous observation. */
+static void worker_activity(gty_posix_termio_worker *worker) {
+    if (worker->activity == UINT64_MAX) abort();
+    ++worker->activity;
+}
+
+static int worker_main(void *context) {
+    gty_posix_termio_worker *worker = context;
+    bool terminal = false;
+    gty_status execution = GTY_OK;
+    for (;;) {
+        worker_lock(worker);
+        if (worker->snapshot != NULL) {
+            gty_render_state *state = worker->snapshot;
+            worker_unlock(worker);
+            const uint64_t generation = worker->io->terminal.screen.generation;
+            size_t rows = 0u;
+            const gty_status status = gty_posix_termio_sync(worker->io, state, &rows);
+            worker_lock(worker);
+            if (status == GTY_OK && worker->io->terminal.screen.generation != generation)
+                worker_activity(worker);
+            worker->snapshot_status = status;
+            worker->snapshot_rows = rows;
+            worker->snapshot = NULL;
+            worker_changed(worker);
+        }
+        if (terminal) {
+            worker->execution = worker->io->failure != GTY_OK
+                ? worker->io->failure : execution;
+            worker->finished = true;
+            worker_changed(worker);
+            worker_unlock(worker);
+            return 0;
+        }
+        worker_unlock(worker);
+        const uint64_t generation = worker->io->terminal.screen.generation;
+        gty_posix_termio_tick tick;
+        const gty_status status = gty_posix_termio_pump(worker->io, UINT32_MAX, &tick);
+        if (status != GTY_OK) {
+            execution = status == GTY_CLOSED && worker->io->stopped &&
+                worker->io->failure == GTY_OK ? GTY_OK : status;
+            terminal = true;
+        } else if (tick.eof) {
+            /* EOF is not a license to terminate a naturally exiting child. */
+            terminal = true;
+        }
+        worker_lock(worker);
+        if (status == GTY_OK && (tick.read_bytes != 0u || tick.resized ||
+            worker->io->terminal.screen.generation != generation))
+            worker_activity(worker);
+        worker_changed(worker); /* The pump may have published a resize ACK. */
+        worker_unlock(worker);
+    }
+}
+
+static gty_status thread_error(int status) {
+    return status == thrd_nomem ? GTY_OUT_OF_MEMORY : GTY_DEPENDENCY_ERROR;
+}
+
+gty_status gty_posix_termio_worker_launch(stl_allocator allocator,
+    const gty_posix_termio_options *options, gty_posix_termio_worker **out) {
+    if (!gty_allocator_valid(allocator) || options == NULL || out == NULL)
+        return GTY_INVALID_ARGUMENT;
+    *out = NULL;
+    void *storage = NULL;
+    size_t bytes;
+    gty_status status = gty_array_allocate(allocator, 1u, sizeof(gty_posix_termio_worker),
+        &storage, &bytes);
+    if (status != GTY_OK) return status;
+    gty_posix_termio_worker *worker = storage;
+    worker->allocator = allocator;
+    int rc = mtx_init(&worker->gate, mtx_plain);
+    if (rc != thrd_success) { status = thread_error(rc); goto free_owner; }
+    rc = cnd_init(&worker->changed);
+    if (rc != thrd_success) { status = thread_error(rc); goto free_gate; }
+    status = gty_posix_termio_launch(allocator, options, &worker->io);
+    if (status != GTY_OK) goto free_condition;
+    rc = thrd_create(&worker->thread, worker_main, worker);
+    if (rc != thrd_success) {
+        status = thread_error(rc);
+        gty_posix_termio_destroy(worker->io);
+        goto free_condition;
+    }
+    *out = worker;
+    return GTY_OK;
+
+free_condition:
+    cnd_destroy(&worker->changed);
+free_gate:
+    mtx_destroy(&worker->gate);
+free_owner:
+    allocator.deallocate(allocator.context, storage, bytes);
+    return status;
+}
+
+gty_status gty_posix_termio_worker_enqueue_input(gty_posix_termio_worker *worker,
+    const uint8_t *bytes, size_t length) {
+    if (worker == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    return gty_posix_termio_enqueue_input(worker->io, bytes, length);
+}
+
+gty_status gty_posix_termio_worker_resize(gty_posix_termio_worker *worker,
+    uint16_t cols, uint16_t rows) {
+    if (worker == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    worker_lock(worker);
+    uint64_t token;
+    gty_status status = gty_posix_termio_request_resize(worker->io, cols, rows, &token);
+    if (status == GTY_OK) {
+        gty_status applied;
+        for (;;) {
+            status = gty_posix_termio_take_resize(worker->io, token, &applied);
+            if (status != GTY_TIMEOUT) break;
+            /* A terminating pump must terminalize every admitted request. */
+            if (worker->finished) abort();
+            worker_wait_changed(worker);
+        }
+        if (status == GTY_OK) status = applied;
+    }
+    worker_unlock(worker);
+    return status;
+}
+
+gty_status gty_posix_termio_worker_wait_activity(gty_posix_termio_worker *worker,
+    uint64_t after, uint64_t *out_sequence) {
+    if (worker == NULL || out_sequence == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    worker_lock(worker);
+    gty_status status = GTY_INVALID_ARGUMENT;
+    if (after <= worker->activity) {
+        while (worker->activity == after && !worker->finished)
+            worker_wait_changed(worker);
+        if (worker->finished && worker->execution != GTY_OK)
+            status = worker->execution;
+        else if (worker->activity > after) {
+            *out_sequence = worker->activity;
+            status = GTY_OK;
+        } else status = GTY_CLOSED;
+    }
+    worker_unlock(worker);
+    return status;
+}
+
+gty_status gty_posix_termio_worker_poll(gty_posix_termio_worker *worker,
+    gty_status *out_execution) {
+    if (worker == NULL || out_execution == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    worker_lock(worker);
+    const bool finished = worker->finished;
+    if (finished) *out_execution = worker->execution;
+    worker_unlock(worker);
+    return finished ? GTY_OK : GTY_TIMEOUT;
+}
+
+static gty_status worker_join(gty_posix_termio_worker *worker) {
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    if (worker->joined) return GTY_OK;
+    int result;
+    if (thrd_join(worker->thread, &result) != thrd_success) {
+        worker->shutdown_failure = GTY_DEPENDENCY_ERROR;
+        return worker->shutdown_failure;
+    }
+    if (result != 0 || !worker->finished || worker->snapshot != NULL) abort();
+    worker->joined = true;
+    return GTY_OK;
+}
+
+gty_status gty_posix_termio_worker_join(gty_posix_termio_worker *worker,
+    gty_status *out_execution) {
+    if (worker == NULL || out_execution == NULL) return GTY_INVALID_ARGUMENT;
+    const gty_status status = worker_join(worker);
+    if (status == GTY_OK) *out_execution = worker->execution;
+    return status;
+}
+
+gty_status gty_posix_termio_worker_sync(gty_posix_termio_worker *worker,
+    gty_render_state *state, size_t *out_rows) {
+    if (worker == NULL || state == NULL || out_rows == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    worker_lock(worker);
+    if (worker->finished) {
+        worker_unlock(worker);
+        const gty_status status = worker_join(worker);
+        return status == GTY_OK ? gty_posix_termio_sync(worker->io, state, out_rows) : status;
+    }
+    if (worker->snapshot != NULL) abort();
+    worker->snapshot = state;
+    lock_admission(worker->io);
+    gty_status status = notify_owner(worker->io);
+    unlock_admission(worker->io);
+    if (status == GTY_OK) {
+        while (worker->snapshot != NULL) worker_wait_changed(worker);
+        status = worker->snapshot_status;
+        if (status == GTY_OK) *out_rows = worker->snapshot_rows;
+    } else {
+        /* Still under gate: the worker cannot have taken this borrow. */
+        worker->snapshot = NULL;
+    }
+    worker_unlock(worker);
+    return status;
+}
+
+gty_status gty_posix_termio_worker_poll_exit(gty_posix_termio_worker *worker,
+    uint32_t *out_code) {
+    if (worker == NULL || out_code == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    if (!worker->joined) return GTY_INVALID_STATE;
+    return gty_posix_termio_poll_exit(worker->io, out_code);
+}
+gty_status gty_posix_termio_worker_wait_exit(gty_posix_termio_worker *worker,
+    uint32_t *out_code) {
+    if (worker == NULL || out_code == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    if (!worker->joined) return GTY_INVALID_STATE;
+    return gty_posix_termio_wait(worker->io, out_code);
+}
+
+gty_status gty_posix_termio_worker_stop(gty_posix_termio_worker *worker) {
+    if (worker == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    worker_lock(worker);
+    gty_status status = GTY_OK;
+    if (!worker->finished) {
+        lock_admission(worker->io);
+        status = publish_stop_locked(worker->io);
+        unlock_admission(worker->io);
+    }
+    worker_unlock(worker);
+    if (status == GTY_OK) status = worker_join(worker);
+    if (status == GTY_OK) status = gty_posix_termio_stop(worker->io);
+    if (status != GTY_OK) worker->shutdown_failure = status;
+    return status;
+}
+void gty_posix_termio_worker_destroy(gty_posix_termio_worker *worker) {
+    if (worker == NULL) return;
+    if (gty_posix_termio_worker_stop(worker) != GTY_OK) abort();
+    gty_posix_termio_destroy(worker->io);
+    cnd_destroy(&worker->changed);
+    mtx_destroy(&worker->gate);
+    stl_allocator allocator = worker->allocator;
+    allocator.deallocate(allocator.context, worker, sizeof(*worker));
 }
