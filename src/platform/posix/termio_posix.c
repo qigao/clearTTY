@@ -227,6 +227,10 @@ gty_status gty_posix_termio_poll_exit(gty_posix_termio *io, uint32_t *out_code) 
     if (io == NULL) return GTY_INVALID_ARGUMENT;
     return gty_posix_pty_poll_exit(io->pty, out_code);
 }
+gty_status gty_posix_termio_wait(gty_posix_termio *io, uint32_t *out_code) {
+    if (io == NULL) return GTY_INVALID_ARGUMENT;
+    return gty_posix_pty_wait(io->pty, out_code);
+}
 gty_status gty_posix_termio_wake(gty_posix_termio *io) {
     if (io == NULL) return GTY_INVALID_ARGUMENT;
     return gty_posix_pty_wake(io->pty);
