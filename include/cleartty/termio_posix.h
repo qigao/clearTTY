@@ -3,15 +3,11 @@
 
 #include <cleartty/pty_posix.h>
 #include <cleartty/render_state.h>
+#include <cleartty/session_options.h>
 
 typedef struct gty_posix_termio gty_posix_termio;
 
 enum { GTY_POSIX_TERMIO_QUEUE_BYTES = 65536 };
-typedef struct gty_posix_termio_options {
-    gty_posix_pty_options process;
-    uint32_t history_rows;
-    uint32_t cell_width, cell_height;
-} gty_posix_termio_options;
 
 typedef struct gty_posix_termio_tick {
     size_t read_bytes, written_bytes;
@@ -27,10 +23,13 @@ typedef struct gty_posix_termio_tick {
  * publish/consume resize, request stop or wake; those calls must pin the owner
  * through return. Launch borrows
  * options only through return and constructs all parser/queue storage before
- * starting the child. Native PTY launch coordination still applies. No claim
- * of keyboard extension, clipboard, external media or complete Session ABI. */
+ * starting the child. Shared Session options require POSIX launch kind.
+ * Transcript, baseline colors, cursor and metrics are installed before exec.
+ * Enabled clipboard, keyboard extension and notification capabilities are
+ * rejected until supported; no silent downgrade. Native PTY launch
+ * coordination still applies. No claim of external media or full Session. */
 gty_status gty_posix_termio_launch(stl_allocator allocator,
-    const gty_posix_termio_options *options, gty_posix_termio **out);
+    const gty_session_options *options, gty_posix_termio **out);
 
 /* Copies the entire input into a bounded queue, or returns capacity without
  * publishing a prefix. One serialized producer, which may be the I/O owner
