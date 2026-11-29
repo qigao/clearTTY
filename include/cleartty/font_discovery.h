@@ -58,10 +58,13 @@ typedef struct gty_font_asset {
  * Their raw resource/header/name/range checks run before native FreeType loading.
  * The weight-only file query does not preselect a pixel size. Constructor source
  * indices and exact nominal strike requirements remain fixed.
- * Windows installed family input is strict UTF-8, no NUL/control, at most31
- * UTF-16 units. Installed family matching is ordinal case-insensitive; only
- * upright scalable TT faces. Linux/macOS installed-family enumeration is not
- * yet implemented; use explicit files.
+ * Installed family input is strict UTF-8, no NUL/control, at most31 UTF-16
+ * units. Native GDI, Fontconfig or CoreText selects an upright scalable face
+ * of the requested real family. The physical font is verified by exact
+ * name table or PostScript identity, not a substituted default family.
+ * Linux requires a physical FC_INDEX (named-instance indices are rejected);
+ * CoreText resolves the unique PostScript name in a bounded collection.
+ * Native style ranking is not a substitute for actual physical weight.
  * Explicit file assets also admit fixed-strike SFNT faces; exact size/bitmap
  * availability is checked by create_configured. Other non-SFNT bitmap files fail.
  * Unknown family/data -> INVALID_DATA; file errors -> IO_ERROR; bad arguments
@@ -80,9 +83,7 @@ gty_status gty_font_asset_file(stl_allocator allocator, const char *path, uint32
  * Example: file_sized(allocator,"primary.fon",400u,20u,&asset), then create_configured with
  * {asset.bytes,asset.face_index} and pixel_height20; destroy(asset). */
 gty_status gty_font_asset_file_sized(stl_allocator allocator, const char *path, uint32_t weight, uint32_t pixel_height, gty_font_asset *out);
-#if defined(_WIN32)
 gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t weight, gty_font_asset *out);
-#endif
 void gty_font_asset_destroy(gty_font_asset *asset);
 
 #endif

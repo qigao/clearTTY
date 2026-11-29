@@ -30,16 +30,23 @@ set_target_properties(cleartty_posix_termio PROPERTIES EXPORT_NAME PosixTermIO F
 
 
 # Native control-plane file services, independent of PTY and GUI.
-add_library(cleartty_platform STATIC ../font_file.c font_file_posix.c)
+add_library(cleartty_platform STATIC ../font_file.c font_file_posix.c font_discovery_posix.c)
 add_library(ClearTTY::Platform ALIAS cleartty_platform)
 target_include_directories(cleartty_platform PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_compile_features(cleartty_platform PUBLIC c_std_11)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(Fontconfig REQUIRED)
+  target_sources(cleartty_platform PRIVATE font_family_linux.c)
   target_compile_definitions(cleartty_platform PRIVATE _GNU_SOURCE)
+  target_link_libraries(cleartty_platform PRIVATE Fontconfig::Fontconfig)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  find_library(CLEARTTY_CORETEXT CoreText REQUIRED)
+  find_library(CLEARTTY_COREFOUNDATION CoreFoundation REQUIRED)
+  target_sources(cleartty_platform PRIVATE font_family_darwin.c)
   target_compile_definitions(cleartty_platform PRIVATE _DARWIN_C_SOURCE)
+  target_link_libraries(cleartty_platform PRIVATE "${CLEARTTY_CORETEXT}" "${CLEARTTY_COREFOUNDATION}")
 endif()
 target_link_libraries(cleartty_platform PUBLIC ClearTTY::Common ClearTTY::Font
   PRIVATE $<BUILD_INTERFACE:cleartty_warnings>)
