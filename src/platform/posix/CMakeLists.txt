@@ -27,3 +27,20 @@ endif()
 target_link_libraries(cleartty_posix_termio PUBLIC ClearTTY::PosixPTY ClearTTY::Term CMeta::CMeta
   PRIVATE Salts::Core CMeta::CSTL $<BUILD_INTERFACE:cleartty_warnings>)
 set_target_properties(cleartty_posix_termio PROPERTIES EXPORT_NAME PosixTermIO FOLDER "ClearTTY")
+
+
+# Native control-plane file services, independent of PTY and GUI.
+add_library(cleartty_platform STATIC ../font_file.c font_file_posix.c)
+add_library(ClearTTY::Platform ALIAS cleartty_platform)
+target_include_directories(cleartty_platform PUBLIC
+  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_compile_features(cleartty_platform PUBLIC c_std_11)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_compile_definitions(cleartty_platform PRIVATE _GNU_SOURCE)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  target_compile_definitions(cleartty_platform PRIVATE _DARWIN_C_SOURCE)
+endif()
+target_link_libraries(cleartty_platform PUBLIC ClearTTY::Common ClearTTY::Font
+  PRIVATE $<BUILD_INTERFACE:cleartty_warnings>)
+set_target_properties(cleartty_platform PROPERTIES EXPORT_NAME Platform FOLDER "ClearTTY")

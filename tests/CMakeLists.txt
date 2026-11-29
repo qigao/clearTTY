@@ -22,6 +22,14 @@ function(cleartty_add_test target)
 endfunction()
 
 add_subdirectory(fuzz)
+if(TARGET cleartty_platform)
+  cleartty_add_test(cleartty_font_asset_file_test font_asset_file_test.c)
+  target_link_libraries(cleartty_font_asset_file_test PRIVATE ClearTTY::Platform ClearTTY::Font ClearTTY::Term)
+  target_compile_definitions(cleartty_font_asset_file_test PRIVATE
+    "CLEARTTY_FONT_REGULAR_PATH=\"${PROJECT_SOURCE_DIR}/assets/fonts/JetBrainsMonoNerdFont-Regular.ttf\""
+    "CLEARTTY_FONT_BOLD_PATH=\"${PROJECT_SOURCE_DIR}/assets/fonts/JetBrainsMonoNerdFont-Bold.ttf\""
+    "CLEARTTY_FONT_DIRECTORY=\"${PROJECT_SOURCE_DIR}/assets/fonts\"")
+endif()
 if(TARGET cleartty_posix_pty)
   add_executable(cleartty_pty_posix_child pty_posix_child.c)
   target_compile_features(cleartty_pty_posix_child PRIVATE c_std_11)

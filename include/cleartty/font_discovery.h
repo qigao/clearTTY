@@ -5,7 +5,7 @@
 #include <cleartty/allocation.h>
 #include <core/vstr.h>
 
-/* Windows-only control-plane font input owner. Initialize to {0}; do not copy
+/* Control-plane font input owner. Initialize to {0}; do not copy
  * a live asset. bytes borrows asset-owned selected storage, at most64MiB decoded
  * content plus a NUL beyond bytes.len. Move only by clearing the source value;
  * copied allocator context/code outlive destroy. Source views
@@ -28,7 +28,9 @@ typedef struct gty_font_asset {
  * the output. Static faces require the exact weight. Variable coordinates are validated
  * by create_configured. File selection stays
  * within the first face's family/italic style; no adjacent files are searched.
- * File paths are strict UTF-8 and opened with Win32 Unicode APIs.
+ * File paths are strict UTF-8, opened with native Windows Unicode or POSIX
+ * exact-file APIs. Explicit file selection is available on Windows, Linux and
+ * macOS; no adjacent files or family fallback are searched.
  * A gzip/bzip2 member sequence is decoded before selection (encoded/aggregate
  * decoded each<=64MiB, at most4096 same-codec members,32KiB validation window,
  *1/8MiB gzip/bzip2 workspace). Every member validates;
@@ -56,16 +58,18 @@ typedef struct gty_font_asset {
  * Their raw resource/header/name/range checks run before native FreeType loading.
  * The weight-only file query does not preselect a pixel size. Constructor source
  * indices and exact nominal strike requirements remain fixed.
- * Family input is strict UTF-8, no NUL/control, at most31 UTF-16 units. Installed
- * family matching is ordinal case-insensitive; only upright scalable TT faces.
+ * Windows installed family input is strict UTF-8, no NUL/control, at most31
+ * UTF-16 units. Installed family matching is ordinal case-insensitive; only
+ * upright scalable TT faces. Linux/macOS installed-family enumeration is not
+ * yet implemented; use explicit files.
  * Explicit file assets also admit fixed-strike SFNT faces; exact size/bitmap
  * availability is checked by create_configured. Other non-SFNT bitmap files fail.
  * Unknown family/data -> INVALID_DATA; file errors -> IO_ERROR; bad arguments
  * -> INVALID_ARGUMENT; bounds -> CAPACITY_EXCEEDED; allocation -> OUT_OF_MEMORY;
  * native service failure -> DEPENDENCY_ERROR; nonempty output -> INVALID_STATE.
  * No font registration, disk write, synthesis or retained GDI/FT handle.
- * Example: gty_font_asset a={0}; gty_font_asset_family(allocator,vstr_from_cstr("Consolas"),
- * 700u,&a); create with {a.bytes,a.face_index}; destroy(a). */
+ * Example: gty_font_asset a={0}; gty_font_asset_file(allocator,"primary.ttf",
+ * 400u,&a); create with {a.bytes,a.face_index}; destroy(a). */
 gty_status gty_font_asset_file(stl_allocator allocator, const char *path, uint32_t weight, gty_font_asset *out);
 /* File selection with an explicit4..128 pixel-height request. Static bitmap
  * candidates require one exact nominal y_ppem strike; absent or ambiguous final
@@ -76,7 +80,9 @@ gty_status gty_font_asset_file(stl_allocator allocator, const char *path, uint32
  * Example: file_sized(allocator,"primary.fon",400u,20u,&asset), then create_configured with
  * {asset.bytes,asset.face_index} and pixel_height20; destroy(asset). */
 gty_status gty_font_asset_file_sized(stl_allocator allocator, const char *path, uint32_t weight, uint32_t pixel_height, gty_font_asset *out);
+#if defined(_WIN32)
 gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t weight, gty_font_asset *out);
+#endif
 void gty_font_asset_destroy(gty_font_asset *asset);
 
 #endif

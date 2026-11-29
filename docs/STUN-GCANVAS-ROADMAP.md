@@ -479,3 +479,10 @@ The Stun releases list is still empty at this review; #19 remains blocked on the
 
 
 Native Portable Core #72 passed on `1ac4df1798b960c4410a10f1bab460a8dfacf8dc`. Windows #94 failed during complete-graph compilation at `tests/render_thread_test.c:247`: the native render worker fixture still bound the removed private `gty_render_io_vtable`. Migrate it directly to `gty_native_render_source_backend(worker)`; retain its actual native render worker and all existing tests. No production, CI or dependency changes. Fresh exact-head native CI required.
+
+
+### M4l.4b — Shared explicit font-file discovery
+
+M4l.4a #50 merged at `100e6bb7c029afe05007e80a7e07d9efbfd3e6ef` after [Portable #73](https://github.com/qigao/clearTTY/actions/runs/46249207257) and [Windows #95](https://github.com/qigao/clearTTY/actions/runs/46249207264) passed on `9b40f8da1d36cb87753d02280982e908e56c85b4`.
+
+Move the existing physical face selection (FreeType, collection/name-table/weight/strike selection, legacy BDF/PCF/FNT, selected allocator) into `src/font/asset.c`, with admission and destruction. `src/platform/font_file.c` owns the one public file decode/select pipeline on Windows and POSIX. Windows retains the existing native Unicode file reader and GDI installed-family enumeration; POSIX reads exact UTF-8 regular files through one CLOEXEC descriptor, rejects nonregular inputs before reads, verifies size/EOF/close and retains the selected allocation. Publish actual `ClearTTY::Platform` on Linux/macOS with file services. No guessed system-font fallback or duplicate font selection. A shared production regression uses existing regular/bold Nerd Font assets, exact weight/sized admission, retained allocator extents, real glyph row construction and input/allocation refusal. Include in the existing formal native CTest selections, no new workflow or SDK. Installed font discovery on Linux/macOS, OS host adapters and actual gCanvas rendering remain separate. Fresh native CI pending.
