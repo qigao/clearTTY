@@ -125,6 +125,7 @@ int main(int argc, char **argv) {
         uint8_t metadata[] = "\x1b[2J\x1b[H"
             "\x1b]2;POSIX Session\x07\x1b]7;file://localhost/session%20path\x07"
             "\x1b]9;4;1;42\x07\x1b[?2004h\x1b[?1004h"
+            "\x1b]52;c;SGVsbG8=\x07\x1b]52;c;?\x07\x1b]777;notify;Denied;No notice\x07"
             "\x1b[4;1H\x1b]8;;https://example.org/osc\x07LINK\x1b]8;;\x07"
             "\x1b[5;1Hhttps://example.org/plain "
             "\x1b[1;1HSESSION-READY";

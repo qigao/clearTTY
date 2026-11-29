@@ -5,7 +5,8 @@
 
 /* Native transport dispatch has no UI or GPU dependency. The host supplies a
  * non-NULL borrowed identity, alive through all Sessions and their synchronous
- * close. The immutable table belongs to Transport. Binding allocates nothing
+ * close. The single immutable table is compiled into the selected native
+ * transport target (Transport on Windows, PosixTermIO on POSIX). Binding allocates nothing
  * and launches no child. gty_session_create remains the admission owner. */
 gty_session_backend gty_native_session_backend(void *context);
 

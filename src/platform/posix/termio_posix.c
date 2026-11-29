@@ -542,7 +542,8 @@ typedef enum worker_request_kind {
     WORKER_SELECTION_BEGIN, WORKER_SELECTION_EXTEND, WORKER_SELECTION_END,
     WORKER_SELECTION_CLEAR, WORKER_SELECTION_GET, WORKER_SELECTION_COPY,
     WORKER_FIND, WORKER_SHELL_ACTION, WORKER_BROWSE, WORKER_REGEX_CAPTURE, WORKER_REGEX_CURRENT,
-    WORKER_PREEDIT, WORKER_IME_CURSOR, WORKER_POLL_EXIT
+    WORKER_PREEDIT, WORKER_IME_CURSOR, WORKER_POLL_EXIT,
+    WORKER_CLIPBOARD_SERVICE, WORKER_NOTIFICATION
 } worker_request_kind;
 typedef struct worker_request {
     worker_request_kind kind;
@@ -609,16 +610,16 @@ struct gty_termio {
     worker_request *request;
 };
 
-static void worker_lock(gty_posix_termio_worker *worker) {
+static void worker_lock(gty_termio *worker) {
     if (mtx_lock(&worker->gate) != thrd_success) abort();
 }
-static void worker_unlock(gty_posix_termio_worker *worker) {
+static void worker_unlock(gty_termio *worker) {
     if (mtx_unlock(&worker->gate) != thrd_success) abort();
 }
-static void worker_changed(gty_posix_termio_worker *worker) {
+static void worker_changed(gty_termio *worker) {
     if (cnd_broadcast(&worker->changed) != thrd_success) abort();
 }
-static void worker_wait_changed(gty_posix_termio_worker *worker) {
+static void worker_wait_changed(gty_termio *worker) {
     if (cnd_wait(&worker->changed, &worker->gate) != thrd_success) abort();
 }
 
@@ -626,7 +627,7 @@ static void worker_wait_changed(gty_posix_termio_worker *worker) {
  * service writes/reads it, and the borrowed descriptor is poll-only.
  * A broken private descriptor is an ownership invariant violation, not
  * permission to leave a GUI waiter blocked with a false success. */
-static void worker_notify(gty_posix_termio_worker *worker) {
+static void worker_notify(gty_termio *worker) {
     if (worker->notification_pending) return;
     const uint8_t byte = 1u;
     ssize_t count;
@@ -641,7 +642,7 @@ static void worker_notify(gty_posix_termio_worker *worker) {
 }
 
 /* Gate held. This counter cannot alias a previous observation. */
-static void worker_activity(gty_posix_termio_worker *worker) {
+static void worker_activity(gty_termio *worker) {
     if (worker->activity == UINT64_MAX) abort();
     ++worker->activity;
     worker_notify(worker);
@@ -817,6 +818,13 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
             request->attributes, request->units, request->caret);
     case WORKER_IME_CURSOR:
         return gty_preedit_owner_cursor(io->preedit, screen, &request->row, &request->col);
+    case WORKER_CLIPBOARD_SERVICE:
+        /* Launch admits only denied OSC52. The parser cannot enqueue a
+         * request under that policy; service is the contract's empty case. */
+        return io->stopped ? GTY_INVALID_STATE : GTY_OK;
+    case WORKER_NOTIFICATION:
+        /* Disabled at admission: no notice is queued or published. */
+        return GTY_TIMEOUT;
     case WORKER_POLL_EXIT:
         abort(); /* Dispatched before the terminal-data error fence. */
     }
@@ -825,7 +833,7 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
 
 /* Gate held, after a completed request. Composition is snapshot-only, so
  * its successful update wakes the renderer without touching Screen generation. */
-static void publish_request_activity(gty_posix_termio_worker *worker, const worker_request *request,
+static void publish_request_activity(gty_termio *worker, const worker_request *request,
     gty_status status, uint64_t generation) {
     if (status == GTY_OK && (worker->io->terminal.screen.generation != generation ||
         request->kind == WORKER_PREEDIT))
@@ -833,7 +841,7 @@ static void publish_request_activity(gty_posix_termio_worker *worker, const work
 }
 
 static int worker_main(void *context) {
-    gty_posix_termio_worker *worker = context;
+    gty_termio *worker = context;
     bool terminal = false;
     gty_status execution = GTY_OK;
     for (;;) {
@@ -883,18 +891,18 @@ static gty_status thread_error(int status) {
     return status == thrd_nomem ? GTY_OUT_OF_MEMORY : GTY_DEPENDENCY_ERROR;
 }
 
-gty_status gty_posix_termio_worker_launch(stl_allocator allocator,
-    const gty_session_options *options, gty_posix_termio_worker **out) {
+gty_status gty_termio_launch(stl_allocator allocator,
+    const gty_session_options *options, gty_termio **out) {
     if (!gty_allocator_valid(allocator) || out == NULL) return GTY_INVALID_ARGUMENT;
     const gty_status admission = validate_posix_launch(options);
     if (admission != GTY_OK) return admission;
     *out = NULL;
     void *storage = NULL;
     size_t bytes;
-    gty_status status = gty_array_allocate(allocator, 1u, sizeof(gty_posix_termio_worker),
+    gty_status status = gty_array_allocate(allocator, 1u, sizeof(gty_termio),
         &storage, &bytes);
     if (status != GTY_OK) return status;
-    gty_posix_termio_worker *worker = storage;
+    gty_termio *worker = storage;
     worker->allocator = allocator;
     worker->event[0] = worker->event[1] = -1;
     int rc = mtx_init(&worker->gate, mtx_plain);
@@ -927,14 +935,14 @@ free_owner:
     return status;
 }
 
-gty_status gty_posix_termio_worker_enqueue_input(gty_posix_termio_worker *worker,
+gty_status gty_termio_enqueue_input(gty_termio *worker,
     const uint8_t *bytes, size_t length) {
     if (worker == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
     return gty_posix_termio_enqueue_input(worker->io, bytes, length);
 }
 
-gty_status gty_posix_termio_worker_resize(gty_posix_termio_worker *worker,
+gty_status gty_termio_resize(gty_termio *worker,
     uint16_t cols, uint16_t rows) {
     if (worker == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
@@ -956,7 +964,7 @@ gty_status gty_posix_termio_worker_resize(gty_posix_termio_worker *worker,
     return status;
 }
 
-gty_status gty_posix_termio_worker_wait_activity(gty_posix_termio_worker *worker,
+gty_status gty_posix_termio_worker_wait_activity(gty_termio *worker,
     uint64_t after, uint64_t *out_sequence) {
     if (worker == NULL || out_sequence == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
@@ -976,7 +984,7 @@ gty_status gty_posix_termio_worker_wait_activity(gty_posix_termio_worker *worker
     return status;
 }
 
-gty_status gty_posix_termio_worker_activity_fd(gty_posix_termio_worker *worker,
+gty_status gty_posix_termio_worker_activity_fd(gty_termio *worker,
     int *out_fd) {
     if (worker == NULL || out_fd == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
@@ -986,7 +994,7 @@ gty_status gty_posix_termio_worker_activity_fd(gty_posix_termio_worker *worker,
 
 /* Gate held. No other producer or consumer can interleave the byte removal
  * with the snapshot and latch reset. A later publication makes it readable. */
-static gty_status take_notification(gty_posix_termio_worker *worker,
+static gty_status take_notification(gty_termio *worker,
     gty_posix_termio_notification *out) {
     if (!worker->notification_pending)
         return worker->finished ? GTY_CLOSED : GTY_TIMEOUT;
@@ -1007,7 +1015,7 @@ static gty_status take_notification(gty_posix_termio_worker *worker,
     return GTY_OK;
 }
 
-gty_status gty_posix_termio_worker_wait_notification(gty_posix_termio_worker *worker,
+gty_status gty_posix_termio_worker_wait_notification(gty_termio *worker,
     uint32_t timeout_ms, gty_posix_termio_notification *out) {
     if (worker == NULL || out == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
@@ -1029,7 +1037,7 @@ gty_status gty_posix_termio_worker_wait_notification(gty_posix_termio_worker *wo
     return GTY_OK;
 }
 
-gty_status gty_posix_termio_worker_poll(gty_posix_termio_worker *worker,
+gty_status gty_posix_termio_worker_poll(gty_termio *worker,
     gty_status *out_execution) {
     if (worker == NULL || out_execution == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
@@ -1040,7 +1048,7 @@ gty_status gty_posix_termio_worker_poll(gty_posix_termio_worker *worker,
     return finished ? GTY_OK : GTY_TIMEOUT;
 }
 
-static gty_status worker_join(gty_posix_termio_worker *worker) {
+static gty_status worker_join(gty_termio *worker) {
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
     if (worker->joined) return GTY_OK;
     int result;
@@ -1053,7 +1061,7 @@ static gty_status worker_join(gty_posix_termio_worker *worker) {
     return GTY_OK;
 }
 
-gty_status gty_posix_termio_worker_join(gty_posix_termio_worker *worker,
+gty_status gty_posix_termio_worker_join(gty_termio *worker,
     gty_status *out_execution) {
     if (worker == NULL || out_execution == NULL) return GTY_INVALID_ARGUMENT;
     const gty_status status = worker_join(worker);
@@ -1064,7 +1072,7 @@ gty_status gty_posix_termio_worker_join(gty_posix_termio_worker *worker,
 /* The existing owner handoff covers RenderSource and Session state. A single serialized controller owns the stack request until
  * acknowledgement; after join the same operation runs on the transferred
  * owner. No gate held during parser, Screen or allocator execution. */
-static gty_status worker_call(gty_posix_termio_worker *worker, worker_request *request) {
+static gty_status worker_call(gty_termio *worker, worker_request *request) {
     if (worker == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
     worker_lock(worker);
@@ -1095,7 +1103,7 @@ static gty_status worker_call(gty_posix_termio_worker *worker, worker_request *r
     return status;
 }
 
-gty_status gty_posix_termio_worker_sync(gty_posix_termio_worker *worker,
+gty_status gty_termio_sync_render_state(gty_termio *worker,
     gty_render_state *state, size_t *out_rows) {
     if (state == NULL || out_rows == NULL) return GTY_INVALID_ARGUMENT;
     worker_request request = {.kind = WORKER_RENDER_SYNC, .snapshot = state};
@@ -1295,6 +1303,17 @@ gty_status gty_termio_ime_cursor(gty_termio *io, uint32_t *out_row, uint32_t *ou
     return status;
 }
 
+gty_status gty_termio_service_clipboard(gty_termio *io, const gty_clipboard_port *port) {
+    if (!gty_clipboard_port_valid(port)) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_CLIPBOARD_SERVICE};
+    return worker_call(io, &request);
+}
+gty_status gty_termio_notification(gty_termio *io, gty_notification *out) {
+    if (out == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_NOTIFICATION};
+    return worker_call(io, &request);
+}
+
 gty_status gty_termio_dimensions(gty_termio *io, uint32_t *rows, uint32_t *cols) {
     if (rows == NULL || cols == NULL) return GTY_INVALID_ARGUMENT;
     worker_request request = {.kind = WORKER_RENDER_DIMENSIONS};
@@ -1310,32 +1329,41 @@ static gty_status posix_source_dimensions(void *context, gty_termio *io,
 static gty_status posix_source_resize(void *context, gty_termio *io,
     uint16_t cols, uint16_t rows) {
     (void)context;
-    return gty_posix_termio_worker_resize(io, cols, rows);
+    return gty_termio_resize(io, cols, rows);
 }
-static gty_status posix_source_metrics(void *context, gty_termio *io,
-    uint32_t width, uint32_t height) {
-    (void)context;
+gty_status gty_termio_set_cell_metrics(gty_termio *io, uint32_t width, uint32_t height) {
     if (width == 0u || width > 4096u || height == 0u || height > 4096u)
         return GTY_INVALID_ARGUMENT;
     worker_request request = {.kind = WORKER_RENDER_METRICS, .width = width, .height = height};
     return worker_call(io, &request);
 }
+static gty_status posix_source_metrics(void *context, gty_termio *io,
+    uint32_t width, uint32_t height) {
+    (void)context;
+    return gty_termio_set_cell_metrics(io, width, height);
+}
 static gty_status posix_source_sync(void *context, gty_termio *io,
     gty_render_state *state, size_t *copied) {
     (void)context;
-    return gty_posix_termio_worker_sync(io, state, copied);
+    return gty_termio_sync_render_state(io, state, copied);
+}
+gty_status gty_termio_end_synchronized_output(gty_termio *io) {
+    worker_request request = {.kind = WORKER_RENDER_RELEASE};
+    return worker_call(io, &request);
 }
 static gty_status posix_source_release(void *context, gty_termio *io) {
     (void)context;
-    worker_request request = {.kind = WORKER_RENDER_RELEASE};
+    return gty_termio_end_synchronized_output(io);
+}
+gty_status gty_termio_rebase_colors(gty_termio *io, const gty_terminal_colors *colors) {
+    if (colors == NULL || !gty_terminal_colors_valid(*colors)) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_RENDER_REBASE, .colors = colors};
     return worker_call(io, &request);
 }
 static gty_status posix_source_rebase(void *context, gty_termio *io,
     const gty_terminal_colors *colors) {
     (void)context;
-    if (colors == NULL || !gty_terminal_colors_valid(*colors)) return GTY_INVALID_ARGUMENT;
-    worker_request request = {.kind = WORKER_RENDER_REBASE, .colors = colors};
-    return worker_call(io, &request);
+    return gty_termio_rebase_colors(io, colors);
 }
 CMETA_IMPLEMENTS(gty_render_source_backend, gty_posix_source, 0u,
     .dimensions = posix_source_dimensions, .resize = posix_source_resize,
@@ -1351,7 +1379,7 @@ gty_status gty_termio_poll_exit(gty_termio *io, uint32_t *out_code) {
     worker_request request = {.kind = WORKER_POLL_EXIT, .exit_code = out_code};
     return worker_call(io, &request);
 }
-gty_status gty_posix_termio_worker_wait_exit(gty_posix_termio_worker *worker,
+gty_status gty_posix_termio_worker_wait_exit(gty_termio *worker,
     uint32_t *out_code) {
     if (worker == NULL || out_code == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
@@ -1359,7 +1387,7 @@ gty_status gty_posix_termio_worker_wait_exit(gty_posix_termio_worker *worker,
     return gty_posix_termio_wait(worker->io, out_code);
 }
 
-gty_status gty_posix_termio_worker_stop(gty_posix_termio_worker *worker) {
+gty_status gty_termio_stop(gty_termio *worker) {
     if (worker == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
     worker_lock(worker);
@@ -1375,9 +1403,9 @@ gty_status gty_posix_termio_worker_stop(gty_posix_termio_worker *worker) {
     if (status != GTY_OK) worker->shutdown_failure = status;
     return status;
 }
-void gty_posix_termio_worker_destroy(gty_posix_termio_worker *worker) {
+void gty_termio_destroy(gty_termio *worker) {
     if (worker == NULL) return;
-    if (gty_posix_termio_worker_stop(worker) != GTY_OK) abort();
+    if (gty_termio_stop(worker) != GTY_OK) abort();
     gty_posix_termio_destroy(worker->io);
     release_fd(worker->event[0]);
     release_fd(worker->event[1]);
