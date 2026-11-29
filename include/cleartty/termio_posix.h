@@ -53,6 +53,9 @@ gty_status gty_posix_termio_sync(gty_posix_termio *io, gty_render_state *state,
     size_t *out_rows);
 gty_status gty_posix_termio_resize(gty_posix_termio *io, uint16_t cols, uint16_t rows);
 gty_status gty_posix_termio_poll_exit(gty_posix_termio *io, uint32_t *out_code);
+/* Blocking child wait; drain output first to avoid a full native PTY queue.
+ * Unlike stop, this does not signal or terminate the child. */
+gty_status gty_posix_termio_wait(gty_posix_termio *io, uint32_t *out_code);
 
 /* The only concurrent operation. Same pinned lifetime as native PTY wake;
  * request/control publication belongs to the external host. Stop is serialized
