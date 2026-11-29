@@ -1,4 +1,4 @@
-#include <cleartty/termio_posix_worker.h>
+#include <cleartty/render_source_posix.h>
 #include <tinytest.h>
 #include <string.h>
 #include <stdio.h>
@@ -118,6 +118,7 @@ suite("actual POSIX child through shared terminal owner") {
     static gty_posix_termio *io;
     static gty_posix_termio_worker *managed, *other;
     static gty_render_state state, other_state;
+    static gty_render_scene scene;
     static bool trace_retirement;
     static allocation_probe allocation;
     before_each() {
@@ -126,11 +127,13 @@ suite("actual POSIX child through shared terminal owner") {
         other = NULL;
         state = (gty_render_state){0};
         other_state = (gty_render_state){0};
+        scene = (gty_render_scene){0};
         trace_retirement = false;
         allocation = (allocation_probe){.limit = SIZE_MAX, .failure = STL_OUT_OF_MEMORY};
     }
     after_each() {
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: snapshot destroy begin\n");
+        gty_render_scene_destroy(&scene);
         gty_render_state_destroy(&state);
         gty_render_state_destroy(&other_state);
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy begin\n");
@@ -525,6 +528,96 @@ suite("actual POSIX child through shared terminal owner") {
         const int a_retired = fcntl(a_fd, F_GETFD), a_errno = errno;
         check_equal(a_retired, -1);
         check_equal(a_errno, EBADF);
+    }
+
+    it("composes real independent POSIX terminals through the shared RenderSource and RenderScene") {
+        check_equal(launch_worker(gty_heap_allocator(), "control-resize", &managed), GTY_OK);
+        check_equal(launch_worker(gty_heap_allocator(), "render-source", &other), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &other_state, 24u, 80u), GTY_OK);
+        check_equal(worker_until_text(managed, &state, 0u, "PTY-READY"), GTY_OK);
+        check_equal(worker_until_text(other, &other_state, 1u, "SCENE-READY"), GTY_OK);
+        /* Transfer the sole damage-consumer role to the shared scene. */
+        gty_render_state_destroy(&state);
+        gty_render_state_destroy(&other_state);
+        gty_render_source_backend source = gty_posix_render_source_backend(&scene);
+        check_true(gty_render_source_backend_valid(&source));
+        uint32_t rows = 0u, cols = 0u;
+        check_equal(gty_render_source_backend_dimensions(&source, managed, &rows, &cols), GTY_OK);
+        check_equal(rows, 24u); check_equal(cols, 80u);
+        check_equal(gty_render_scene_init(gty_heap_allocator(), &scene, source, managed), GTY_OK);
+        const gty_render_layout layout = {.cols = 182u, .rows = 37u, .count = 2u, .focused = 1u,
+            .panes = {{managed, 0u, 0u, 101u, 37u}, {other, 102u, 0u, 80u, 24u}}};
+        check_equal(gty_render_scene_set_layout(&scene, &layout), GTY_OK);
+        /* Only the actual native 101x37 resize lets the first child exit 23. */
+        gty_status execution;
+        uint32_t code;
+        check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
+        check_equal(execution, GTY_OK);
+        check_equal(gty_posix_termio_worker_wait_exit(managed, &code), GTY_OK);
+        check_equal(code, 23u);
+        check_equal(gty_render_source_backend_dimensions(&source, managed, &rows, &cols), GTY_OK);
+        check_equal(rows, 37u); check_equal(cols, 101u);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 37u, 182u), GTY_OK);
+        size_t copied;
+        check_equal(gty_render_scene_sync(&scene, &state, 9u, 17u, &copied), GTY_OK);
+        check_true(matches(&state, 36u, "RESIZE-OK"));
+        check_equal(gty_render_state_cell(&state, 0u, 102u)->codepoint, (uint32_t)'B');
+        check_equal(gty_render_state_cell(&state, 0u, 103u)->codepoint, (uint32_t)'C');
+        check_equal(gty_render_state_cell(&state, 0u, 102u)->foreground, UINT32_C(0x00ff00ff));
+        check_equal(state.background_color, UINT32_C(0x778899ff));
+        check_equal(state.cursor_color, UINT32_C(0xaabbccff));
+        check_true(state.background_override); check_true(state.cursor_override);
+        gty_terminal_colors theme = gty_terminal_colors_defaults();
+        theme.foreground = UINT32_C(0x102030ff);
+        theme.background = UINT32_C(0x223344ff);
+        theme.cursor = UINT32_C(0x556677ff);
+        theme.palette.color1 = UINT32_C(0xff0000ff);
+        check_equal(gty_render_source_backend_rebase_colors(&source, other, &theme), GTY_OK);
+        gty_render_state_mark_clean(&state);
+        check_equal(gty_render_scene_sync(&scene, &state, 9u, 17u, &copied), GTY_OK);
+        check_greater(copied, (size_t)0u);
+        check_equal(gty_render_state_cell(&state, 0u, 102u)->foreground, UINT32_C(0x00ff00ff));
+        check_equal(gty_render_state_cell(&state, 0u, 103u)->foreground, UINT32_C(0x102030ff));
+        check_equal(state.background_color, UINT32_C(0x778899ff));
+        check_equal(state.cursor_color, UINT32_C(0xaabbccff));
+        check_equal(gty_render_source_backend_cell_metrics(&source, other, 0u, 17u), GTY_INVALID_ARGUMENT);
+        gty_render_state_mark_clean(&state);
+        check_equal(gty_render_scene_sync(&scene, &state, 9u, 17u, &copied), GTY_OK);
+        check_equal(copied, (size_t)0u);
+
+        /* Start actual mode2026 through the peer, then explicitly release it
+         * through the source facet. Wait on native activity, not a sleep.
+         * The finite hold may also expire normally; the visible content and
+         * peer-verified DSR are required regardless of scheduling. */
+        gty_posix_termio_notification event;
+        while (gty_posix_termio_worker_wait_notification(other, 0u, &event) == GTY_OK) {
+            check_false(event.finished);
+        }
+        const uint8_t hold = 'h';
+        check_equal(gty_posix_termio_worker_enqueue_input(other, &hold, 1u), GTY_OK);
+        bool visible = false;
+        for (unsigned turn = 0u; turn < 8u && !visible; ++turn) {
+            check_equal(gty_posix_termio_worker_wait_notification(other, 4000u, &event), GTY_OK);
+            check_false(event.finished);
+            check_equal(gty_render_source_backend_end_synchronized_output(&source, other), GTY_OK);
+            gty_render_state_mark_clean(&state);
+            check_equal(gty_render_scene_sync(&scene, &state, 9u, 17u, &copied), GTY_OK);
+            const gty_cell *cell = gty_render_state_cell(&state, 2u, 102u);
+            visible = cell != NULL && cell->codepoint == (uint32_t)'H' &&
+                gty_render_state_cell(&state, 2u, 103u)->codepoint == (uint32_t)'E' &&
+                gty_render_state_cell(&state, 2u, 104u)->codepoint == (uint32_t)'L' &&
+                gty_render_state_cell(&state, 2u, 105u)->codepoint == (uint32_t)'D';
+        }
+        check_true(visible);
+        const uint8_t finish = '!';
+        check_equal(gty_posix_termio_worker_enqueue_input(other, &finish, 1u), GTY_OK);
+        check_equal(gty_posix_termio_worker_join(other, &execution), GTY_OK);
+        check_equal(execution, GTY_OK);
+        check_equal(gty_posix_termio_worker_wait_exit(other, &code), GTY_OK);
+        check_equal(code, 23u);
+        check_equal(gty_render_scene_sync(&scene, &state, 9u, 17u, &copied), GTY_OK);
+        check_equal(gty_render_state_cell(&state, 2u, 102u)->codepoint, (uint32_t)'H');
     }
 
     it("native notification wait publishes a real worker failure, not a false clean exit") {

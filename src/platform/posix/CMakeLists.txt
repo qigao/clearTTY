@@ -24,6 +24,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   target_compile_definitions(cleartty_posix_termio PRIVATE _DARWIN_C_SOURCE)
 endif()
-target_link_libraries(cleartty_posix_termio PUBLIC ClearTTY::PosixPTY ClearTTY::Term
+target_link_libraries(cleartty_posix_termio PUBLIC ClearTTY::PosixPTY ClearTTY::Term CMeta::CMeta
   PRIVATE Salts::Core CMeta::CSTL $<BUILD_INTERFACE:cleartty_warnings>)
 set_target_properties(cleartty_posix_termio PROPERTIES EXPORT_NAME PosixTermIO FOLDER "ClearTTY")
