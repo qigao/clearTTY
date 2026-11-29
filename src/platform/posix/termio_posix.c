@@ -533,13 +533,14 @@ typedef struct worker_request {
     char *title;
     size_t title_capacity, title_length;
     uint64_t title_generation;
+    bool title_reported;
     const uint8_t *input;
     size_t input_length;
     gty_status status;
 } worker_request;
 
 /* Managed service over the same owner pump. The gate protects published
- * worker completion and one synchronous presentation borrow. Never hold it
+ * worker completion and one synchronous terminal-state borrow. Never hold it
  * across the pump, request execution, child wait or thread join. The only
  * nested lock order is controller gate -> TermIO admission. */
 struct gty_termio {
@@ -684,6 +685,7 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
     case WORKER_TITLE:
         request->title_length = io->title_length;
         request->title_generation = io->title_generation;
+        request->title_reported = true;
         if (request->title_capacity <= io->title_length) return GTY_CAPACITY_EXCEEDED;
         memcpy(request->title, io->title, io->title_length + 1u);
         return GTY_OK;
@@ -930,8 +932,7 @@ gty_status gty_posix_termio_worker_join(gty_posix_termio_worker *worker,
     return status;
 }
 
-/* The existing snapshot handoff generalized to the complete RenderSource
- * contract. A single serialized controller owns the stack request until
+/* The existing owner handoff covers RenderSource and Session state. A single serialized controller owns the stack request until
  * acknowledgement; after join the same operation runs on the transferred
  * owner. No gate held during parser, Screen or allocator execution. */
 static gty_status worker_call(gty_posix_termio_worker *worker, worker_request *request) {
@@ -999,7 +1000,7 @@ gty_status gty_termio_copy_title(gty_termio *io, char *destination, size_t capac
         return GTY_INVALID_ARGUMENT;
     worker_request request = {.kind = WORKER_TITLE, .title = destination, .title_capacity = capacity};
     const gty_status status = worker_call(io, &request);
-    if (status == GTY_OK || status == GTY_CAPACITY_EXCEEDED) {
+    if (request.title_reported && (status == GTY_OK || status == GTY_CAPACITY_EXCEEDED)) {
         *out_length = request.title_length;
         *out_generation = request.title_generation;
     }
