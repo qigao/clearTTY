@@ -82,8 +82,10 @@ suite("actual POSIX child through shared terminal owner") {
         gty_posix_termio_tick tick = {.delay_ms = 99u};
         check_equal(gty_posix_termio_pump(io, 0u, &tick), GTY_CLOSED);
         check_equal(tick.delay_ms, 99u);
-        check_equal(gty_posix_termio_stop(io), GTY_OK);
         uint32_t code;
+        check_equal(gty_posix_termio_wait(io, &code), GTY_OK);
+        check_equal(code, 23u);
+        check_equal(gty_posix_termio_stop(io), GTY_OK);
         check_equal(gty_posix_termio_poll_exit(io, &code), GTY_OK);
         check_equal(code, 23u);
     }
