@@ -455,3 +455,10 @@ Move the existing selected-allocator OSC52 request ownership and native-port rep
 
 
 Native Portable Core #65 failed on Linux x64/ARM64 and macOS ARM64 at the new successful OSC52 exchange (49/50 CTests on each target); Windows #87 passed on `89f862f649a3c3438667bad18693cc92205df2fa`. The test child's C literal `\x07CLIP-READY` consumes `C` as a hexadecimal digit and emits `0x7c` instead of BEL followed by `C`. The query remains unterminated, preventing the READY handshake and reply. Split adjacent C literals to preserve the required BEL and marker bytes. No production algorithm, CI timeout, test exclusion or dependency change. Fresh exact-head CI required.
+
+
+### M4l.2 — Single bounded terminal notification owner
+
+M4l.1 #47 merged at `9fc20c3436953c7b998446889c84135fcf809d71` after [Portable #66](https://github.com/qigao/clearTTY/actions/runs/46244873469) and [Windows #88](https://github.com/qigao/clearTTY/actions/runs/46244873480) passed on `9b3082d7b9b6e6e3e9148f9c37fda79f25eba5b2`.
+
+Move Win32's terminal notice ownership into one private Term typed FIFO. Preserve 31 records and one selected allocation only for an enabled policy; eliminate the third SPSC ring control and 2048-byte padding slots, with the two native byte rings unchanged. Only the native owner accesses the queue. Windows preserves native wake after commit; POSIX installs the existing OSC/semantic parser sink before child launch, uses the existing native read activity and synchronous request/ACK, and drains copied records after normal EOF. No second timer, FD, allocation per notice, notification UI or duplicate decoder. Enabled policies are admitted on managed POSIX, still rejected on the host-driven pump that cannot consume them. Existing Windows queue tests migrate directly and the real POSIX Session child validates OSC9/777, UTF-8 and semicolon payload, command exit metadata and unfocused policy, FIFO, empty results and retained notices through natural exit. Fresh native CI pending. Actual OS notification delivery, keyboard capability and host integration remain separate.

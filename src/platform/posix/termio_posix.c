@@ -7,6 +7,7 @@
 #include "../../term/navigation_owner_internal.h"
 #include "../../term/preedit_owner_internal.h"
 #include "../../term/clipboard_owner_internal.h"
+#include "../../term/notification_owner_internal.h"
 
 #include <cstl/vec_alloc.h>
 #include <queue/ring_buffer_spsc.h>
@@ -26,6 +27,7 @@ struct gty_posix_termio {
     gty_selection_owner selected;
     gty_preedit *preedit;
     gty_clipboard_owner clipboard;
+    gty_notification_owner notices;
     uint64_t screen_namespace; /* Nonzero, replacement only, never wraps. */
     char title[GTY_VT_MAX_TITLE_BYTES + 1u];
     size_t title_length;
@@ -174,13 +176,21 @@ static gty_status clipboard_enqueue(void *context, const gty_osc52_request *requ
     return gty_clipboard_owner_enqueue(&io->clipboard, io->allocator, request);
 }
 
+static gty_status notification_enqueue(void *context, const gty_notification *value) {
+    gty_posix_termio *io = context;
+    /* A native read already publishes owner activity, even for OSC-only
+     * batches that never dirty the Screen. No second notification FD. */
+    return gty_notification_owner_enqueue(&io->notices, value);
+}
+
 static gty_status validate_posix_launch(const gty_session_options *options, bool managed) {
     const gty_status status = gty_session_options_validate(options);
     if (status != GTY_OK) return status;
     if (options->launch_kind != GTY_SESSION_LAUNCH_POSIX) return GTY_INVALID_ARGUMENT;
     /* No successful launch with unimplemented host capabilities. */
-    if ((!managed && options->clipboard_permissions != 0u) || options->keyboard_protocol ||
-        options->notifications.desktop || options->notifications.command_finished != GTY_NOTIFICATION_NEVER)
+    if (options->keyboard_protocol ||
+        (!managed && (options->clipboard_permissions != 0u || options->notifications.desktop ||
+            options->notifications.command_finished != GTY_NOTIFICATION_NEVER)))
         return GTY_INVALID_STATE;
     return GTY_OK;
 }
@@ -225,11 +235,17 @@ static gty_status launch_owner(stl_allocator allocator,
         status = GTY_DEPENDENCY_ERROR;
         goto cleanup_terminal;
     }
+    if (options->notifications.desktop || options->notifications.command_finished != GTY_NOTIFICATION_NEVER) {
+        status = gty_notification_owner_init(&io->notices, allocator);
+        if (status != GTY_OK) goto cleanup_terminal;
+    }
     status = gty_vt_parser_set_reply(&io->terminal.parser, io, reply);
     if (status == GTY_OK)
         status = gty_vt_parser_set_title(&io->terminal.parser, io, title_changed);
     if (status == GTY_OK)
         status = gty_vt_parser_set_clipboard(&io->terminal.parser, options->clipboard_permissions, io, clipboard_enqueue);
+    if (status == GTY_OK)
+        status = gty_vt_parser_set_notification(&io->terminal.parser, options->notifications, io, notification_enqueue);
     if (status != GTY_OK) goto cleanup_terminal;
     /* A Session directory is a bounded view, not necessarily a C string.
      * Copy once into the selected allocator before native launch. */
@@ -250,6 +266,7 @@ static gty_status launch_owner(stl_allocator allocator,
     return GTY_OK;
 
 cleanup_terminal:
+    gty_notification_owner_discard(&io->notices, allocator);
     vec_alloc_destroy(io->ring_controls);
     gty_preedit_destroy(io->preedit);
     gty_terminal_destroy(&io->terminal);
@@ -536,6 +553,7 @@ void gty_posix_termio_destroy(gty_posix_termio *io) {
     }
     gty_posix_pty_destroy(io->pty);
     gty_clipboard_owner_discard(&io->clipboard, io->allocator);
+    gty_notification_owner_discard(&io->notices, io->allocator);
     vec_alloc_destroy(io->ring_controls);
     gty_preedit_destroy(io->preedit);
     gty_terminal_destroy(&io->terminal);
@@ -575,6 +593,7 @@ typedef struct worker_request {
     gty_vt_input_modes *modes;
     gty_shell_directory *directory;
     gty_progress *progress;
+    gty_notification *notice;
     char *title;
     size_t title_capacity, title_length;
     uint64_t title_generation;
@@ -855,8 +874,7 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
     case WORKER_CLIPBOARD_FINISH:
         abort(); /* Dispatched before the terminal-data error fence. */
     case WORKER_NOTIFICATION:
-        /* Disabled at admission: no notice is queued or published. */
-        return GTY_TIMEOUT;
+        return gty_notification_owner_take(&io->notices, request->notice);
     case WORKER_POLL_EXIT:
         abort(); /* Dispatched before the terminal-data error fence. */
     }
@@ -1354,7 +1372,7 @@ gty_status gty_termio_service_clipboard(gty_termio *io, const gty_clipboard_port
 }
 gty_status gty_termio_notification(gty_termio *io, gty_notification *out) {
     if (out == NULL) return GTY_INVALID_ARGUMENT;
-    worker_request request = {.kind = WORKER_NOTIFICATION};
+    worker_request request = {.kind = WORKER_NOTIFICATION, .notice = out};
     return worker_call(io, &request);
 }
 

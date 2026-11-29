@@ -69,8 +69,8 @@ gty_status gty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols
  * rejects the other representation. Options/views borrow only through return;
  * empty directory inherits parent, with no parent cwd mutation. The native
  * provider admits only implemented capabilities before child creation. POSIX
- * supports OSC52 through the managed controller port, but still requires
- * disabled notifications and no Kitty input capability. Pixel metrics1..4096, cursor_style1..6, shared shape/budget
+ * supports OSC52 through the managed controller port and bounded notification
+ * delivery; Kitty input capability still requires explicit host support. Pixel metrics1..4096, cursor_style1..6, shared shape/budget
  * admission precedes output mutation. Admitted failures clear out and retire
  * partial owners. Restore the bounded plain transcript to primary history
  * before child creation, with capacity=max(history_rows,archival rows).
@@ -106,7 +106,8 @@ gty_status gty_termio_directory(gty_termio *termio, gty_shell_directory *out);
  * the last value; a reader error propagates. No allocation/OS call/borrowed
  * pointer. Invalid arguments or state/error preserve out. */
 gty_status gty_termio_progress(gty_termio *termio, gty_progress *out);
-/* Sole GUI consumer: copy and release one FIFO notification under terminal_lock.
+/* Sole GUI consumer: copy and release one FIFO notification under the native
+ * terminal owner (Windows lock or POSIX request/ACK).
  * TIMEOUT means empty; other reader errors propagate, normal EOF permits drain.
  * Errors preserve out. No callback, retained view or allocation. Shutdown joins
  * the producer before discarding pending records. Never retry a successful take. */
