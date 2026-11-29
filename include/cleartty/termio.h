@@ -300,7 +300,11 @@ gty_status gty_termio_sync_render_state(gty_termio *termio,
 
 /* Returns the first reader/parser failure, or GTY_OK if none occurred. */
 gty_status gty_termio_last_status(gty_termio *termio);
-/* Lifecycle owner may poll root-process exit without blocking either I/O thread. */
+/* Lifecycle owner polls root-process exit without waiting for child termination.
+ * POSIX serializes the non-consuming observation through the worker ACK (or
+ * the transferred owner after join); it does not reap or close the PTY.
+ * Worker completion, EOF, root exit and retirement are distinct. TIMEOUT
+ * leaves out_exit_code unchanged. A parser error does not erase exit status. */
 gty_status gty_termio_poll_exit(gty_termio *termio, uint32_t *out_exit_code);
 
 /* Idempotent; stop and destroy are called by one lifecycle owner. stop returns

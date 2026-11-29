@@ -59,9 +59,11 @@ gty_status gty_posix_pty_write(gty_posix_pty *pty, const uint8_t *bytes,
     size_t length, size_t *out_written);
 gty_status gty_posix_pty_resize(gty_posix_pty *pty, uint16_t cols, uint16_t rows);
 
-/* Reap the owned child exactly once and retain its exit code. Signals map to
- * 128+signal. Poll returns TIMEOUT while running; wait blocks until exit.
- * Draining terminal output and observing exit are independent operations. */
+/* Poll observes the root child without reaping, signalling or closing its PTY.
+ * TIMEOUT means not yet exited; output is unchanged on non-OK. This retains the
+ * leader PID for process-group retirement. Wait blocks until root exit, reaps
+ * exactly once, and retains its code for subsequent wait/poll. Signals map to
+ * 128+signal. Terminal EOF and root exit are independent; drain before wait. */
 gty_status gty_posix_pty_poll_exit(gty_posix_pty *pty, uint32_t *out_code);
 gty_status gty_posix_pty_wait(gty_posix_pty *pty, uint32_t *out_code);
 

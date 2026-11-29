@@ -241,16 +241,15 @@ gty_status gty_posix_pty_resize(gty_posix_pty *pty, uint16_t cols, uint16_t rows
     return GTY_OK;
 }
 
-static gty_status wait_child(gty_posix_pty *pty, int flags, uint32_t *out_code) {
+gty_status gty_posix_pty_wait(gty_posix_pty *pty, uint32_t *out_code) {
     if (pty == NULL || out_code == NULL) return GTY_INVALID_ARGUMENT;
     if (!pty->reaped) {
         int status;
-        pid_t result = reap(pty->child, &status, flags);
-        if (result == 0) return GTY_TIMEOUT;
+        pid_t result = reap(pty->child, &status, 0);
         if (result != pty->child) {
             const int error = errno;
-            fprintf(stderr, "ClearTTY POSIX PTY: waitpid(child=%ld, flags=%d) returned %ld, errno=%d\n",
-                (long)pty->child, flags, (long)result, error);
+            fprintf(stderr, "ClearTTY POSIX PTY: waitpid(child=%ld) returned %ld, errno=%d\n",
+                (long)pty->child, (long)result, error);
             return GTY_DEPENDENCY_ERROR;
         }
         if (WIFEXITED(status)) pty->exit_code = (uint32_t)WEXITSTATUS(status);
@@ -267,11 +266,35 @@ static gty_status wait_child(gty_posix_pty *pty, int flags, uint32_t *out_code) 
     return GTY_OK;
 }
 
-gty_status gty_posix_pty_poll_exit(gty_posix_pty *pty, uint32_t *out_code) {
-    return wait_child(pty, WNOHANG, out_code);
+/* Observe only. Keep the leader PID pinned until wait or close so retirement
+ * can still signal the original group even when its leader is already dead. */
+static gty_status observe_child_exit(pid_t child, uint32_t *out_code) {
+    siginfo_t info = {0};
+    int result;
+    do { result = waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT); }
+    while (result < 0 && errno == EINTR);
+    if (result != 0) {
+        const int error = errno;
+        fprintf(stderr, "ClearTTY POSIX PTY: waitid(child=%ld, WEXITED|WNOHANG|WNOWAIT) failed, errno=%d\n",
+            (long)child, error);
+        return GTY_DEPENDENCY_ERROR;
+    }
+    if (info.si_pid == 0) return GTY_TIMEOUT;
+    if (info.si_pid != child) abort();
+    uint32_t code;
+    if (info.si_code == CLD_EXITED) code = (uint32_t)info.si_status;
+    else if (info.si_code == CLD_KILLED || info.si_code == CLD_DUMPED)
+        code = 128u + (uint32_t)info.si_status;
+    else abort();
+    *out_code = code;
+    return GTY_OK;
 }
-gty_status gty_posix_pty_wait(gty_posix_pty *pty, uint32_t *out_code) {
-    return wait_child(pty, 0, out_code);
+
+gty_status gty_posix_pty_poll_exit(gty_posix_pty *pty, uint32_t *out_code) {
+    if (pty == NULL || out_code == NULL) return GTY_INVALID_ARGUMENT;
+    if (!pty->reaped) return observe_child_exit(pty->child, out_code);
+    *out_code = pty->exit_code;
+    return GTY_OK;
 }
 /* A group signal can fail even though the still-owned leader is
  * irreversibly exiting. Darwin removes the leader from normal proc_find
@@ -296,19 +319,10 @@ static gty_status observe_child_retiring(pid_t child, bool *out_retiring) {
         info.pbsi_ppid == (uint32_t)getpid() &&
         (info.pbsi_flags & PROC_FLAG_INEXIT) != 0u;
 #else
-    siginfo_t info = {0};
-    int result;
-    do { result = waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT); }
-    while (result < 0 && errno == EINTR);
-    if (result != 0) {
-        const int error = errno;
-        fprintf(stderr, "ClearTTY POSIX PTY: waitid(child=%ld, WEXITED|WNOHANG|WNOWAIT) failed, errno=%d\n",
-            (long)child, error);
-        return GTY_DEPENDENCY_ERROR;
-    }
-    *out_retiring = info.si_pid == child &&
-        (info.si_code == CLD_EXITED || info.si_code == CLD_KILLED ||
-         info.si_code == CLD_DUMPED);
+    uint32_t code;
+    const gty_status status = observe_child_exit(child, &code);
+    if (status != GTY_OK && status != GTY_TIMEOUT) return status;
+    *out_retiring = status == GTY_OK;
 #endif
     return GTY_OK;
 }

@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -81,6 +82,29 @@ int main(int argc, char **argv) {
             return transfer(STDIN_FILENO, &byte, 1u, 0) ? 55 : 56;
         }
         return 24;
+    }
+
+    if (strcmp(argv[1], "exit-observe") == 0 || strcmp(argv[1], "eof-before-exit") == 0) {
+        const int eof_first = strcmp(argv[1], "eof-before-exit") == 0;
+        sigset_t release;
+        if (sigemptyset(&release) != 0 || sigaddset(&release, SIGUSR1) != 0 ||
+            sigprocmask(SIG_BLOCK, &release, NULL) != 0) return 74;
+        char pid_text[96];
+        int length = snprintf(pid_text, sizeof(pid_text), "\x1b[2;1HROOT-PID:%ld\x1b[3;1HEXIT-READY",
+            (long)getpid());
+        if (length <= 0 || (size_t)length >= sizeof(pid_text) ||
+            !transfer(STDOUT_FILENO, (uint8_t *)pid_text, (size_t)length, 1)) return 75;
+        uint8_t input;
+        if (!transfer(STDIN_FILENO, &input, 1u, 0) || input != '!') return 76;
+        uint8_t final[] = "\x1b[4;1HEXIT-FINAL";
+        if (!transfer(STDOUT_FILENO, final, sizeof(final) - 1u, 1)) return 77;
+        if (eof_first) {
+            if (close(STDIN_FILENO) != 0 || close(STDOUT_FILENO) != 0 ||
+                close(STDERR_FILENO) != 0) return 78;
+            int received;
+            if (sigwait(&release, &received) != 0 || received != SIGUSR1) return 79;
+        }
+        return 23;
     }
 
     if (strcmp(argv[1], "exit-unreaped") == 0) {
