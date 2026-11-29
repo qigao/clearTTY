@@ -1416,6 +1416,12 @@ suite("portable Session resource ownership") {
         invalid = options; invalid.clipboard_permissions = 4u;
         check_equal(gty_session_options_validate(&invalid),GTY_INVALID_ARGUMENT);
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &invalid, &owner), GTY_INVALID_ARGUMENT);
+        invalid = options; invalid.launch_kind = (gty_session_launch_kind)99;
+        check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &invalid, &owner), GTY_INVALID_ARGUMENT);
+        invalid = options; invalid.posix.executable = "/bin/sh";
+        check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &invalid, &owner), GTY_INVALID_ARGUMENT);
+        invalid = options; invalid.launch_kind = GTY_SESSION_LAUNCH_POSIX;
+        check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &invalid, &owner), GTY_INVALID_ARGUMENT);
         invalid = options; invalid.cols = 4096u; invalid.history_rows = 1025u;
         check_equal(gty_session_create(gty_heap_allocator(), registry, &reservation, &worker_group, backend, &invalid, &owner), GTY_CAPACITY_EXCEEDED);
         check_equal(first.creates, 0u); check_null(owner);

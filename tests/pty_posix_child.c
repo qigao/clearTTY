@@ -97,6 +97,23 @@ int main(int argc, char **argv) {
         return transfer(STDOUT_FILENO, confirmed, sizeof(confirmed) - 1u, 1) ? 23 : 60;
     }
 
+    if (strcmp(argv[1], "session-state") == 0) {
+        uint8_t metadata[] = "\x1b[2J\x1b[H"
+            "\x1b]2;POSIX Session\x07\x1b]7;file://localhost/session%20path\x07"
+            "\x1b]9;4;1;42\x07\x1b[?2004h\x1b[?1004hSESSION-READY";
+        if (!transfer(STDOUT_FILENO, metadata, sizeof(metadata) - 1u, 1)) return 66;
+        uint8_t paste[15];
+        if (!transfer(STDIN_FILENO, paste, sizeof(paste), 0) ||
+            memcmp(paste, "\x1b[200~xyz\x1b[201~", sizeof(paste)) != 0) return 67;
+        uint8_t plain[] = "\x1b[?2004l\x1b[2;1HPLAIN-READY";
+        if (!transfer(STDOUT_FILENO, plain, sizeof(plain) - 1u, 1)) return 68;
+        uint8_t input[3];
+        if (!transfer(STDIN_FILENO, input, sizeof(input), 0) ||
+            memcmp(input, "abc", sizeof(input)) != 0) return 69;
+        uint8_t final[] = "\x1b[3;1HSESSION-DONE";
+        return transfer(STDOUT_FILENO, final, sizeof(final) - 1u, 1) ? 23 : 70;
+    }
+
     if (strcmp(argv[1], "render-source") == 0) {
         uint8_t content[] = "\x1b[2J\x1b[H\x1b[31mB\x1b[0mC"
             "\x1b]4;1;#00ff00\x07\x1b]11;#778899\x07\x1b]12;#aabbcc\x07"
