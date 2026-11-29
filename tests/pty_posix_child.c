@@ -1,0 +1,60 @@
+#include <errno.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <termios.h>
+#include <unistd.h>
+
+static int transfer(int fd, uint8_t *bytes, size_t length, int output) {
+    size_t used = 0u;
+    while (used < length) {
+        ssize_t n = output ? write(fd, bytes + used, length - used) :
+                             read(fd, bytes + used, length - used);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return 0;
+        used += (size_t)n;
+    }
+    return 1;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3 || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) ||
+        !isatty(STDERR_FILENO) || getsid(0) != getpid() ||
+        tcgetpgrp(STDIN_FILENO) != getpgrp()) return 31;
+    const char *marker = getenv("CLEARTTY_PTY_MARKER");
+    if (marker == NULL || strcmp(marker, "explicit environment") != 0) return 32;
+    struct stat current, requested;
+    if (stat(".", &current) != 0 || stat(argv[2], &requested) != 0 ||
+        current.st_dev != requested.st_dev || current.st_ino != requested.st_ino) return 33;
+    struct winsize size;
+    if (ioctl(STDIN_FILENO, TIOCGWINSZ, &size) != 0 ||
+        size.ws_col != 80u || size.ws_row != 24u) return 34;
+    struct termios mode;
+    if (tcgetattr(STDIN_FILENO, &mode) != 0) return 35;
+    cfmakeraw(&mode);
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) != 0) return 36;
+    sigset_t signals;
+    if (sigemptyset(&signals) != 0 || sigaddset(&signals, SIGWINCH) != 0 ||
+        sigprocmask(SIG_BLOCK, &signals, NULL) != 0) return 37;
+    uint8_t ready[] = "PTY-READY";
+    if (!transfer(STDOUT_FILENO, ready, sizeof(ready) - 1u, 1)) return 38;
+
+    if (strcmp(argv[1], "hold") == 0) {
+        uint8_t b;
+        return transfer(STDIN_FILENO, &b, 1u, 0) ? 39 : 40;
+    }
+    if (strcmp(argv[1], "roundtrip") != 0) return 41;
+    int received;
+    if (sigwait(&signals, &received) != 0 || received != SIGWINCH ||
+        ioctl(STDIN_FILENO, TIOCGWINSZ, &size) != 0 ||
+        size.ws_col != 101u || size.ws_row != 37u) return 42;
+    uint8_t input[8192];
+    if (!transfer(STDIN_FILENO, input, sizeof(input), 0)) return 43;
+    for (size_t i = 0u; i < sizeof(input); ++i)
+        if (input[i] != (uint8_t)(i % 251u)) return 44;
+    if (!transfer(STDOUT_FILENO, input, sizeof(input), 1)) return 45;
+    return 23;
+}
