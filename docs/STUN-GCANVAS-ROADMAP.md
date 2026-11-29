@@ -339,3 +339,11 @@ burst with bounded drain and idle timeout, and wake lifetime through close.
 No test exclusions or additional CI probes. Full native acceptance is pending.
 Actual input/control queue integration, cancellation request admission, I/O worker
 termination and complete TermIO/Session support remain separate tasks.
+
+### M4c — Native POSIX terminal owner pump
+
+M4b #33 merged at `98fef90ca4108c7ac67046df8299cc33499d5f0e`. Tested HEAD `ca547785da5faf31973f06b76fbf7544bc877225` passed [Windows #50](https://github.com/qigao/clearTTY/actions/runs/46217719198) (510/510 build, 41/41 CTests) and [Portable #28](https://github.com/qigao/clearTTY/actions/runs/46217719157) (360/360 build, 49/49 CTests each on Linux x64/ARM64 and macOS ARM64).
+
+The new production `ClearTTY::PosixTermIO` is an explicitly host-driven serialized owner of the existing terminal, VT parser, Screen and native PosixPTY. Two bounded existing Salts SPSC rings carry admitted input and parser replies; the owner preserves partial native writes and arbitrates channels only at the admitted span boundary. The pump bounds each read/write turn and advances the shared monotonic terminal timer. A real EOF releases synchronized output and retains the final screen; the natural child wait is distinct from terminating stop. A first parser/transport execution error fences later pump/snapshot operations, without replay. Resize prepares the existing reflowed screen before issuing native resize. The only concurrent operation is the pinned wake notification; publication of external control data and producer quiescence remain the host responsibility.
+
+The native child regression verifies DSR bytes, explicit SGR color, input bytes, resize/SIGWINCH, alternate/primary bank restoration, synchronized-output release at EOF and exact exit status; separate cases verify queue admission, wake and malformed VT failure. Added to the three native POSIX profiles (50 CTests each); all previous gates retained. Exact-head CI remains required. This slice does not yet implement complete cross-platform Session/TermIO ABI, worker cancellation/join, keyboard/IME/clipboard, external media or gCanvas pixels.
