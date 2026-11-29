@@ -1,0 +1,252 @@
+#include <cleartty/termio_posix.h>
+#include <cleartty/terminal.h>
+#include "../../common/allocation_internal.h"
+
+#include <cstl/vec_alloc.h>
+#include <queue/ring_buffer_spsc.h>
+#include <stdlib.h>
+#include <time.h>
+
+enum { GTY_POSIX_TERMIO_CHUNK = 16384 };
+
+struct gty_posix_termio {
+    stl_allocator allocator;
+    gty_terminal terminal;
+    gty_posix_pty *pty;
+    vec_alloc_t *ring_controls;
+    ring_spsc_t *input, *replies;
+    uint8_t input_storage[GTY_POSIX_TERMIO_QUEUE_BYTES];
+    uint8_t reply_storage[GTY_POSIX_TERMIO_QUEUE_BYTES];
+    ring_spsc_t *active_write;
+    size_t active_remaining;
+    bool prefer_input, eof, write_closed, stopped;
+    gty_status failure;
+};
+
+static gty_status enqueue(ring_spsc_t *ring, const uint8_t *bytes, size_t length) {
+    if (length == 0u) return GTY_OK;
+    if (length >= GTY_POSIX_TERMIO_QUEUE_BYTES) return GTY_CAPACITY_EXCEEDED;
+    uint8_t *span = ring_spsc_write_acquire(ring, length);
+    if (span == NULL) return GTY_CAPACITY_EXCEEDED;
+    memcpy(span, bytes, length);
+    ring_spsc_write_release(ring, length);
+    return GTY_OK;
+}
+
+static gty_status reply(void *context, const uint8_t *bytes, size_t length) {
+    gty_posix_termio *io = context;
+    if (io->write_closed) return GTY_CLOSED;
+    return enqueue(io->replies, bytes, length);
+}
+
+static gty_status advance(gty_posix_termio *io, uint32_t *out_delay) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return GTY_DEPENDENCY_ERROR;
+    const uint64_t ms = (uint64_t)now.tv_sec * UINT64_C(1000) +
+        (uint64_t)now.tv_nsec / UINT64_C(1000000);
+    return gty_terminal_advance_time(&io->terminal, ms, out_delay);
+}
+
+static gty_status fail(gty_posix_termio *io, gty_status status) {
+    if (io->failure == GTY_OK) io->failure = status;
+    (void)gty_screen_set_synchronized_output(&io->terminal.screen, false);
+    return io->failure;
+}
+
+gty_status gty_posix_termio_launch(stl_allocator allocator,
+    const gty_posix_termio_options *options, gty_posix_termio **out) {
+    if (!gty_allocator_valid(allocator) || options == NULL || out == NULL ||
+        options->cell_width == 0u || options->cell_width > 4096u ||
+        options->cell_height == 0u || options->cell_height > 4096u ||
+        options->process.rows == 0u || options->process.cols == 0u)
+        return GTY_INVALID_ARGUMENT;
+    *out = NULL;
+    void *storage = NULL;
+    size_t bytes;
+    gty_status status = gty_array_allocate(allocator, 1u, sizeof(gty_posix_termio),
+        &storage, &bytes);
+    if (status != GTY_OK) return status;
+    gty_posix_termio *io = storage;
+    io->allocator = allocator;
+    status = gty_terminal_init_with_history(allocator, &io->terminal,
+        options->process.rows, options->process.cols, options->history_rows);
+    if (status != GTY_OK) goto cleanup;
+    io->terminal.screen.cell_width = options->cell_width;
+    io->terminal.screen.cell_height = options->cell_height;
+    stl_status ring_status = vec_alloc_new_bytes(sizeof(ring_spsc_t), _Alignof(ring_spsc_t),
+        2u, &allocator, &io->ring_controls);
+    if (ring_status == STL_OK) ring_status = vec_alloc_resize(io->ring_controls, 2u);
+    if (ring_status != STL_OK) {
+        status = gty_allocation_status(ring_status);
+        goto cleanup_terminal;
+    }
+    io->input = vec_alloc_at(io->ring_controls, 0u);
+    io->replies = vec_alloc_at(io->ring_controls, 1u);
+    if (!ring_spsc_init(io->input, io->input_storage, sizeof(io->input_storage)) ||
+        !ring_spsc_init(io->replies, io->reply_storage, sizeof(io->reply_storage))) {
+        status = GTY_DEPENDENCY_ERROR;
+        goto cleanup_terminal;
+    }
+    status = gty_vt_parser_set_reply(&io->terminal.parser, io, reply);
+    if (status == GTY_OK) status = gty_posix_pty_launch(allocator, &options->process, &io->pty);
+    if (status != GTY_OK) goto cleanup_terminal;
+    *out = io;
+    return GTY_OK;
+
+cleanup_terminal:
+    vec_alloc_destroy(io->ring_controls);
+    gty_terminal_destroy(&io->terminal);
+cleanup:
+    allocator.deallocate(allocator.context, storage, bytes);
+    return status;
+}
+
+gty_status gty_posix_termio_enqueue_input(gty_posix_termio *io,
+    const uint8_t *bytes, size_t length) {
+    if (io == NULL || (length != 0u && bytes == NULL)) return GTY_INVALID_ARGUMENT;
+    if (io->failure != GTY_OK) return io->failure;
+    if (io->stopped || io->eof || io->write_closed) return GTY_CLOSED;
+    return enqueue(io->input, bytes, length);
+}
+
+/* The initially claimed contiguous span is the arbitration boundary. Partial
+ * writes consume exactly the reported bytes; no other channel can interrupt
+ * that span, even if the parser enqueues replies while it is outstanding. */
+static gty_status flush_one(gty_posix_termio *io, size_t *out_written) {
+    size_t available = 0u;
+    const uint8_t *span;
+    if (io->active_write == NULL) {
+        ring_spsc_t *first = io->prefer_input ? io->input : io->replies;
+        ring_spsc_t *second = io->prefer_input ? io->replies : io->input;
+        span = ring_spsc_read_acquire(first, &available);
+        if (available == 0u) {
+            first = second;
+            span = ring_spsc_read_acquire(first, &available);
+        }
+        if (available == 0u) return GTY_OK;
+        io->active_write = first;
+        io->active_remaining = available;
+    } else {
+        span = ring_spsc_read_acquire(io->active_write, &available);
+        if (available < io->active_remaining) return GTY_INVALID_DATA;
+    }
+    size_t count = io->active_remaining;
+    if (count > GTY_POSIX_TERMIO_CHUNK) count = GTY_POSIX_TERMIO_CHUNK;
+    size_t written;
+    gty_status status = gty_posix_pty_write(io->pty, span, count, &written);
+    if (status == GTY_TIMEOUT) return GTY_OK;
+    if (status == GTY_CLOSED) { io->write_closed = true; return GTY_OK; }
+    if (status != GTY_OK) return status;
+    if (written == 0u || written > count) return GTY_INVALID_DATA;
+    ring_spsc_read_release(io->active_write, written);
+    io->active_remaining -= written;
+    if (io->active_remaining == 0u) {
+        io->prefer_input = io->active_write == io->replies;
+        io->active_write = NULL;
+    }
+    *out_written = written;
+    return GTY_OK;
+}
+
+gty_status gty_posix_termio_pump(gty_posix_termio *io, uint32_t timeout_ms,
+    gty_posix_termio_tick *out_tick) {
+    if (io == NULL || out_tick == NULL) return GTY_INVALID_ARGUMENT;
+    if (io->failure != GTY_OK) return io->failure;
+    if (io->stopped || io->eof) return GTY_CLOSED;
+    gty_posix_termio_tick tick = {0};
+    gty_status status = advance(io, &tick.delay_ms);
+    if (status != GTY_OK) return fail(io, status);
+    unsigned events = GTY_POSIX_PTY_READ | GTY_POSIX_PTY_WAKE;
+    if (!io->write_closed &&
+        (ring_spsc_read_available(io->input) != 0u ||
+         ring_spsc_read_available(io->replies) != 0u))
+        events |= GTY_POSIX_PTY_WRITE;
+    const uint32_t wait = tick.delay_ms < timeout_ms ? tick.delay_ms : timeout_ms;
+    unsigned ready = 0u;
+    status = gty_posix_pty_poll(io->pty, events, wait, &ready);
+    if (status != GTY_OK && status != GTY_TIMEOUT) return fail(io, status);
+    status = advance(io, &tick.delay_ms);
+    if (status != GTY_OK) return fail(io, status);
+    tick.woken = (ready & GTY_POSIX_PTY_WAKE) != 0u;
+    if ((ready & GTY_POSIX_PTY_READ) != 0u) {
+        uint8_t bytes[GTY_POSIX_TERMIO_CHUNK];
+        status = gty_posix_pty_read(io->pty, bytes, sizeof(bytes), &tick.read_bytes);
+        if (status == GTY_CLOSED) {
+            io->eof = true;
+            io->write_closed = true;
+            status = gty_screen_set_synchronized_output(&io->terminal.screen, false);
+        } else if (status == GTY_OK) {
+            status = gty_terminal_feed(&io->terminal, bytes, tick.read_bytes);
+        } else if (status == GTY_TIMEOUT) status = GTY_OK;
+        if (status != GTY_OK) return fail(io, status);
+    }
+    if (!io->write_closed && (ready & GTY_POSIX_PTY_WRITE) != 0u) {
+        status = flush_one(io, &tick.written_bytes);
+        if (status != GTY_OK) return fail(io, status);
+    }
+    status = advance(io, &tick.delay_ms);
+    if (status != GTY_OK) return fail(io, status);
+    tick.pending_input = ring_spsc_read_available(io->input);
+    tick.pending_replies = ring_spsc_read_available(io->replies);
+    tick.eof = io->eof;
+    tick.write_closed = io->write_closed;
+    *out_tick = tick;
+    return GTY_OK;
+}
+
+gty_status gty_posix_termio_sync(gty_posix_termio *io, gty_render_state *state,
+    size_t *out_rows) {
+    if (io == NULL || state == NULL || out_rows == NULL) return GTY_INVALID_ARGUMENT;
+    if (io->failure != GTY_OK) return io->failure;
+    uint32_t delay;
+    gty_status status = advance(io, &delay);
+    if (status != GTY_OK) return fail(io, status);
+    return gty_render_state_sync(state, &io->terminal.screen, out_rows);
+}
+
+gty_status gty_posix_termio_resize(gty_posix_termio *io, uint16_t cols, uint16_t rows) {
+    if (io == NULL || cols == 0u || rows == 0u) return GTY_INVALID_ARGUMENT;
+    if (io->failure != GTY_OK) return io->failure;
+    if (io->stopped || io->eof) return GTY_CLOSED;
+    gty_screen *screen = &io->terminal.screen;
+    if (screen->cols == cols && screen->rows == rows) return GTY_OK;
+    gty_screen candidate;
+    gty_status status = gty_screen_init_with_history(io->allocator, &candidate, rows, cols,
+        screen->history_capacity);
+    if (status != GTY_OK) return status;
+    status = gty_screen_copy_reflowed(screen, &candidate);
+    if (status != GTY_OK) { gty_screen_destroy(&candidate); return status; }
+    gty_screen previous = *screen;
+    *screen = candidate;
+    status = gty_posix_pty_resize(io->pty, cols, rows);
+    gty_screen_destroy(&previous);
+    return status == GTY_OK ? GTY_OK : fail(io, status);
+}
+
+gty_status gty_posix_termio_poll_exit(gty_posix_termio *io, uint32_t *out_code) {
+    if (io == NULL) return GTY_INVALID_ARGUMENT;
+    return gty_posix_pty_poll_exit(io->pty, out_code);
+}
+gty_status gty_posix_termio_wake(gty_posix_termio *io) {
+    if (io == NULL) return GTY_INVALID_ARGUMENT;
+    return gty_posix_pty_wake(io->pty);
+}
+gty_status gty_posix_termio_stop(gty_posix_termio *io) {
+    if (io == NULL) return GTY_INVALID_ARGUMENT;
+    if (io->stopped) return GTY_OK;
+    gty_status status = gty_posix_pty_close(io->pty);
+    if (status != GTY_OK) return status;
+    status = gty_screen_set_synchronized_output(&io->terminal.screen, false);
+    if (status != GTY_OK) return status;
+    io->stopped = true;
+    return GTY_OK;
+}
+void gty_posix_termio_destroy(gty_posix_termio *io) {
+    if (io == NULL) return;
+    if (gty_posix_termio_stop(io) != GTY_OK) abort();
+    gty_posix_pty_destroy(io->pty);
+    vec_alloc_destroy(io->ring_controls);
+    gty_terminal_destroy(&io->terminal);
+    stl_allocator allocator = io->allocator;
+    allocator.deallocate(allocator.context, io, sizeof(*io));
+}
