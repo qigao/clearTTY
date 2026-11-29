@@ -32,6 +32,17 @@ gty_status gty_posix_termio_worker_resize(gty_posix_termio_worker *worker,
 gty_status gty_posix_termio_worker_sync(gty_posix_termio_worker *worker,
     gty_render_state *state, size_t *out_rows);
 
+/* Wait for a new owner activity sequence (initial cursor 0): actual native
+ * output, changed geometry, or shared Screen timer/generation change. This
+ * is a coalescing notification, not a frame ACK or a guarantee of visible
+ * damage. A snapshot request alone does not publish activity. If a newer
+ * sequence already exists, return immediately; after clean completion with
+ * no newer sequence return CLOSED, or the original execution error.
+ * One serialized controller; indefinite wait, no polling or lost wake.
+ * Output changes only on OK. Do not pass a future sequence. */
+gty_status gty_posix_termio_worker_wait_activity(gty_posix_termio_worker *worker,
+    uint64_t after, uint64_t *out_sequence);
+
 /* Observe worker completion independently of child exit. Poll is nonblocking;
  * TIMEOUT means active. Join waits for EOF, requested stop or execution error,
  * never signals a child and may block until completion; do not use join as
