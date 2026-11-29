@@ -25,7 +25,7 @@ suite("native regex capture transport") {
         check_equal(gty_terminal_feed(&io.terminal,(const uint8_t *)output,sizeof(output)-1u),GTY_OK);
         check_true(gty_screen_scroll_view(&io.terminal.screen,1));
         uint64_t generation = io.terminal.screen.generation; size_t bytes = memory.used;
-        io.selection = (gty_selection){0u,0u,0u,1u,true,false};
+        io.selected.selection = (gty_selection){0u,0u,0u,1u,true,false};
         check_equal(gty_termio_regex_capture(&io,&capture_request),GTY_OK);
         check_equal(capture_request.namespace_id,UINT64_C(7)); check_greater(memory.used,bytes);
         check_equal(gty_regex_snapshot_count(capture_request.snapshot),(size_t)3u);
@@ -34,7 +34,7 @@ suite("native regex capture transport") {
         check_true(vstr_eq(target->text[1],vstr_from_cstr("H1")));
         check_equal(gty_regex_snapshot_at(capture_request.snapshot,2u,&target),GTY_OK);
         check_true(vstr_eq(target->text[1],vstr_from_cstr("H3")));
-        check_equal(io.terminal.screen.generation,generation); check_true(io.selection.active);
+        check_equal(io.terminal.screen.generation,generation); check_true(io.selected.selection.active);
     }
     it("revalidates without allocation and rejects another Screen namespace before row comparison") {
         check_equal(gty_terminal_feed(&io.terminal,(const uint8_t *)"H1",2u),GTY_OK);

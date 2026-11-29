@@ -4,6 +4,7 @@
 #include <cleartty/termio.h>
 #include <cleartty/hyperlink.h>
 #include "../link_current_internal.h"
+#include "../../term/selection_owner_internal.h"
 #include "image_media_win32.h"
 #include "../../common/owned_bytes_internal.h"
 
@@ -75,92 +76,11 @@ struct gty_termio {
     volatile LONG input_mode;
     volatile LONG lifecycle;
     gty_status reader_status;
-    gty_selection selection;
-    uint32_t selection_anchor_row, selection_anchor_col;
-    bool selection_dragging, selection_moved;
-    bool selection_browsing; /* Existing anchor/unit/range; mode truth is Screen. */
-    gty_selection_unit selection_unit;
-    /* Snapshot of every selected row, never just the endpoints. terminal_lock
-     * owns this cache along with selection; no reader/GUI operation allocates. */
-    uint64_t selection_row_tokens[GTY_HISTORY_MAX_ROWS + GTY_MAX_SCREEN_ROWS];
-    uint32_t selection_row_count;
-    bool selection_alternate;
+    gty_selection_owner selected;
     vec_alloc_t *title;
     size_t title_length;
     uint64_t title_generation;
 };
-
-static uint32_t gty_termio_view_top(const gty_screen *screen) {
-    return screen->alternate_active ? 0u : screen->history_count - screen->view_offset;
-}
-
-static void gty_termio_forget_selection(gty_termio *termio) {
-    termio->selection = (gty_selection){0};
-    termio->selection_dragging = termio->selection_moved = termio->selection_browsing = false;
-    termio->selection_row_count = 0u;
-}
-
-static gty_selection gty_termio_selection_projection(const gty_termio *termio) {
-    const gty_screen *screen = &termio->terminal.screen;
-    gty_selection result = termio->selection;
-    uint32_t top = gty_termio_view_top(screen), end = top + screen->rows;
-    if (!result.active || result.last_row < top || result.first_row >= end) return (gty_selection){0};
-    if (result.first_row < top) {
-        result.first_row = top;
-        if (!result.rectangular) result.first_col = 0u;
-    }
-    if (result.last_row >= end) {
-        result.last_row = end - 1u;
-        if (!result.rectangular) result.last_col = screen->cols - 1u;
-    }
-    result.first_row -= top; result.last_row -= top;
-    return result;
-}
-
-static gty_status gty_termio_remember_selection(gty_termio *termio) {
-    const gty_screen *screen = &termio->terminal.screen;
-    uint32_t index;
-    termio->selection_row_count = 0u;
-    if (!termio->selection.active) return GTY_OK;
-    termio->selection_alternate = screen->alternate_active;
-    for (index = termio->selection.first_row; index <= termio->selection.last_row; ++index) {
-        uint64_t token = gty_screen_logical_row_token(screen, index);
-        if (token == 0u) return GTY_CAPACITY_EXCEEDED;
-        termio->selection_row_tokens[termio->selection_row_count++] = token;
-    }
-    return GTY_OK;
-}
-
-/* Called once per changed parser batch under terminal_lock. A completed range
- * follows unchanged contiguous logical rows, including offscreen history.
- * Drags retain the original cancel-on-output rule. */
-static void gty_termio_revalidate_selection(gty_termio *termio) {
-    gty_screen *screen = &termio->terminal.screen;
-    uint32_t row, index;
-    uint32_t total = screen->rows + (screen->alternate_active ? 0u : screen->history_count);
-    if (!termio->selection_dragging && termio->selection.active &&
-        termio->selection_row_count != 0u &&
-        termio->selection_alternate == screen->alternate_active) {
-        for (row = 0u; row < total; ++row)
-            if (gty_screen_logical_row_token(screen, row) == termio->selection_row_tokens[0]) break;
-        if (termio->selection_row_count <= total - row) {
-            for (index = 1u; index < termio->selection_row_count; ++index)
-                if (gty_screen_logical_row_token(screen, row + index) != termio->selection_row_tokens[index]) break;
-            if (index == termio->selection_row_count) {
-                if (row != termio->selection.first_row) {
-                    if (termio->selection_browsing)
-                        termio->selection_anchor_row = row+(termio->selection_anchor_row-termio->selection.first_row);
-                    termio->selection.first_row = row;
-                    termio->selection.last_row = row + termio->selection_row_count - 1u;
-                    gty_screen_mark_all_dirty(screen);
-                }
-                return;
-            }
-        }
-    }
-    gty_termio_forget_selection(termio);
-    gty_screen_mark_all_dirty(screen);
-}
 
 /* Reader callback under terminal_lock. Storage is allocated before either I/O
  * thread starts; title publication never allocates or calls into the GUI. */
@@ -355,9 +275,9 @@ static DWORD WINAPI gty_termio_reader(void *context) {
             terminal_status = gty_terminal_advance_time(&termio->terminal, GetTickCount64(), &image_delay);
             if (terminal_status == GTY_OK) terminal_status = gty_terminal_feed(&termio->terminal, buffer,
                                                  read_count);
-            if ((termio->selection.active || termio->selection_dragging) &&
+            if ((termio->selected.selection.active || termio->selected.selection_dragging) &&
                 generation != termio->terminal.screen.generation) {
-                gty_termio_revalidate_selection(termio);
+                gty_selection_owner_revalidate(&termio->selected, &termio->terminal.screen);
             }
             if (terminal_status != GTY_OK) {
                 gty_status release = gty_screen_set_synchronized_output(&termio->terminal.screen,false);
@@ -688,7 +608,7 @@ gty_status gty_termio_regex_capture(gty_termio *termio, gty_regex_capture_reques
     if (status == GTY_OK || status == GTY_CLOSED) {
         status = GTY_INVALID_STATE;
         if (termio->screen_namespace != 0u && screen->rows != 0u && screen->view_offset <= screen->history_count) {
-            uint32_t top = gty_termio_view_top(screen);
+            uint32_t top = gty_selection_view_top(screen);
             status = gty_screen_regex_snapshot(termio->allocator,screen,request->pattern,request->length,
                 top,top+screen->rows-1u,request->limits,&snapshot);
             if (status == GTY_OK) { request->snapshot = snapshot; request->namespace_id = termio->screen_namespace; }
@@ -862,7 +782,7 @@ gty_status gty_termio_resize(gty_termio *termio, uint16_t cols, uint16_t rows) {
     }
     termio->terminal.screen = candidate;
     ++termio->screen_namespace;
-    gty_termio_forget_selection(termio);
+    gty_selection_owner_forget(&termio->selected);
     LeaveCriticalSection(&termio->terminal_lock);
     /* Publish the parser's grid before ConPTY can cause a new-size repaint.
      * The native call stays outside terminal_lock so its output keeps draining.
@@ -936,8 +856,8 @@ static gty_status gty_termio_find_mode(gty_termio *termio, vstr query, bool rege
     if (status != GTY_OK) { LeaveCriticalSection(&termio->terminal_lock); return status; }
     if (browse.active) {
         origin = (gty_search_origin){browse.point.row,browse.point.col,!restart};
-    } else if (!restart && termio->selection.active) {
-        origin = (gty_search_origin){termio->selection.first_row, termio->selection.first_col, true};
+    } else if (!restart && termio->selected.selection.active) {
+        origin = (gty_search_origin){termio->selected.selection.first_row, termio->selected.selection.first_col, true};
     } else {
         origin = backwards ? (gty_search_origin){top + screen->rows - 1u, screen->cols - 1u, false} :
             (gty_search_origin){top, 0u, false};
@@ -951,12 +871,12 @@ static gty_status gty_termio_find_mode(gty_termio *termio, vstr query, bool rege
         }
         uint32_t next_top = match.row < history ? match.row : history;
         screen->view_offset = history - next_top;
-        termio->selection = (gty_selection){match.row, match.first_col,
+        termio->selected.selection = (gty_selection){match.row, match.first_col,
             match.last_row, match.last_col, true, false};
-        termio->selection_dragging = false;
-        termio->selection_moved = false;
-        termio->selection_browsing = false;
-        status = gty_termio_remember_selection(termio);
+        termio->selected.selection_dragging = false;
+        termio->selected.selection_moved = false;
+        termio->selected.selection_browsing = false;
+        status = gty_selection_owner_remember(&termio->selected, &termio->terminal.screen);
         gty_screen_mark_all_dirty(screen);
     }
     LeaveCriticalSection(&termio->terminal_lock);
@@ -989,18 +909,18 @@ gty_status gty_termio_shell_action(gty_termio *termio, bool output, bool backwar
     uint32_t top = history-screen->view_offset;
     if (output) {
         gty_search_origin origin;
-        if (termio->selection.active) origin = backwards ?
-            (gty_search_origin){termio->selection.first_row,termio->selection.first_col,true} :
-            (gty_search_origin){termio->selection.last_row,termio->selection.last_col,true};
+        if (termio->selected.selection.active) origin = backwards ?
+            (gty_search_origin){termio->selected.selection.first_row,termio->selected.selection.first_col,true} :
+            (gty_search_origin){termio->selected.selection.last_row,termio->selected.selection.last_col,true};
         else origin = backwards ? (gty_search_origin){top+screen->rows-1u,screen->cols,false} :
             (gty_search_origin){top,0u,false};
         gty_selection selection;
         status = gty_screen_command_output(screen,origin,backwards,&selection);
         if (status == GTY_OK && selection.active) {
-            termio->selection = selection;
-            termio->selection_dragging = termio->selection_moved = false;
-            termio->selection_browsing = false;
-            status = gty_termio_remember_selection(termio);
+            termio->selected.selection = selection;
+            termio->selected.selection_dragging = termio->selected.selection_moved = false;
+            termio->selected.selection_browsing = false;
+            status = gty_selection_owner_remember(&termio->selected, &termio->terminal.screen);
             if (status == GTY_OK) {
                 screen->view_offset = history-(selection.first_row < history ? selection.first_row : history);
                 changed = true;
@@ -1027,12 +947,12 @@ static gty_status gty_termio_browse_state(const gty_termio *termio, gty_browse_s
     gty_browse_cursor cursor;
     gty_status status = gty_screen_browse_get(&termio->terminal.screen,&cursor);
     if (status != GTY_OK) return status;
-    if (termio->selection_browsing && (!cursor.active || !termio->selection.active || termio->selection_dragging ||
-        (unsigned)termio->selection_unit > GTY_SELECT_RECTANGLE ||
-        termio->selection_anchor_row < termio->selection.first_row || termio->selection_anchor_row > termio->selection.last_row))
+    if (termio->selected.selection_browsing && (!cursor.active || !termio->selected.selection.active || termio->selected.selection_dragging ||
+        (unsigned)termio->selected.selection_unit > GTY_SELECT_RECTANGLE ||
+        termio->selected.selection_anchor_row < termio->selected.selection.first_row || termio->selected.selection_anchor_row > termio->selected.selection.last_row))
         return GTY_INVALID_STATE;
-    *out = (gty_browse_state){cursor,termio->selection_browsing,
-        termio->selection_browsing ? termio->selection_unit : GTY_SELECT_CHARACTER};
+    *out = (gty_browse_state){cursor,termio->selected.selection_browsing,
+        termio->selected.selection_browsing ? termio->selected.selection_unit : GTY_SELECT_CHARACTER};
     return GTY_OK;
 }
 
@@ -1054,13 +974,13 @@ static gty_status gty_termio_browse_locked(gty_termio *termio, const gty_browse_
         bool enter = request->operation == GTY_BROWSE_ENTER;
         status = gty_screen_browse_set(screen,enter);
         if (status != GTY_OK) return status;
-        if (before.cursor.active != enter) gty_termio_forget_selection(termio);
+        if (before.cursor.active != enter) gty_selection_owner_forget(&termio->selected);
         return gty_termio_browse_state(termio,out);
     }
     if (!before.cursor.active) return GTY_INVALID_STATE;
     if (request->operation == GTY_BROWSE_CLEAR) {
-        bool changed = termio->selection.active || termio->selection_dragging || termio->selection_browsing;
-        gty_termio_forget_selection(termio);
+        bool changed = termio->selected.selection.active || termio->selected.selection_dragging || termio->selected.selection_browsing;
+        gty_selection_owner_forget(&termio->selected);
         if (changed) {
             (void)gty_screen_set_synchronized_output(screen,false);
             gty_screen_mark_all_dirty(screen);
@@ -1071,7 +991,7 @@ static gty_status gty_termio_browse_locked(gty_termio *termio, const gty_browse_
     bool selecting = request->operation == GTY_BROWSE_SELECT || before.selecting;
     gty_selection_unit unit = request->operation == GTY_BROWSE_SELECT ? request->unit : before.unit;
     gty_text_point anchor = request->operation == GTY_BROWSE_SELECT ? next :
-        (gty_text_point){termio->selection_anchor_row,termio->selection_anchor_col};
+        (gty_text_point){termio->selected.selection_anchor_row,termio->selected.selection_anchor_col};
     if (request->operation == GTY_BROWSE_MOVE) {
         status = gty_screen_text_move(screen,next,request->motion,request->count,before.cursor.preferred_col,&next);
     } else if (request->operation == GTY_BROWSE_SEEK) {
@@ -1090,11 +1010,11 @@ static gty_status gty_termio_browse_locked(gty_termio *termio, const gty_browse_
         if (request->operation == GTY_BROWSE_MOVE) status = gty_screen_browse_move(screen,request->motion,request->count);
         else if (request->operation == GTY_BROWSE_SEEK) status = gty_screen_browse_seek(screen,request->point);
         if (status != GTY_OK) return status;
-        termio->selection = candidate;
-        termio->selection_anchor_row = anchor.row; termio->selection_anchor_col = anchor.col;
-        termio->selection_unit = unit;
-        termio->selection_dragging = termio->selection_moved = false; termio->selection_browsing = true;
-        status = gty_termio_remember_selection(termio);
+        termio->selected.selection = candidate;
+        termio->selected.selection_anchor_row = anchor.row; termio->selected.selection_anchor_col = anchor.col;
+        termio->selected.selection_unit = unit;
+        termio->selected.selection_dragging = termio->selected.selection_moved = false; termio->selected.selection_browsing = true;
+        status = gty_selection_owner_remember(&termio->selected, &termio->terminal.screen);
         if (status != GTY_OK) return status;
         (void)gty_screen_set_synchronized_output(screen,false);
         gty_screen_mark_all_dirty(screen);
@@ -1103,7 +1023,7 @@ static gty_status gty_termio_browse_locked(gty_termio *termio, const gty_browse_
     if (request->operation == GTY_BROWSE_MOVE) status = gty_screen_browse_move(screen,request->motion,request->count);
     else if (request->operation == GTY_BROWSE_SEEK) status = gty_screen_browse_seek(screen,request->point);
     if (status != GTY_OK) return status;
-    gty_termio_forget_selection(termio);
+    gty_selection_owner_forget(&termio->selected);
     return gty_termio_browse_state(termio,out);
 }
 
@@ -1177,11 +1097,10 @@ gty_status gty_termio_copy_transcript(stl_allocator allocator,gty_termio *termio
 
 gty_status gty_termio_copy_for_clipboard(gty_termio *termio, char *destination,
                                         size_t capacity, size_t *out_length) {
-    gty_status status;
     if (termio == NULL) return GTY_INVALID_ARGUMENT;
     EnterCriticalSection(&termio->terminal_lock);
-    status = gty_screen_copy_logical_lines(&termio->terminal.screen,
-        termio->selection.active ? &termio->selection : NULL, destination, capacity, out_length);
+    const gty_status status = gty_selection_owner_copy(&termio->selected, &termio->terminal.screen,
+        destination, capacity, out_length);
     LeaveCriticalSection(&termio->terminal_lock);
     return status;
 }
@@ -1189,29 +1108,23 @@ gty_status gty_termio_copy_for_clipboard(gty_termio *termio, char *destination,
 gty_status gty_termio_selection_get(gty_termio *termio, gty_selection *out_selection) {
     if (termio == NULL || out_selection == NULL) return GTY_INVALID_ARGUMENT;
     EnterCriticalSection(&termio->terminal_lock);
-    *out_selection = gty_termio_selection_projection(termio);
+    *out_selection = gty_selection_owner_projection(&termio->selected, &termio->terminal.screen);
     LeaveCriticalSection(&termio->terminal_lock);
     return GTY_OK;
 }
 
 gty_status gty_termio_selection_end(gty_termio *termio) {
-    gty_status status;
     if (termio == NULL) return GTY_INVALID_ARGUMENT;
     EnterCriticalSection(&termio->terminal_lock);
-    termio->selection_dragging = false;
-    status = gty_termio_remember_selection(termio);
+    const gty_status status = gty_selection_owner_end(&termio->selected, &termio->terminal.screen);
     LeaveCriticalSection(&termio->terminal_lock);
     return status;
 }
 
 gty_status gty_termio_selection_clear(gty_termio *termio, bool *out_cleared) {
-    bool repaint;
     if (termio == NULL || out_cleared == NULL) return GTY_INVALID_ARGUMENT;
     EnterCriticalSection(&termio->terminal_lock);
-    repaint = termio->selection.active;
-    *out_cleared = repaint || termio->selection_dragging;
-    gty_termio_forget_selection(termio);
-    if (repaint) gty_screen_mark_all_dirty(&termio->terminal.screen);
+    const bool repaint = gty_selection_owner_clear(&termio->selected, &termio->terminal.screen, out_cleared);
     LeaveCriticalSection(&termio->terminal_lock);
     return !repaint || SetEvent(termio->damage_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
@@ -1222,77 +1135,31 @@ gty_status gty_termio_selection_begin(gty_termio *termio, uint32_t row, uint32_t
 
 gty_status gty_termio_selection_begin_unit(gty_termio *termio, uint32_t row, uint32_t col,
                                           gty_selection_unit unit) {
-    bool repaint;
-    gty_selection candidate;
-    gty_status status;
     if (termio == NULL) return GTY_INVALID_ARGUMENT;
     if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != GTY_TERMIO_RUNNING)
         return GTY_INVALID_STATE;
+    bool repaint;
     EnterCriticalSection(&termio->terminal_lock);
-    gty_screen *screen = &termio->terminal.screen;
-    if (row >= screen->rows) { LeaveCriticalSection(&termio->terminal_lock); return GTY_INVALID_ARGUMENT; }
-    uint32_t anchor = gty_termio_view_top(screen) + row;
-    status = gty_selection_set_logical_unit(&candidate, screen, anchor, col, anchor, col, unit);
-    if (status != GTY_OK) { LeaveCriticalSection(&termio->terminal_lock); return status; }
-    bool immediate = unit == GTY_SELECT_WORD || unit == GTY_SELECT_LINE;
-    if (!immediate) candidate = (gty_selection){0};
-    repaint = termio->selection.active || candidate.active;
-    termio->selection = candidate;
-    termio->selection_anchor_row = anchor;
-    termio->selection_anchor_col = col;
-    termio->selection_dragging = true;
-    termio->selection_browsing = false;
-    termio->selection_moved = immediate;
-    termio->selection_unit = unit;
-    termio->selection_row_count = 0u;
-    if (repaint) gty_screen_mark_all_dirty(&termio->terminal.screen);
+    const gty_status status = gty_selection_owner_begin(&termio->selected, &termio->terminal.screen,
+        row, col, unit, &repaint);
     LeaveCriticalSection(&termio->terminal_lock);
+    if (status != GTY_OK) return status;
     return !repaint || SetEvent(termio->damage_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
 
 static gty_status gty_termio_selection_extend(gty_termio *termio, int64_t scroll_rows,
     uint32_t row, uint32_t col, bool finish, bool strict, bool *out_dragging) {
-    gty_selection candidate;
-    gty_status status;
-    bool moved, repaint = false;
     if (termio == NULL) return GTY_INVALID_ARGUMENT;
     if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != GTY_TERMIO_RUNNING)
         return GTY_INVALID_STATE;
+    bool repaint, dragging;
     EnterCriticalSection(&termio->terminal_lock);
-    gty_screen *screen = &termio->terminal.screen;
-    if (row >= screen->rows || col >= screen->cols) {
-        LeaveCriticalSection(&termio->terminal_lock); return GTY_INVALID_ARGUMENT;
-    }
-    if (!termio->selection_dragging) {
-        LeaveCriticalSection(&termio->terminal_lock);
-        if (strict) return GTY_INVALID_STATE;
-        *out_dragging = false; return GTY_OK;
-    }
-    repaint = gty_screen_scroll_view(screen, scroll_rows);
-    uint32_t logical_row = gty_termio_view_top(screen) + row;
-    status = gty_selection_set_logical_unit(&candidate, screen,
-        termio->selection_anchor_row, termio->selection_anchor_col, logical_row, col, termio->selection_unit);
-    if (status == GTY_OK) {
-        moved = termio->selection_moved || logical_row != termio->selection_anchor_row ||
-            col != termio->selection_anchor_col;
-        if (moved) {
-            const gty_selection *old = &termio->selection;
-            repaint = repaint || !old->active || old->first_row != candidate.first_row ||
-                old->first_col != candidate.first_col || old->last_row != candidate.last_row ||
-                old->last_col != candidate.last_col;
-            termio->selection = candidate;
-        }
-        termio->selection_moved = moved;
-        if (finish) {
-            termio->selection_dragging = false;
-            status = gty_termio_remember_selection(termio);
-        }
-        if (repaint) gty_screen_mark_all_dirty(&termio->terminal.screen);
-    }
+    const gty_status status = gty_selection_owner_extend(&termio->selected, &termio->terminal.screen,
+        scroll_rows, row, col, finish, strict, &dragging, &repaint);
     LeaveCriticalSection(&termio->terminal_lock);
     if (status != GTY_OK) return status;
     if (repaint && !SetEvent(termio->damage_event)) return GTY_DEPENDENCY_ERROR;
-    *out_dragging = !finish;
+    *out_dragging = dragging;
     return GTY_OK;
 }
 
@@ -1330,26 +1197,8 @@ gty_status gty_termio_sync_render_state(gty_termio *termio,
     if (status == GTY_OK) status = gty_render_state_sync(render_state, &termio->terminal.screen,
                                    out_rows_copied);
     bool held = gty_screen_synchronized_output(&termio->terminal.screen);
-    if (status == GTY_OK && !held && termio->selection.active) {
-        gty_selection visible = gty_termio_selection_projection(termio);
-        uint32_t row, col;
-        /* Overlay is idempotent and touches only the consumer's snapshot. All
-         * selection transitions mark the source dirty so old overlays vanish. */
-        for (row = visible.first_row; visible.active && row <= visible.last_row; ++row) {
-            uint32_t first = visible.rectangular || row == visible.first_row ? visible.first_col : 0u;
-            uint32_t last = visible.rectangular || row == visible.last_row ? visible.last_col :
-                render_state->cols - 1u;
-            const gty_cell *cells = gty_screen_view_cell(&termio->terminal.screen, row, 0u);
-            if (first != 0u && gty_cell_is_continuation(&cells[first])) --first;
-            if (last + 1u < render_state->cols && cells[last].width == 2u) ++last;
-            for (col = first; col <= last; ++col) {
-                gty_cell *cell = &render_state->cells[(size_t)row * render_state->cols + col];
-                cell->foreground = termio->terminal.screen.colors.selection_foreground;
-                cell->background = termio->terminal.screen.colors.selection_background;
-                cell->attrs = (uint16_t)((cell->attrs & (uint16_t)~GTY_ATTR_INVERSE) | GTY_ATTR_BACKGROUND_SET);
-            }
-        }
-    }
+    if (status == GTY_OK && !held)
+        gty_selection_owner_overlay(&termio->selected, &termio->terminal.screen, render_state);
     if (status == GTY_OK && !held && termio->terminal.screen.view_offset == 0u && !termio->terminal.screen._browse.active) {
         size_t touched;
         status = gty_preedit_apply(termio->preedit, render_state, &touched);

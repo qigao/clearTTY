@@ -48,14 +48,14 @@ suite("native OSC133 semantic actions") {
         check_equal(semantic_test_feed(&io),GTY_OK); size_t calls = memory.calls; bool changed;
         check_equal(gty_termio_shell_action(&io,true,true,&changed),GTY_OK); check_true(changed);
         check_equal(gty_termio_copy_for_clipboard(&io,output,sizeof(output),&length),GTY_OK); check_equal(output,"out-three");
-        check_equal(io.selection_row_count,1u);
+        check_equal(io.selected.selection_row_count,1u);
         check_equal(gty_termio_shell_action(&io,true,true,&changed),GTY_OK);
         check_equal(gty_termio_copy_for_clipboard(&io,output,sizeof(output),&length),GTY_OK); check_equal(output,"out-two");
         check_equal(gty_termio_shell_action(&io,true,false,&changed),GTY_OK);
         check_equal(gty_termio_copy_for_clipboard(&io,output,sizeof(output),&length),GTY_OK); check_equal(output,"out-three");
-        gty_selection before = io.selection;
+        gty_selection before = io.selected.selection;
         check_equal(gty_termio_shell_action(&io,true,false,&changed),GTY_OK); check_false(changed);
-        check_equal(io.selection.first_row,before.first_row); check_equal(io.selection.last_col,before.last_col);
+        check_equal(io.selected.selection.first_row,before.first_row); check_equal(io.selected.selection.last_col,before.last_col);
         check_equal(memory.calls,calls);
     }
     it("starts forward output selection at the current viewport edge") {
@@ -67,7 +67,7 @@ suite("native OSC133 semantic actions") {
         check_equal(semantic_test_feed(&io),GTY_OK); check_true(CloseHandle(io.damage_event) != 0); io.damage_event = NULL;
         bool changed = false;
         check_equal(gty_termio_shell_action(&io,true,true,&changed),GTY_DEPENDENCY_ERROR); check_false(changed);
-        check_true(io.selection.active);
+        check_true(io.selected.selection.active);
         check_equal(gty_termio_copy_for_clipboard(&io,output,sizeof(output),&length),GTY_OK); check_equal(output,"out-three");
     }
     it("rejects lifecycle arguments and corrupt metadata before selection publication") {
@@ -78,7 +78,7 @@ suite("native OSC133 semantic actions") {
         check_equal(gty_termio_shell_action(&io,true,true,&changed),GTY_INVALID_STATE); check_true(changed);
         io.lifecycle = GTY_TERMIO_RUNNING; io.terminal.screen.semantic_marks[0] = 0x80u;
         check_equal(gty_termio_shell_action(&io,true,true,&changed),GTY_INVALID_STATE); check_true(changed);
-        check_false(io.selection.active);
+        check_false(io.selected.selection.active);
     }
 }
 #endif

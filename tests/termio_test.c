@@ -102,7 +102,7 @@ suite("unchanged native terminal dimensions") {
         check_equal(memory.calls,calls); check_equal(memory.used,bytes);
         check_equal(resize_observation.calls,0u); check_equal(io.screen_namespace,UINT64_MAX);
         check_true(io.terminal.screen.cells == cells); check_equal(io.terminal.screen.generation,generation);
-        check_equal(io.terminal.screen.cursor_col,8u); check_true(io.selection.active);
+        check_equal(io.terminal.screen.cursor_col,8u); check_true(io.selected.selection.active);
         check_true(gty_screen_synchronized_output(&io.terminal.screen));
         check_equal(WaitForSingleObject(io.damage_event,0u),(DWORD)WAIT_TIMEOUT);
         check_equal(gty_terminal_feed(&io.terminal,(const uint8_t *)"X",1u),GTY_OK);
