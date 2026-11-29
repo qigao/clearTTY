@@ -2,6 +2,8 @@
 #include "allocation_fixture.h"
 #include <tinytest.h>
 #include <signal.h>
+#include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 
 static gty_status read_exact(gty_posix_pty *pty, uint8_t *data, size_t size) {
@@ -39,6 +41,18 @@ static gty_status launch(stl_allocator allocator, char *mode, const char *exe,
     char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
     const gty_posix_pty_options options = {80u, 24u, exe, argv, envp, directory};
     return gty_posix_pty_launch(allocator, &options, owner);
+}
+
+typedef struct wake_wait {
+    gty_posix_pty *pty;
+    gty_status status;
+    unsigned ready;
+} wake_wait;
+
+static void *wait_for_wake(void *context) {
+    wake_wait *wait = context;
+    wait->status = gty_posix_pty_poll(wait->pty, GTY_POSIX_PTY_WAKE, 4000u, &wait->ready);
+    return NULL;
 }
 
 suite("real Linux and macOS POSIX PTY") {
@@ -88,6 +102,78 @@ suite("real Linux and macOS POSIX PTY") {
         check_equal(gty_posix_pty_read(owner, &unused, 1u, &count), GTY_CLOSED);
         check_equal(count, (size_t)99u);
         check_equal(gty_posix_pty_close(owner), GTY_OK);
+    }
+
+    it("consumes a preposted wake without losing simultaneous real child output") {
+        check_equal(launch(allocation_probe_allocator(&memory), "hold",
+            CLEARTTY_POSIX_PTY_CHILD, "/", &owner), GTY_OK);
+        unsigned events = 0u;
+        check_equal(gty_posix_pty_poll(owner, GTY_POSIX_PTY_READ, 4000u, &events), GTY_OK);
+        check_equal(events, (unsigned)GTY_POSIX_PTY_READ);
+        for (unsigned i = 0u; i < 128u; ++i)
+            check_equal(gty_posix_pty_wake(owner), GTY_OK);
+        check_equal(gty_posix_pty_poll(owner, GTY_POSIX_PTY_READ | GTY_POSIX_PTY_WAKE,
+            UINT32_MAX, &events), GTY_OK);
+        check_equal(events, (unsigned)(GTY_POSIX_PTY_READ | GTY_POSIX_PTY_WAKE));
+        uint8_t ready[9];
+        check_equal(read_exact(owner, ready, sizeof(ready)), GTY_OK);
+        check_equal(memcmp(ready, "PTY-READY", sizeof(ready)), 0);
+        events = 99u;
+        check_equal(gty_posix_pty_poll(owner, GTY_POSIX_PTY_WAKE, 0u, &events), GTY_TIMEOUT);
+        check_equal(events, 99u);
+    }
+
+    it("wakes a different I/O owner thread without closing or terminating its child") {
+        check_equal(launch(allocation_probe_allocator(&memory), "hold",
+            CLEARTTY_POSIX_PTY_CHILD, "/", &owner), GTY_OK);
+        uint8_t ready[9];
+        check_equal(read_exact(owner, ready, sizeof(ready)), GTY_OK);
+        check_equal(memcmp(ready, "PTY-READY", sizeof(ready)), 0);
+        wake_wait wait = {owner, GTY_INVALID_STATE, 99u};
+        pthread_t thread;
+        /* Transfer poll ownership until join. The only concurrent call is
+         * wake; a notification before poll entry must work just as well. */
+        int created = pthread_create(&thread, NULL, wait_for_wake, &wait);
+        check_equal(created, 0);
+        if (created != 0) return;
+        gty_status posted = gty_posix_pty_wake(owner);
+        int joined = pthread_join(thread, NULL);
+        if (joined != 0) abort(); /* Never release a potentially borrowed PTY. */
+        check_equal(posted, GTY_OK);
+        check_equal(wait.status, GTY_OK);
+        check_equal(wait.ready, (unsigned)GTY_POSIX_PTY_WAKE);
+        uint32_t code = 99u;
+        check_equal(gty_posix_pty_poll_exit(owner, &code), GTY_TIMEOUT);
+        check_equal(code, 99u);
+    }
+
+    it("coalesces a large wake burst without blocking and retains the channel through close") {
+        check_equal(launch(allocation_probe_allocator(&memory), "hold",
+            CLEARTTY_POSIX_PTY_CHILD, "/", &owner), GTY_OK);
+        uint8_t ready[9];
+        check_equal(read_exact(owner, ready, sizeof(ready)), GTY_OK);
+        gty_status posted = GTY_OK;
+        enum { burst = 131072 };
+        for (unsigned i = 0u; i < burst && posted == GTY_OK; ++i)
+            posted = gty_posix_pty_wake(owner);
+        check_equal(posted, GTY_OK);
+        unsigned events = 99u;
+        gty_status status;
+        unsigned drained = 0u;
+        do {
+            status = gty_posix_pty_poll(owner, GTY_POSIX_PTY_WAKE, 0u, &events);
+            if (status == GTY_OK) {
+                check_equal(events, (unsigned)GTY_POSIX_PTY_WAKE);
+                ++drained;
+            }
+        } while (status == GTY_OK && drained <= burst);
+        check_greater(drained, 0u);
+        check_equal(status, GTY_TIMEOUT);
+        check_equal(gty_posix_pty_close(owner), GTY_OK);
+        check_equal(gty_posix_pty_wake(owner), GTY_OK);
+        events = 99u;
+        check_equal(gty_posix_pty_poll(owner, GTY_POSIX_PTY_WAKE, 0u, &events), GTY_CLOSED);
+        check_equal(events, 99u);
     }
 
     it("terminates and reaps the owned child, preserves status, and closes the master once") {
