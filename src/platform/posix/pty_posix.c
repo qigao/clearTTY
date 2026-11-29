@@ -1,5 +1,6 @@
 #include <cleartty/pty_posix.h>
 #include "../../common/allocation_internal.h"
+#include "posix_io_internal.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -27,44 +28,6 @@ struct gty_posix_pty {
     bool reaped;
     uint32_t exit_code;
 };
-
-static void release_fd(int fd) {
-    if (fd >= 0 && close(fd) != 0) {
-        const int error = errno;
-        fprintf(stderr, "ClearTTY POSIX PTY: close(fd=%d) failed, errno=%d\n", fd, error);
-        abort();
-    }
-}
-
-static bool private_fd(int *fd) {
-    if (*fd < 0) return false;
-    if (*fd < 3) {
-        int moved = fcntl(*fd, F_DUPFD_CLOEXEC, 3);
-        if (moved < 0) return false;
-        release_fd(*fd);
-        *fd = moved;
-    }
-    return fcntl(*fd, F_SETFD, FD_CLOEXEC) == 0;
-}
-
-static bool private_pipe(int fd[2], bool nonblocking) {
-#if defined(__linux__)
-    if (pipe2(fd, O_CLOEXEC | (nonblocking ? O_NONBLOCK : 0)) != 0)
-        return false;
-#elif defined(__APPLE__)
-    if (pipe(fd) != 0) return false;
-#else
-#error "Select an explicitly supported POSIX PTY platform"
-#endif
-    if (!private_fd(&fd[0]) || !private_fd(&fd[1])) return false;
-#if defined(__APPLE__)
-    if (nonblocking &&
-        (fcntl(fd[0], F_SETFL, O_NONBLOCK) != 0 ||
-         fcntl(fd[1], F_SETFL, O_NONBLOCK) != 0))
-        return false;
-#endif
-    return true;
-}
 
 static bool set_size(int fd, uint16_t cols, uint16_t rows) {
     struct winsize size = {0};
@@ -183,13 +146,6 @@ fail:
     return status;
 }
 
-static gty_status clock_ms(uint64_t *out) {
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return GTY_DEPENDENCY_ERROR;
-    *out = (uint64_t)now.tv_sec * UINT64_C(1000) + (uint64_t)now.tv_nsec / UINT64_C(1000000);
-    return GTY_OK;
-}
-
 gty_status gty_posix_pty_wake(gty_posix_pty *pty) {
     if (pty == NULL) return GTY_INVALID_ARGUMENT;
     /* The read end stays live until every producer has quiesced. */
@@ -224,47 +180,26 @@ gty_status gty_posix_pty_poll(gty_posix_pty *pty, unsigned events,
     };
     if ((events & GTY_POSIX_PTY_READ) != 0u) fds[0].events |= POLLIN;
     if ((events & GTY_POSIX_PTY_WRITE) != 0u) fds[0].events |= POLLOUT;
-    const bool infinite = timeout_ms == UINT32_MAX;
-    uint64_t start = 0u;
-    if (!infinite) {
-        gty_status status = clock_ms(&start);
+    const gty_status polled = poll_ready(fds, 2u, timeout_ms);
+    if (polled != GTY_OK) return polled;
+    if ((fds[0].revents & POLLNVAL) != 0 ||
+        (fds[1].revents & (POLLNVAL | POLLHUP | POLLERR)) != 0)
+        return GTY_DEPENDENCY_ERROR;
+    unsigned ready = 0u;
+    if ((fds[0].revents & (POLLIN | POLLHUP | POLLERR)) != 0)
+        ready |= GTY_POSIX_PTY_READ;
+    if ((fds[0].revents & POLLOUT) != 0 &&
+        (fds[0].revents & (POLLHUP | POLLERR)) == 0)
+        ready |= GTY_POSIX_PTY_WRITE;
+    if ((fds[1].revents & POLLIN) != 0) {
+        gty_status status = consume_wake(pty->wake[0]);
         if (status != GTY_OK) return status;
+        ready |= GTY_POSIX_PTY_WAKE;
     }
-    uint64_t remaining = timeout_ms;
-    for (;;) {
-        const int delay = infinite ? -1 : remaining > (uint64_t)INT_MAX ? INT_MAX : (int)remaining;
-        int result = poll(fds, 2u, delay);
-        if (result > 0) {
-            if ((fds[0].revents & POLLNVAL) != 0 ||
-                (fds[1].revents & (POLLNVAL | POLLHUP | POLLERR)) != 0)
-                return GTY_DEPENDENCY_ERROR;
-            unsigned ready = 0u;
-            if ((fds[0].revents & (POLLIN | POLLHUP | POLLERR)) != 0)
-                ready |= GTY_POSIX_PTY_READ;
-            if ((fds[0].revents & POLLOUT) != 0 &&
-                (fds[0].revents & (POLLHUP | POLLERR)) == 0)
-                ready |= GTY_POSIX_PTY_WRITE;
-            if ((fds[1].revents & POLLIN) != 0) {
-                gty_status status = consume_wake(pty->wake[0]);
-                if (status != GTY_OK) return status;
-                ready |= GTY_POSIX_PTY_WAKE;
-            }
-            ready &= events;
-            if (ready == 0u) return GTY_CLOSED;
-            *out_ready = ready;
-            return GTY_OK;
-        }
-        if (result < 0 && errno != EINTR) return GTY_DEPENDENCY_ERROR;
-        if (!infinite) {
-            if (result == 0 && remaining <= (uint64_t)INT_MAX) return GTY_TIMEOUT;
-            uint64_t now;
-            gty_status status = clock_ms(&now);
-            if (status != GTY_OK) return status;
-            if (now < start) return GTY_INVALID_DATA;
-            if (now - start >= timeout_ms) return GTY_TIMEOUT;
-            remaining = timeout_ms - (now - start);
-        }
-    }
+    ready &= events;
+    if (ready == 0u) return GTY_CLOSED;
+    *out_ready = ready;
+    return GTY_OK;
 }
 
 gty_status gty_posix_pty_read(gty_posix_pty *pty, uint8_t *buffer,

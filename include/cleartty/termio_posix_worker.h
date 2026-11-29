@@ -43,6 +43,35 @@ gty_status gty_posix_termio_worker_sync(gty_posix_termio_worker *worker,
 gty_status gty_posix_termio_worker_wait_activity(gty_posix_termio_worker *worker,
     uint64_t after, uint64_t *out_sequence);
 
+/* One coalesced, level-triggered activity/completion notification. The
+ * sequence is the latest observed owner activity, not a frame count.
+ * finished identifies worker completion (not necessarily child exit);
+ * execution is meaningful on completion. The terminal event is published
+ * even when no output or geometry changed. */
+typedef struct gty_posix_termio_notification {
+    uint64_t sequence;
+    bool finished;
+    gty_status execution;
+} gty_posix_termio_notification;
+
+/* Borrow the read descriptor for native poll/select/kqueue/epoll registration.
+ * Do not read, write, duplicate, close or change its flags. Keep the worker
+ * pinned and deregister before destroy; stop/join alone retain the descriptor.
+ * Only the serialized controller consumes notifications. */
+gty_status gty_posix_termio_worker_activity_fd(gty_posix_termio_worker *worker,
+    int *out_fd);
+
+/* Wait and consume one latest notification. timeout_ms=0 is nonblocking;
+ * UINT32_MAX waits indefinitely. Finite waits use one monotonic poll budget.
+ * A producer racing with consumption either belongs to this snapshot or
+ * leaves the descriptor readable again. Return TIMEOUT while active and idle,
+ * CLOSED after the terminal notification has been consumed, or the transport
+ * failure. OK may carry an execution error in the terminal event. Outputs
+ * unchanged on non-OK. Existing wait_activity observes the same sequence
+ * without consuming this native notification. */
+gty_status gty_posix_termio_worker_wait_notification(gty_posix_termio_worker *worker,
+    uint32_t timeout_ms, gty_posix_termio_notification *out);
+
 /* Observe worker completion independently of child exit. Poll is nonblocking;
  * TIMEOUT means active. Join waits for EOF, requested stop or execution error,
  * never signals a child and may block until completion; do not use join as
