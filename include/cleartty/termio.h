@@ -69,8 +69,8 @@ gty_status gty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols
  * rejects the other representation. Options/views borrow only through return;
  * empty directory inherits parent, with no parent cwd mutation. The native
  * provider admits only implemented capabilities before child creation. POSIX
- * currently requires denied OSC52, disabled notifications and no Kitty input
- * capability. Pixel metrics1..4096, cursor_style1..6, shared shape/budget
+ * supports OSC52 through the managed controller port, but still requires
+ * disabled notifications and no Kitty input capability. Pixel metrics1..4096, cursor_style1..6, shared shape/budget
  * admission precedes output mutation. Admitted failures clear out and retire
  * partial owners. Restore the bounded plain transcript to primary history
  * before child creation, with capacity=max(history_rows,archival rows).
@@ -188,9 +188,9 @@ gty_status gty_termio_enqueue_paste(gty_termio *termio, const uint8_t *bytes,
  * Query replies use raw queued input (no paste framing/scroll); a previously
  * selected synchronous producer rejects before native clipboard access. EOF cancels
  * unserviced requests; stop joins producers before freeing all pending storage.
- * Queue:31 entries and64KiB selected storage including the active request
- * when supported/enabled. POSIX launch currently admits only denied OSC52;
- * service then checks owner state and never invokes a clipboard port.
+ * Queue:31 pending entries and64KiB selected storage including the active
+ * controller borrow. POSIX takes/completes the record via its owner ACK;
+ * only the serialized controller invokes the port, never the worker.
  * Example: service_clipboard(io,&window_clipboard_port) from the GUI poll. */
 gty_status gty_termio_service_clipboard(gty_termio *termio, const gty_clipboard_port *port);
 /* Locked mode snapshot, including coherent keyboard flags; no retained storage.

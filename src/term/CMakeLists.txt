@@ -1,4 +1,4 @@
-add_library(cleartty_term STATIC terminal.c render_state.c preedit.c transcript.c session_options.c selection_owner.c navigation_owner.c)
+add_library(cleartty_term STATIC terminal.c render_state.c preedit.c transcript.c session_options.c selection_owner.c navigation_owner.c clipboard_owner.c)
 add_library(ClearTTY::Term ALIAS cleartty_term)
 target_include_directories(cleartty_term PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>

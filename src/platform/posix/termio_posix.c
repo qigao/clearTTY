@@ -6,6 +6,7 @@
 #include "../link_current_internal.h"
 #include "../../term/navigation_owner_internal.h"
 #include "../../term/preedit_owner_internal.h"
+#include "../../term/clipboard_owner_internal.h"
 
 #include <cstl/vec_alloc.h>
 #include <queue/ring_buffer_spsc.h>
@@ -24,6 +25,7 @@ struct gty_posix_termio {
     gty_terminal terminal;
     gty_selection_owner selected;
     gty_preedit *preedit;
+    gty_clipboard_owner clipboard;
     uint64_t screen_namespace; /* Nonzero, replacement only, never wraps. */
     char title[GTY_VT_MAX_TITLE_BYTES + 1u];
     size_t title_length;
@@ -167,22 +169,25 @@ static gty_status service_control(gty_posix_termio *io, bool *serviced, bool *re
     }
 }
 
-static gty_status validate_posix_launch(const gty_session_options *options) {
+static gty_status clipboard_enqueue(void *context, const gty_osc52_request *request) {
+    gty_posix_termio *io = context;
+    return gty_clipboard_owner_enqueue(&io->clipboard, io->allocator, request);
+}
+
+static gty_status validate_posix_launch(const gty_session_options *options, bool managed) {
     const gty_status status = gty_session_options_validate(options);
     if (status != GTY_OK) return status;
     if (options->launch_kind != GTY_SESSION_LAUNCH_POSIX) return GTY_INVALID_ARGUMENT;
     /* No successful launch with unimplemented host capabilities. */
-    if (options->clipboard_permissions != 0u || options->keyboard_protocol ||
+    if ((!managed && options->clipboard_permissions != 0u) || options->keyboard_protocol ||
         options->notifications.desktop || options->notifications.command_finished != GTY_NOTIFICATION_NEVER)
         return GTY_INVALID_STATE;
     return GTY_OK;
 }
 
-gty_status gty_posix_termio_launch(stl_allocator allocator,
+/* Both public launch entries admit their supported policy before allocation. */
+static gty_status launch_owner(stl_allocator allocator,
     const gty_session_options *options, gty_posix_termio **out) {
-    if (!gty_allocator_valid(allocator) || out == NULL) return GTY_INVALID_ARGUMENT;
-    const gty_status admission = validate_posix_launch(options);
-    if (admission != GTY_OK) return admission;
     *out = NULL;
     void *storage = NULL;
     size_t bytes;
@@ -223,6 +228,8 @@ gty_status gty_posix_termio_launch(stl_allocator allocator,
     status = gty_vt_parser_set_reply(&io->terminal.parser, io, reply);
     if (status == GTY_OK)
         status = gty_vt_parser_set_title(&io->terminal.parser, io, title_changed);
+    if (status == GTY_OK)
+        status = gty_vt_parser_set_clipboard(&io->terminal.parser, options->clipboard_permissions, io, clipboard_enqueue);
     if (status != GTY_OK) goto cleanup_terminal;
     /* A Session directory is a bounded view, not necessarily a C string.
      * Copy once into the selected allocator before native launch. */
@@ -250,6 +257,13 @@ cleanup:
     mtx_destroy(&io->admission_lock);
     allocator.deallocate(allocator.context, storage, bytes);
     return status;
+}
+
+gty_status gty_posix_termio_launch(stl_allocator allocator,
+    const gty_session_options *options, gty_posix_termio **out) {
+    if (!gty_allocator_valid(allocator) || out == NULL) return GTY_INVALID_ARGUMENT;
+    const gty_status admission = validate_posix_launch(options, false);
+    return admission == GTY_OK ? launch_owner(allocator, options, out) : admission;
 }
 
 gty_status gty_posix_termio_enqueue_input(gty_posix_termio *io,
@@ -521,6 +535,7 @@ void gty_posix_termio_destroy(gty_posix_termio *io) {
         abort();
     }
     gty_posix_pty_destroy(io->pty);
+    gty_clipboard_owner_discard(&io->clipboard, io->allocator);
     vec_alloc_destroy(io->ring_controls);
     gty_preedit_destroy(io->preedit);
     gty_terminal_destroy(&io->terminal);
@@ -543,7 +558,7 @@ typedef enum worker_request_kind {
     WORKER_SELECTION_CLEAR, WORKER_SELECTION_GET, WORKER_SELECTION_COPY,
     WORKER_FIND, WORKER_SHELL_ACTION, WORKER_BROWSE, WORKER_REGEX_CAPTURE, WORKER_REGEX_CURRENT,
     WORKER_PREEDIT, WORKER_IME_CURSOR, WORKER_POLL_EXIT,
-    WORKER_CLIPBOARD_SERVICE, WORKER_NOTIFICATION
+    WORKER_CLIPBOARD_TAKE, WORKER_CLIPBOARD_FINISH, WORKER_NOTIFICATION
 } worker_request_kind;
 typedef struct worker_request {
     worker_request_kind kind;
@@ -589,6 +604,8 @@ typedef struct worker_request {
     const uint8_t *attributes;
     size_t units, caret;
     uint32_t *exit_code;
+    const gty_clipboard_message *clipboard_message;
+    gty_status clipboard_status;
     gty_status status;
 } worker_request;
 
@@ -704,6 +721,15 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
      * error fence. It never consumes output or retires the group. */
     if (request->kind == WORKER_POLL_EXIT)
         return gty_posix_termio_poll_exit(io, request->exit_code);
+    /* Release the controller's active record even if parsing failed during
+     * its synchronous host callback. Preserve the first native error. */
+    if (request->kind == WORKER_CLIPBOARD_FINISH) {
+        gty_clipboard_owner_finish(&io->clipboard, io->allocator);
+        if (io->failure != GTY_OK) return io->failure;
+        if (request->clipboard_status != GTY_OK && !io->eof)
+            return fail(io, request->clipboard_status);
+        return request->clipboard_status;
+    }
     if (io->failure != GTY_OK) return io->failure;
     gty_screen *screen = &io->terminal.screen;
     switch (request->kind) {
@@ -818,10 +844,16 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
             request->attributes, request->units, request->caret);
     case WORKER_IME_CURSOR:
         return gty_preedit_owner_cursor(io->preedit, screen, &request->row, &request->col);
-    case WORKER_CLIPBOARD_SERVICE:
-        /* Launch admits only denied OSC52. The parser cannot enqueue a
-         * request under that policy; service is the contract's empty case. */
-        return io->stopped ? GTY_INVALID_STATE : GTY_OK;
+    case WORKER_CLIPBOARD_TAKE:
+        if (io->stopped) return GTY_INVALID_STATE;
+        request->clipboard_message = gty_clipboard_owner_take(&io->clipboard);
+        if (io->eof && request->clipboard_message != NULL) {
+            gty_clipboard_owner_finish(&io->clipboard, io->allocator);
+            request->clipboard_message = NULL;
+        }
+        return GTY_OK;
+    case WORKER_CLIPBOARD_FINISH:
+        abort(); /* Dispatched before the terminal-data error fence. */
     case WORKER_NOTIFICATION:
         /* Disabled at admission: no notice is queued or published. */
         return GTY_TIMEOUT;
@@ -894,7 +926,7 @@ static gty_status thread_error(int status) {
 gty_status gty_termio_launch(stl_allocator allocator,
     const gty_session_options *options, gty_termio **out) {
     if (!gty_allocator_valid(allocator) || out == NULL) return GTY_INVALID_ARGUMENT;
-    const gty_status admission = validate_posix_launch(options);
+    const gty_status admission = validate_posix_launch(options, true);
     if (admission != GTY_OK) return admission;
     *out = NULL;
     void *storage = NULL;
@@ -913,7 +945,7 @@ gty_status gty_termio_launch(stl_allocator allocator,
         status = GTY_DEPENDENCY_ERROR;
         goto free_condition;
     }
-    status = gty_posix_termio_launch(allocator, options, &worker->io);
+    status = launch_owner(allocator, options, &worker->io);
     if (status != GTY_OK) goto free_condition;
     rc = thrd_create(&worker->thread, worker_main, worker);
     if (rc != thrd_success) {
@@ -1304,9 +1336,21 @@ gty_status gty_termio_ime_cursor(gty_termio *io, uint32_t *out_row, uint32_t *ou
 }
 
 gty_status gty_termio_service_clipboard(gty_termio *io, const gty_clipboard_port *port) {
-    if (!gty_clipboard_port_valid(port)) return GTY_INVALID_ARGUMENT;
-    worker_request request = {.kind = WORKER_CLIPBOARD_SERVICE};
-    return worker_call(io, &request);
+    if (io == NULL || !gty_clipboard_port_valid(port)) return GTY_INVALID_ARGUMENT;
+    worker_request take = {.kind = WORKER_CLIPBOARD_TAKE};
+    gty_status status = worker_call(io, &take);
+    if (status != GTY_OK || take.clipboard_message == NULL) return status;
+    /* The actual port runs here on the controller, outside the worker and
+     * gate. Its borrowed record remains pinned and charged until the ACK. */
+    gty_owned_bytes reply = {0};
+    status = gty_clipboard_message_exchange(take.clipboard_message, io->allocator, port, &reply);
+    if (status == GTY_OK && take.clipboard_message->query)
+        status = gty_termio_enqueue_input(io, (const uint8_t *)reply.bytes.data, reply.bytes.len);
+    gty_owned_bytes_destroy(&reply);
+    worker_request finish = {.kind = WORKER_CLIPBOARD_FINISH, .clipboard_status = status};
+    /* On failed wake the active record still belongs to the native owner;
+     * retirement frees it only after the controller borrow has ended. */
+    return worker_call(io, &finish);
 }
 gty_status gty_termio_notification(gty_termio *io, gty_notification *out) {
     if (out == NULL) return GTY_INVALID_ARGUMENT;
