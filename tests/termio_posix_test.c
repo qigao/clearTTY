@@ -2,6 +2,9 @@
 #include <tinytest.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <signal.h>
+#include <threads/threads.h>
 
 static gty_status launch(char *mode, gty_posix_termio **out) {
     char *argv[] = {"cleartty-posix-child", mode, "/", NULL};
@@ -35,6 +38,38 @@ static gty_status until_text(gty_posix_termio *io, gty_render_state *state,
         if (tick.eof) return GTY_CLOSED;
     }
     return GTY_TIMEOUT;
+}
+
+/* Controller only publishes. All pump, stop and exit observation during
+ * the run belong to this real Salts Core thread. Join transfers ownership
+ * back to the test before any assertion can unwind or free the object. */
+typedef struct control_run {
+    gty_posix_termio *io;
+    gty_status status, exit_status;
+    uint32_t code;
+    size_t written;
+    bool eof, closed_tick_unchanged;
+} control_run;
+
+static int drive_control_owner(void *context) {
+    control_run *run = context;
+    for (;;) {
+        gty_posix_termio_tick tick = {.delay_ms = 99u};
+        run->status = gty_posix_termio_pump(run->io, UINT32_MAX, &tick);
+        if (run->status != GTY_OK) {
+            run->closed_tick_unchanged = tick.delay_ms == 99u;
+            break;
+        }
+        run->written += tick.written_bytes;
+        if (tick.eof) {
+            run->eof = true;
+            break;
+        }
+    }
+    run->exit_status = run->eof
+        ? gty_posix_termio_wait(run->io, &run->code)
+        : gty_posix_termio_poll_exit(run->io, &run->code);
+    return 0;
 }
 
 suite("actual POSIX child through shared terminal owner") {
@@ -118,6 +153,63 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_enqueue_input(io, &byte, 1u), GTY_CLOSED);
     }
 
+    it("publishes input from a controller to a real separate I/O owner and child") {
+        check_equal(launch("control-input", &io), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(until_text(io, &state, 0u, "PTY-READY"), GTY_OK);
+        control_run run = {.io = io, .status = GTY_INVALID_STATE, .exit_status = GTY_INVALID_STATE};
+        thrd_t thread;
+        int created = thrd_create(&thread, drive_control_owner, &run);
+        check_equal(created, thrd_success);
+        if (created != thrd_success) return;
+        const uint8_t input[] = "xyz";
+        const gty_status posted = gty_posix_termio_enqueue_input(io, input, sizeof(input) - 1u);
+        int result;
+        if (thrd_join(thread, &result) != thrd_success) abort();
+        check_equal(result, 0);
+        check_equal(posted, GTY_OK);
+        check_equal(run.status, GTY_OK);
+        check_true(run.eof);
+        check_equal(run.written, (size_t)3u);
+        check_equal(run.exit_status, GTY_OK);
+        check_equal(run.code, 23u);
+        size_t copied;
+        check_equal(gty_posix_termio_sync(io, &state, &copied), GTY_OK);
+        check_true(matches(&state, 1u, "CONTROLLER-OK"));
+        check_equal(gty_posix_termio_enqueue_input(io, input, sizeof(input) - 1u), GTY_CLOSED);
+    }
+
+    it("fences input before publishing stop and lets only the I/O owner retire the child") {
+        check_equal(launch("hold", &io), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(until_text(io, &state, 0u, "PTY-READY"), GTY_OK);
+        control_run run = {.io = io, .status = GTY_INVALID_STATE, .exit_status = GTY_INVALID_STATE};
+        thrd_t thread;
+        int created = thrd_create(&thread, drive_control_owner, &run);
+        check_equal(created, thrd_success);
+        if (created != thrd_success) return;
+        const gty_status posted = gty_posix_termio_request_stop(io);
+        const uint8_t byte = 'x';
+        const gty_status rejected = gty_posix_termio_enqueue_input(io, &byte, 1u);
+        const gty_status repeated = gty_posix_termio_request_stop(io);
+        int result;
+        if (thrd_join(thread, &result) != thrd_success) abort();
+        check_equal(result, 0);
+        check_equal(posted, GTY_OK);
+        check_equal(rejected, GTY_CLOSED);
+        check_equal(repeated, GTY_OK);
+        check_equal(run.status, GTY_CLOSED);
+        check_true(run.closed_tick_unchanged);
+        check_false(run.eof);
+        check_equal(run.written, (size_t)0u);
+        check_equal(run.exit_status, GTY_OK);
+        check_equal(run.code, 128u + (uint32_t)SIGKILL);
+        size_t copied;
+        check_equal(gty_posix_termio_sync(io, &state, &copied), GTY_OK);
+        check_true(matches(&state, 0u, "PTY-READY"));
+        check_equal(gty_posix_termio_stop(io), GTY_OK);
+    }
+
     for (unsigned live = 1u; live <= 2u; ++live) {
     it("fences the first real parser failure without replaying the native bytes live_child=%u", (unsigned)(live == 1u)) {
         trace_retirement = true;
@@ -146,6 +238,9 @@ suite("actual POSIX child through shared terminal owner") {
         fprintf(stderr, "TermIO malformed-VT: fenced pump status=%d\n", (int)status);
         check_equal(status, GTY_INVALID_DATA);
         check_equal(tick.delay_ms, 99u);
+        const uint8_t byte = 'x';
+        check_equal(gty_posix_termio_enqueue_input(io, &byte, 1u), GTY_INVALID_DATA);
+        check_equal(gty_posix_termio_request_stop(io), GTY_INVALID_DATA);
         if (live == 1u) {
             uint32_t code = 99u;
             check_equal(gty_posix_termio_poll_exit(io, &code), GTY_TIMEOUT);

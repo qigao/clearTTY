@@ -22,7 +22,9 @@ typedef struct gty_posix_termio_tick {
 
 /* Host-owned serialized runtime. Owns the existing terminal/parser and real PTY,
  * plus two fixed Salts byte rings. No private parser or native worker thread.
- * All operations except wake require the same exclusive owner. Launch borrows
+ * Launch, pump, sync, resize, wait, stop and destroy require one serialized
+ * I/O/lifecycle owner. One external controller may concurrently enqueue input,
+ * request stop or wake; those calls must pin the owner through return. Launch borrows
  * options only through return and constructs all parser/queue storage before
  * starting the child. Native PTY launch coordination still applies. No claim
  * of keyboard extension, clipboard, external media or complete Session ABI. */
@@ -30,7 +32,11 @@ gty_status gty_posix_termio_launch(stl_allocator allocator,
     const gty_posix_termio_options *options, gty_posix_termio **out);
 
 /* Copies the entire input into a bounded queue, or returns capacity without
- * publishing a prefix. The caller drives pump; no synchronous child write.
+ * publishing a prefix. One serialized producer, which may be the I/O owner
+ * or a different controller thread. Admission and its stop/error/EOF fence
+ * share a short Salts Core mutex; no blocking native read/write/wait under it.
+ * Successful nonempty input wakes the owner. A notification failure follows
+ * publication, fences further admission, and must not be retried as input.
  * Parser replies use an independent queue, sharing the same native write owner. */
 gty_status gty_posix_termio_enqueue_input(gty_posix_termio *io,
     const uint8_t *bytes, size_t length);
@@ -39,7 +45,11 @@ gty_status gty_posix_termio_enqueue_input(gty_posix_termio *io,
  * caller timeout and the shared terminal timer; idle timeout is a successful
  * empty tick. A partial native write retains its unconsumed span ahead of the
  * other channel. EOF is published once, releases synchronized output, and
- * retains the final screen; later pump returns CLOSED. Pending byte counts
+ * retains the final screen; later pump returns CLOSED. An admitted stop request
+ * is serviced on the I/O owner at turn boundaries (before/after poll, before
+ * native write), and returns CLOSED only after native stop succeeds. A turn
+ * already in progress may have consumed bytes; CLOSED does not publish a tick.
+ * Pending byte counts
  * describe bytes not delivered, including on EOF. Errors fence further I/O and
  * snapshots with the original status; no replay. Output changes only on OK. */
 gty_status gty_posix_termio_pump(gty_posix_termio *io, uint32_t timeout_ms,
@@ -57,11 +67,18 @@ gty_status gty_posix_termio_poll_exit(gty_posix_termio *io, uint32_t *out_code);
  * Unlike stop, this does not signal or terminate the child. */
 gty_status gty_posix_termio_wait(gty_posix_termio *io, uint32_t *out_code);
 
-/* The only concurrent operation. Same pinned lifetime as native PTY wake;
- * request/control publication belongs to the external host. Stop is serialized
- * and discards undelivered queues, but retains the native wake until destruction.
- * The host must quiesce any external producers/owner before destroy. */
+/* Concurrent control publication. Fences further input before waking the
+ * owner. Idempotent after successful admission; OK acknowledges publication,
+ * not shutdown or join. No controller-side native close/reap. If the pump has
+ * already exited on EOF/error, the lifecycle owner still calls stop explicitly.
+ * Wake failure is latched; host must establish owner quiescence, never free
+ * a borrowed owner. In-flight native work may finish at the next boundary. */
+gty_status gty_posix_termio_request_stop(gty_posix_termio *io);
+/* Concurrent notification only, not a counted request or a stop acknowledgement. */
 gty_status gty_posix_termio_wake(gty_posix_termio *io);
+/* Owner-only retirement. Fences admission, discards undelivered work, retains
+ * the wake channel. All producer/owner calls must be quiescent and external
+ * threads joined before destroy. The host remains responsible for join. */
 gty_status gty_posix_termio_stop(gty_posix_termio *io);
 void gty_posix_termio_destroy(gty_posix_termio *io);
 

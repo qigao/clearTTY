@@ -88,6 +88,14 @@ int main(int argc, char **argv) {
         return transfer(STDOUT_FILENO, (uint8_t *)&child, sizeof(child), 1) ? 24 : 54;
     }
 
+    if (strcmp(argv[1], "control-input") == 0) {
+        uint8_t input[3];
+        if (!transfer(STDIN_FILENO, input, sizeof(input), 0) ||
+            memcmp(input, "xyz", sizeof(input)) != 0) return 57;
+        uint8_t confirmed[] = "\x1b[2;1HCONTROLLER-OK";
+        return transfer(STDOUT_FILENO, confirmed, sizeof(confirmed) - 1u, 1) ? 23 : 58;
+    }
+
     if (strcmp(argv[1], "hold") == 0) {
         uint8_t b;
         return transfer(STDIN_FILENO, &b, 1u, 0) ? 39 : 40;
