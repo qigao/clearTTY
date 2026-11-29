@@ -507,21 +507,36 @@ void gty_posix_termio_destroy(gty_posix_termio *io) {
 }
 
 
-/* One synchronous presentation request, borrowed only through its ACK.
+/* One synchronous terminal-owner request, borrowed only through its ACK.
  * Resize retains its existing exact-token mailbox. No raw Screen escapes. */
-typedef enum worker_render_kind {
+typedef enum worker_request_kind {
     WORKER_RENDER_DIMENSIONS, WORKER_RENDER_METRICS, WORKER_RENDER_SYNC,
-    WORKER_RENDER_RELEASE, WORKER_RENDER_REBASE
-} worker_render_kind;
-typedef struct worker_render_request {
-    worker_render_kind kind;
+    WORKER_RENDER_RELEASE, WORKER_RENDER_REBASE,
+    WORKER_HISTORY, WORKER_SCROLL, WORKER_TRANSCRIPT, WORKER_INPUT_MODES,
+    WORKER_TITLE, WORKER_DIRECTORY, WORKER_PROGRESS, WORKER_PASTE
+} worker_request_kind;
+typedef struct worker_request {
+    worker_request_kind kind;
     uint32_t width, height;
     gty_render_state *snapshot;
     const gty_terminal_colors *colors;
     uint32_t rows, cols;
     size_t copied;
+    int64_t scroll;
+    stl_allocator allocator;
+    size_t maximum;
+    gty_owned_bytes *transcript;
+    gty_history_info *history;
+    gty_vt_input_modes *modes;
+    gty_shell_directory *directory;
+    gty_progress *progress;
+    char *title;
+    size_t title_capacity, title_length;
+    uint64_t title_generation;
+    const uint8_t *input;
+    size_t input_length;
     gty_status status;
-} worker_render_request;
+} worker_request;
 
 /* Managed service over the same owner pump. The gate protects published
  * worker completion and one synchronous presentation borrow. Never hold it
@@ -538,7 +553,7 @@ struct gty_termio {
     bool notification_pending;
     uint64_t activity;
     gty_status execution, shutdown_failure;
-    worker_render_request *render_request;
+    worker_request *request;
 };
 
 static void worker_lock(gty_posix_termio_worker *worker) {
@@ -579,9 +594,58 @@ static void worker_activity(gty_posix_termio_worker *worker) {
     worker_notify(worker);
 }
 
+/* Owner snapshots bracketed mode and commits a complete paste claim.
+ * The serialized controller is waiting for this request, so no competing
+ * producer can use the input ring. The admission fence is still authoritative. */
+static gty_status enqueue_paste_owner(gty_posix_termio *io, const uint8_t *bytes, size_t length) {
+    static const uint8_t prefix[] = "\x1b[200~", suffix[] = "\x1b[201~";
+    lock_admission(io);
+    gty_status status = io->admission_status;
+    if (status == GTY_OK && length != 0u) {
+        const bool bracketed = io->terminal.screen.input_modes.bracketed_paste;
+        const size_t framing = bracketed ? sizeof(prefix) + sizeof(suffix) - 2u : 0u;
+        if (length >= GTY_POSIX_TERMIO_QUEUE_BYTES ||
+            framing >= GTY_POSIX_TERMIO_QUEUE_BYTES - length) {
+            status = GTY_CAPACITY_EXCEEDED;
+        } else {
+            const size_t total = length + framing;
+            uint8_t *span = ring_spsc_write_acquire(io->input, total);
+            if (span == NULL) status = GTY_CAPACITY_EXCEEDED;
+            else {
+                if (bracketed) {
+                    memcpy(span, prefix, sizeof(prefix) - 1u);
+                    memcpy(span + sizeof(prefix) - 1u, bytes, length);
+                    memcpy(span + sizeof(prefix) - 1u + length, suffix, sizeof(suffix) - 1u);
+                } else memcpy(span, bytes, length);
+                ring_spsc_write_release(io->input, total);
+                /* The owner is already awake; its next pump will observe input. */
+            }
+        }
+    }
+    unlock_admission(io);
+    return status;
+}
+
+/* Count and copy through the existing bounded Screen transcript exporter.
+ * Output is owned by the exact selected destination allocator. */
+static gty_status copy_transcript_owner(const gty_screen *screen, stl_allocator allocator,
+    size_t maximum, gty_owned_bytes *out) {
+    size_t length = 0u;
+    gty_owned_bytes text = {0};
+    gty_status status = gty_screen_copy_transcript(screen, NULL, 0u, &length);
+    if (status == GTY_CAPACITY_EXCEEDED) {
+        status = gty_owned_bytes_allocate(allocator, length, maximum, &text);
+        if (status == GTY_OK)
+            status = gty_screen_copy_transcript(screen, (char *)text.bytes.data, length + 1u, &length);
+    }
+    if (status == GTY_OK) *out = text;
+    else gty_owned_bytes_destroy(&text);
+    return status;
+}
+
 /* Sole terminal owner, also after verified native join. These are actual
  * shared Screen operations, not cached GUI values or optional stubs. */
-static gty_status execute_render_request(gty_posix_termio *io, worker_render_request *request) {
+static gty_status execute_worker_request(gty_posix_termio *io, worker_request *request) {
     if (io->failure != GTY_OK) return io->failure;
     gty_screen *screen = &io->terminal.screen;
     switch (request->kind) {
@@ -606,6 +670,32 @@ static gty_status execute_render_request(gty_posix_termio *io, worker_render_req
         return gty_screen_set_synchronized_output(screen, false);
     case WORKER_RENDER_REBASE:
         return gty_screen_rebase_colors(screen, request->colors);
+    case WORKER_HISTORY:
+        *request->history = screen->alternate_active ? (gty_history_info){0} :
+            (gty_history_info){screen->history_count, screen->history_capacity, screen->view_offset};
+        return GTY_OK;
+    case WORKER_SCROLL:
+        (void)gty_screen_scroll_view(screen, request->scroll);
+        return GTY_OK;
+    case WORKER_TRANSCRIPT:
+        return copy_transcript_owner(screen, request->allocator, request->maximum, request->transcript);
+    case WORKER_INPUT_MODES:
+        return gty_screen_input_modes(screen, request->modes);
+    case WORKER_TITLE:
+        request->title_length = io->title_length;
+        request->title_generation = io->title_generation;
+        if (request->title_capacity <= io->title_length) return GTY_CAPACITY_EXCEEDED;
+        memcpy(request->title, io->title, io->title_length + 1u);
+        return GTY_OK;
+    case WORKER_DIRECTORY:
+        *request->directory = screen->shell_directory;
+        return GTY_OK;
+    case WORKER_PROGRESS:
+        if (!gty_progress_valid(&screen->progress)) return GTY_INVALID_STATE;
+        *request->progress = screen->progress;
+        return GTY_OK;
+    case WORKER_PASTE:
+        return enqueue_paste_owner(io, request->input, request->input_length);
     }
     abort();
 }
@@ -616,16 +706,16 @@ static int worker_main(void *context) {
     gty_status execution = GTY_OK;
     for (;;) {
         worker_lock(worker);
-        if (worker->render_request != NULL) {
-            worker_render_request *request = worker->render_request;
+        if (worker->request != NULL) {
+            worker_request *request = worker->request;
             worker_unlock(worker);
             const uint64_t generation = worker->io->terminal.screen.generation;
-            const gty_status status = execute_render_request(worker->io, request);
+            const gty_status status = execute_worker_request(worker->io, request);
             worker_lock(worker);
             if (status == GTY_OK && worker->io->terminal.screen.generation != generation)
                 worker_activity(worker);
             request->status = status;
-            worker->render_request = NULL;
+            worker->request = NULL;
             worker_changed(worker);
         }
         if (terminal) {
@@ -827,7 +917,7 @@ static gty_status worker_join(gty_posix_termio_worker *worker) {
         worker->shutdown_failure = GTY_DEPENDENCY_ERROR;
         return worker->shutdown_failure;
     }
-    if (result != 0 || !worker->finished || worker->render_request != NULL) abort();
+    if (result != 0 || !worker->finished || worker->request != NULL) abort();
     worker->joined = true;
     return GTY_OK;
 }
@@ -844,26 +934,26 @@ gty_status gty_posix_termio_worker_join(gty_posix_termio_worker *worker,
  * contract. A single serialized controller owns the stack request until
  * acknowledgement; after join the same operation runs on the transferred
  * owner. No gate held during parser, Screen or allocator execution. */
-static gty_status worker_render(gty_posix_termio_worker *worker, worker_render_request *request) {
+static gty_status worker_call(gty_posix_termio_worker *worker, worker_request *request) {
     if (worker == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
     worker_lock(worker);
     if (worker->finished) {
         worker_unlock(worker);
         const gty_status status = worker_join(worker);
-        return status == GTY_OK ? execute_render_request(worker->io, request) : status;
+        return status == GTY_OK ? execute_worker_request(worker->io, request) : status;
     }
-    if (worker->render_request != NULL) abort();
-    worker->render_request = request;
+    if (worker->request != NULL) abort();
+    worker->request = request;
     lock_admission(worker->io);
     gty_status status = notify_owner(worker->io);
     unlock_admission(worker->io);
     if (status == GTY_OK) {
-        while (worker->render_request != NULL) worker_wait_changed(worker);
+        while (worker->request != NULL) worker_wait_changed(worker);
         status = request->status;
     } else {
         /* Still under gate: the worker cannot have taken this borrow. */
-        worker->render_request = NULL;
+        worker->request = NULL;
     }
     worker_unlock(worker);
     return status;
@@ -872,18 +962,71 @@ static gty_status worker_render(gty_posix_termio_worker *worker, worker_render_r
 gty_status gty_posix_termio_worker_sync(gty_posix_termio_worker *worker,
     gty_render_state *state, size_t *out_rows) {
     if (state == NULL || out_rows == NULL) return GTY_INVALID_ARGUMENT;
-    worker_render_request request = {.kind = WORKER_RENDER_SYNC, .snapshot = state};
-    const gty_status status = worker_render(worker, &request);
+    worker_request request = {.kind = WORKER_RENDER_SYNC, .snapshot = state};
+    const gty_status status = worker_call(worker, &request);
     if (status == GTY_OK) *out_rows = request.copied;
     return status;
+}
+
+/* Implement the existing Session-facing TermIO operations on the same
+ * real managed identity. Full Session facet admission remains separate. */
+gty_status gty_termio_history_info(gty_termio *io, gty_history_info *out) {
+    if (out == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_HISTORY, .history = out};
+    return worker_call(io, &request);
+}
+gty_status gty_termio_scroll_view(gty_termio *io, int64_t rows) {
+    worker_request request = {.kind = WORKER_SCROLL, .scroll = rows};
+    return worker_call(io, &request);
+}
+gty_status gty_termio_copy_transcript(stl_allocator allocator, gty_termio *io,
+    size_t maximum, gty_owned_bytes *out) {
+    if (!gty_allocator_valid(allocator) || out == NULL || maximum > GTY_TRANSCRIPT_MAX_BYTES)
+        return GTY_INVALID_ARGUMENT;
+    if (!gty_owned_bytes_empty(out)) return GTY_INVALID_STATE;
+    worker_request request = {.kind = WORKER_TRANSCRIPT, .allocator = allocator,
+        .maximum = maximum, .transcript = out};
+    return worker_call(io, &request);
+}
+gty_status gty_termio_input_modes(gty_termio *io, gty_vt_input_modes *out) {
+    if (out == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_INPUT_MODES, .modes = out};
+    return worker_call(io, &request);
+}
+gty_status gty_termio_copy_title(gty_termio *io, char *destination, size_t capacity,
+    size_t *out_length, uint64_t *out_generation) {
+    if (destination == NULL || out_length == NULL || out_generation == NULL)
+        return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_TITLE, .title = destination, .title_capacity = capacity};
+    const gty_status status = worker_call(io, &request);
+    if (status == GTY_OK || status == GTY_CAPACITY_EXCEEDED) {
+        *out_length = request.title_length;
+        *out_generation = request.title_generation;
+    }
+    return status;
+}
+gty_status gty_termio_directory(gty_termio *io, gty_shell_directory *out) {
+    if (out == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_DIRECTORY, .directory = out};
+    return worker_call(io, &request);
+}
+gty_status gty_termio_progress(gty_termio *io, gty_progress *out) {
+    if (out == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_PROGRESS, .progress = out};
+    return worker_call(io, &request);
+}
+gty_status gty_termio_enqueue_paste(gty_termio *io, const uint8_t *bytes, size_t length) {
+    if (length != 0u && bytes == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_PASTE, .input = bytes, .input_length = length};
+    return worker_call(io, &request);
 }
 
 static gty_status posix_source_dimensions(void *context, gty_termio *io,
     uint32_t *rows, uint32_t *cols) {
     (void)context;
     if (rows == NULL || cols == NULL) return GTY_INVALID_ARGUMENT;
-    worker_render_request request = {.kind = WORKER_RENDER_DIMENSIONS};
-    const gty_status status = worker_render(io, &request);
+    worker_request request = {.kind = WORKER_RENDER_DIMENSIONS};
+    const gty_status status = worker_call(io, &request);
     if (status == GTY_OK) { *rows = request.rows; *cols = request.cols; }
     return status;
 }
@@ -897,8 +1040,8 @@ static gty_status posix_source_metrics(void *context, gty_termio *io,
     (void)context;
     if (width == 0u || width > 4096u || height == 0u || height > 4096u)
         return GTY_INVALID_ARGUMENT;
-    worker_render_request request = {.kind = WORKER_RENDER_METRICS, .width = width, .height = height};
-    return worker_render(io, &request);
+    worker_request request = {.kind = WORKER_RENDER_METRICS, .width = width, .height = height};
+    return worker_call(io, &request);
 }
 static gty_status posix_source_sync(void *context, gty_termio *io,
     gty_render_state *state, size_t *copied) {
@@ -907,15 +1050,15 @@ static gty_status posix_source_sync(void *context, gty_termio *io,
 }
 static gty_status posix_source_release(void *context, gty_termio *io) {
     (void)context;
-    worker_render_request request = {.kind = WORKER_RENDER_RELEASE};
-    return worker_render(io, &request);
+    worker_request request = {.kind = WORKER_RENDER_RELEASE};
+    return worker_call(io, &request);
 }
 static gty_status posix_source_rebase(void *context, gty_termio *io,
     const gty_terminal_colors *colors) {
     (void)context;
     if (colors == NULL || !gty_terminal_colors_valid(*colors)) return GTY_INVALID_ARGUMENT;
-    worker_render_request request = {.kind = WORKER_RENDER_REBASE, .colors = colors};
-    return worker_render(io, &request);
+    worker_request request = {.kind = WORKER_RENDER_REBASE, .colors = colors};
+    return worker_call(io, &request);
 }
 CMETA_IMPLEMENTS(gty_render_source_backend, gty_posix_source, 0u,
     .dimensions = posix_source_dimensions, .resize = posix_source_resize,
