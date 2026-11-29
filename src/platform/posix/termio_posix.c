@@ -1,4 +1,4 @@
-#include <cleartty/render_source_posix.h>
+#include <cleartty/termio_posix_worker.h>
 #include <cleartty/termio.h>
 #include <cleartty/terminal.h>
 #include "../../common/owned_bytes_internal.h"
@@ -1385,59 +1385,21 @@ gty_status gty_termio_dimensions(gty_termio *io, uint32_t *rows, uint32_t *cols)
     if (status == GTY_OK) { *rows = request.rows; *cols = request.cols; }
     return status;
 }
-static gty_status posix_source_dimensions(void *context, gty_termio *io,
-    uint32_t *rows, uint32_t *cols) {
-    (void)context;
-    return gty_termio_dimensions(io, rows, cols);
-}
-static gty_status posix_source_resize(void *context, gty_termio *io,
-    uint16_t cols, uint16_t rows) {
-    (void)context;
-    return gty_termio_resize(io, cols, rows);
-}
 gty_status gty_termio_set_cell_metrics(gty_termio *io, uint32_t width, uint32_t height) {
     if (width == 0u || width > 4096u || height == 0u || height > 4096u)
         return GTY_INVALID_ARGUMENT;
     worker_request request = {.kind = WORKER_RENDER_METRICS, .width = width, .height = height};
     return worker_call(io, &request);
 }
-static gty_status posix_source_metrics(void *context, gty_termio *io,
-    uint32_t width, uint32_t height) {
-    (void)context;
-    return gty_termio_set_cell_metrics(io, width, height);
-}
-static gty_status posix_source_sync(void *context, gty_termio *io,
-    gty_render_state *state, size_t *copied) {
-    (void)context;
-    return gty_termio_sync_render_state(io, state, copied);
-}
 gty_status gty_termio_end_synchronized_output(gty_termio *io) {
     worker_request request = {.kind = WORKER_RENDER_RELEASE};
     return worker_call(io, &request);
-}
-static gty_status posix_source_release(void *context, gty_termio *io) {
-    (void)context;
-    return gty_termio_end_synchronized_output(io);
 }
 gty_status gty_termio_rebase_colors(gty_termio *io, const gty_terminal_colors *colors) {
     if (colors == NULL || !gty_terminal_colors_valid(*colors)) return GTY_INVALID_ARGUMENT;
     worker_request request = {.kind = WORKER_RENDER_REBASE, .colors = colors};
     return worker_call(io, &request);
 }
-static gty_status posix_source_rebase(void *context, gty_termio *io,
-    const gty_terminal_colors *colors) {
-    (void)context;
-    return gty_termio_rebase_colors(io, colors);
-}
-CMETA_IMPLEMENTS(gty_render_source_backend, gty_posix_source, 0u,
-    .dimensions = posix_source_dimensions, .resize = posix_source_resize,
-    .cell_metrics = posix_source_metrics, .sync = posix_source_sync,
-    .end_synchronized_output = posix_source_release, .rebase_colors = posix_source_rebase);
-
-gty_render_source_backend gty_posix_render_source_backend(void *context) {
-    return gty_posix_source_as_gty_render_source_backend(context);
-}
-
 gty_status gty_termio_poll_exit(gty_termio *io, uint32_t *out_code) {
     if (out_code == NULL) return GTY_INVALID_ARGUMENT;
     worker_request request = {.kind = WORKER_POLL_EXIT, .exit_code = out_code};
