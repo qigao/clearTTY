@@ -1,4 +1,5 @@
 #include <cleartty/gl_renderer.h>
+#include <cleartty/glyph_batch.h>
 #include "../../common/allocation_internal.h"
 
 #include <windows.h>
@@ -614,45 +615,25 @@ static void gty_gl_exit(void *context) {
 static gty_status gty_gl_upload(void *context, const gty_cell_text *cells,
                                 size_t count) {
     gty_gl_renderer *r = (gty_gl_renderer *)context;
-    size_t i;
-    uint64_t paint_work = UINT64_C(256)*1024u*1024u;
     if (!gty_gl_owned(r)) return GTY_INVALID_STATE;
-    if (count > r->cell_count) return GTY_CAPACITY_EXCEEDED;
-    if (count != 0u && cells == NULL) return GTY_INVALID_ARGUMENT;
-    for (i = 0u; i < count; ++i) {
-        uint32_t width = r->config.atlas_width;
-        uint32_t height = r->config.atlas_height;
-        if (cells[i].glyph_x > width || cells[i].glyph_w > width - cells[i].glyph_x ||
-            cells[i].glyph_y > height || cells[i].glyph_h > height - cells[i].glyph_y ||
-            cells[i].grid_x >= r->config.cols || cells[i].grid_y >= r->config.rows ||
-            cells[i].atlas >= r->atlas_count || ((cells[i].flags & GTY_CELL_COLOR_GLYPH) != 0u &&
-                gty_gl_atlas_format(r,cells[i].atlas) != GTY_ATLAS_RGBA8)) return GTY_INVALID_DATA;
-        if ((cells[i].flags & GTY_CELL_LAYERED_COLOR) != 0u) {
-            unsigned layers = (cells[i].flags & GTY_CELL_LAYER_COUNT_MASK) + 1u;
-            unsigned foreground = cells[i].padding[0] | ((unsigned)cells[i].padding[1] << 8u);
-            bool linear = (cells[i].flags & GTY_CELL_LINEAR_COLOR) == GTY_CELL_LINEAR_COLOR;
-            if ((cells[i].flags & GTY_CELL_PAINT_GRAPH) == GTY_CELL_PAINT_GRAPH) {
-                if (foreground >= r->paint_count) return GTY_INVALID_DATA;
-                const gty_paint_instruction *header = &r->paints[foreground];
-                if (header->kind != GTY_PAINT_HEADER || header->a == 0u || header->a > GTY_PAINT_MAX_OPS ||
-                    header->a >= r->paint_count-foreground || header->b == 0u || header->b > GTY_PAINT_MAX_PLANES ||
-                    cells[i].glyph_h > (height-cells[i].glyph_y)/header->b) return GTY_INVALID_DATA;
-                uint64_t work = (uint64_t)cells[i].glyph_w*cells[i].glyph_h*header->c;
-                if (work > paint_work) return GTY_CAPACITY_EXCEEDED;
-                paint_work -= work; continue;
-            }
-            if ((cells[i].flags & GTY_CELL_COLOR_GLYPH) == 0u ||
-                (linear ? (layers > 2u || (foreground != 0u && foreground != (1u << (layers-1u)))) : foreground == 0u) ||
-                (foreground >> layers) != 0u ||
-                cells[i].glyph_h > (height - cells[i].glyph_y) / layers) return GTY_INVALID_DATA;
-        }
-    }
+    gty_glyph_layout layout = {
+        .cols = r->config.cols, .rows = r->config.rows,
+        .cell_width = r->config.cell_width, .cell_height = r->config.cell_height,
+        .atlas_width = r->config.atlas_width, .atlas_height = r->config.atlas_height,
+        .atlas_count = r->atlas_count, .paints = r->paints, .paint_count = r->paint_count
+    };
+    for (size_t i = 0u; i < r->atlas_count; ++i)
+        if (gty_gl_atlas_format(r,i) == GTY_ATLAS_RGBA8)
+            layout.rgba_mask |= UINT32_C(1) << i;
+    uint64_t paint_work;
+    gty_status status = gty_glyph_batch_validate(&layout, cells, count, &paint_work);
+    if (status != GTY_OK) return status;
     r->gl.BindBuffer(GL_SHADER_STORAGE_BUFFER, r->cells);
     if (count != 0u) r->gl.BufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
         (GLsizeiptr)(count * sizeof(*cells)), cells);
     if (gty_gl_check(r) != GTY_OK) return gty_gl_renderer_last_status(r);
     r->uploaded_cells = count;
-    r->uploaded_paint_work = UINT64_C(256)*1024u*1024u-paint_work;
+    r->uploaded_paint_work = paint_work;
     return GTY_OK;
 }
 
@@ -806,7 +787,7 @@ static void gty_gl_default_backgrounds(gty_gl_renderer *r) {
 static void gty_gl_submit(void *context, const gty_pass *pass) {
     gty_gl_renderer *r = (gty_gl_renderer *)context;
     uint32_t i;
-    uint64_t paint_work = UINT64_C(256)*1024u*1024u;
+    uint64_t paint_work = GTY_GLYPH_PAINT_WORK_LIMIT;
     if (!gty_gl_owned(r)) { gty_gl_fail(r, GTY_INVALID_STATE); return; }
     if (pass == NULL || pass->step_count > 8u) {
         gty_gl_fail(r, GTY_INVALID_ARGUMENT); return;
