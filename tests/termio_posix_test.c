@@ -1,4 +1,5 @@
 #include <cleartty/render_source_posix.h>
+#include <cleartty/termio.h>
 #include <tinytest.h>
 #include <string.h>
 #include <stdio.h>
@@ -13,9 +14,11 @@
 static gty_status launch_with(stl_allocator allocator, char *mode, gty_posix_termio **out) {
     char *argv[] = {"cleartty-posix-child", mode, "/", NULL};
     char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
-    const gty_posix_termio_options options = {
-        .process = {80u, 24u, CLEARTTY_POSIX_PTY_CHILD, argv, envp, "/"},
-        .history_rows = 32u, .cell_width = 8u, .cell_height = 16u
+    const gty_session_options options = {
+        .cols = 80u, .rows = 24u, .history_rows = 32u, .cell_width = 8u, .cell_height = 16u,
+        .directory = vstr_from_cstr("/"), .cursor_style = GTY_CURSOR_DEFAULT_STYLE,
+        .colors = gty_terminal_colors_defaults(), .launch_kind = GTY_SESSION_LAUNCH_POSIX,
+        .posix = {CLEARTTY_POSIX_PTY_CHILD, argv, envp}
     };
     return gty_posix_termio_launch(allocator, &options, out);
 }
@@ -28,9 +31,11 @@ static gty_status launch_worker(stl_allocator allocator, char *mode,
     gty_posix_termio_worker **out) {
     char *argv[] = {"cleartty-posix-child", mode, "/", NULL};
     char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
-    const gty_posix_termio_options options = {
-        .process = {80u, 24u, CLEARTTY_POSIX_PTY_CHILD, argv, envp, "/"},
-        .history_rows = 32u, .cell_width = 8u, .cell_height = 16u
+    const gty_session_options options = {
+        .cols = 80u, .rows = 24u, .history_rows = 32u, .cell_width = 8u, .cell_height = 16u,
+        .directory = vstr_from_cstr("/"), .cursor_style = GTY_CURSOR_DEFAULT_STYLE,
+        .colors = gty_terminal_colors_defaults(), .launch_kind = GTY_SESSION_LAUNCH_POSIX,
+        .posix = {CLEARTTY_POSIX_PTY_CHILD, argv, envp}
     };
     return gty_posix_termio_worker_launch(allocator, &options, out);
 }
@@ -119,6 +124,7 @@ suite("actual POSIX child through shared terminal owner") {
     static gty_posix_termio_worker *managed, *other;
     static gty_render_state state, other_state;
     static gty_render_scene scene;
+    static gty_owned_bytes archive;
     static bool trace_retirement;
     static allocation_probe allocation;
     before_each() {
@@ -128,12 +134,14 @@ suite("actual POSIX child through shared terminal owner") {
         state = (gty_render_state){0};
         other_state = (gty_render_state){0};
         scene = (gty_render_scene){0};
+        archive = (gty_owned_bytes){0};
         trace_retirement = false;
         allocation = (allocation_probe){.limit = SIZE_MAX, .failure = STL_OUT_OF_MEMORY};
     }
     after_each() {
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: snapshot destroy begin\n");
         gty_render_scene_destroy(&scene);
+        gty_owned_bytes_destroy(&archive);
         gty_render_state_destroy(&state);
         gty_render_state_destroy(&other_state);
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy begin\n");
@@ -367,6 +375,129 @@ suite("actual POSIX child through shared terminal owner") {
         const uint8_t byte = 'x';
         check_equal(gty_posix_termio_enqueue_input(io, &byte, 1u), GTY_OK);
         check_equal(gty_posix_termio_stop(io), GTY_OK);
+    }
+
+    it("launches a real POSIX Session representation and reads actual restored history and metadata") {
+        char *argv[] = {"cleartty-posix-child", "session-state", "/", NULL};
+        char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
+        const char directory_view[] = {'/', 'x'}; /* Deliberately not NUL-terminated. */
+        gty_session_options options = {
+            .cols = 80u, .rows = 24u, .cell_width = 9u, .cell_height = 17u,
+            .directory = vstr_from_buf(directory_view, 1u), .history_rows = 0u,
+            .transcript = vstr_from_cstr("ARCHIVE\n"),
+            .cursor_style = GTY_CURSOR_STEADY_BAR, .colors = gty_terminal_colors_defaults(),
+            .launch_kind = GTY_SESSION_LAUNCH_POSIX,
+            .posix = {CLEARTTY_POSIX_PTY_CHILD, argv, envp}
+        };
+        options.colors.foreground = UINT32_C(0x102030ff);
+        options.colors.background = UINT32_C(0x223344ff);
+        check_equal(gty_session_options_validate(&options), GTY_OK);
+        check_equal(gty_posix_termio_worker_launch(gty_heap_allocator(), &options, &managed), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(worker_until_text(managed, &state, 0u, "SESSION-READY"), GTY_OK);
+        check_equal(gty_render_state_cell(&state, 0u, 0u)->foreground, UINT32_C(0x102030ff));
+        check_equal(state.background_color, UINT32_C(0x223344ff));
+        check_equal(state.cursor_style, GTY_CURSOR_STEADY_BAR);
+        gty_history_info history;
+        check_equal(gty_termio_history_info(managed, &history), GTY_OK);
+        check_equal(history.retained_rows, 1u);
+        check_equal(history.capacity, 1u);
+        check_equal(history.view_offset, 0u);
+        char title[32] = "unchanged";
+        size_t length = 99u;
+        uint64_t generation = 99u;
+        check_equal(gty_termio_copy_title(managed, title, 1u, &length, &generation), GTY_CAPACITY_EXCEEDED);
+        check_equal(title, "unchanged");
+        check_equal(length, sizeof("POSIX Session") - 1u);
+        check_equal(generation, UINT64_C(1));
+        check_equal(gty_termio_copy_title(managed, title, sizeof(title), &length, &generation), GTY_OK);
+        check_equal(title, "POSIX Session");
+        check_equal(generation, UINT64_C(1));
+        gty_shell_directory directory;
+        check_equal(gty_termio_directory(managed, &directory), GTY_OK);
+        check_equal(directory.host, "localhost");
+        check_equal(directory.path, "/session path");
+        gty_progress progress;
+        check_equal(gty_termio_progress(managed, &progress), GTY_OK);
+        check_equal(progress.state, GTY_PROGRESS_NORMAL);
+        check_equal(progress.percent, (uint8_t)42);
+        gty_vt_input_modes modes;
+        check_equal(gty_termio_input_modes(managed, &modes), GTY_OK);
+        check_true(modes.bracketed_paste); check_true(modes.focus_events);
+        check_equal(gty_termio_scroll_view(managed, 1), GTY_OK);
+        check_equal(gty_termio_history_info(managed, &history), GTY_OK);
+        check_equal(history.view_offset, 1u);
+        size_t copied;
+        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_true(matches(&state, 0u, "ARCHIVE"));
+        check_equal(gty_termio_scroll_view(managed, INT64_MIN), GTY_OK);
+        check_equal(gty_termio_history_info(managed, &history), GTY_OK);
+        check_equal(history.view_offset, 0u);
+        check_equal(gty_termio_copy_transcript(gty_heap_allocator(), managed, 1u, &archive), GTY_CAPACITY_EXCEEDED);
+        check_null(archive.bytes.data);
+        check_equal(gty_termio_copy_transcript(gty_heap_allocator(), managed, 4096u, &archive), GTY_OK);
+        check_true(strstr(archive.bytes.data, "ARCHIVE\n") != NULL);
+        check_true(strstr(archive.bytes.data, "SESSION-READY") != NULL);
+        gty_owned_bytes_destroy(&archive);
+        const uint8_t byte = 'x';
+        check_equal(gty_termio_enqueue_paste(managed, &byte, GTY_POSIX_TERMIO_QUEUE_BYTES), GTY_CAPACITY_EXCEEDED);
+        check_equal(gty_termio_enqueue_paste(managed, (const uint8_t *)"xyz", 3u), GTY_OK);
+        check_equal(worker_until_text(managed, &state, 1u, "PLAIN-READY"), GTY_OK);
+        check_equal(gty_termio_input_modes(managed, &modes), GTY_OK);
+        check_false(modes.bracketed_paste);
+        check_equal(gty_termio_enqueue_paste(managed, (const uint8_t *)"abc", 3u), GTY_OK);
+        gty_status execution;
+        uint32_t code;
+        check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
+        check_equal(execution, GTY_OK);
+        check_equal(gty_posix_termio_worker_wait_exit(managed, &code), GTY_OK);
+        check_equal(code, 23u);
+        check_equal(gty_termio_copy_transcript(gty_heap_allocator(), managed, 4096u, &archive), GTY_OK);
+        check_true(strstr(archive.bytes.data, "ARCHIVE\n") != NULL);
+        check_true(strstr(archive.bytes.data, "SESSION-DONE") != NULL);
+        check_equal(gty_termio_copy_title(managed, title, sizeof(title), &length, &generation), GTY_OK);
+        check_equal(title, "POSIX Session");
+        check_equal(gty_termio_enqueue_paste(managed, &byte, 1u), GTY_CLOSED);
+    }
+
+    it("rejects conflicting native launch or unimplemented host capabilities before allocating a worker") {
+        char *argv[] = {"cleartty-posix-child", "hold", "/", NULL};
+        char *envp[] = {NULL};
+        gty_session_options options = {
+            .cols = 80u, .rows = 24u, .cell_width = 8u, .cell_height = 16u,
+            .cursor_style = GTY_CURSOR_DEFAULT_STYLE, .colors = gty_terminal_colors_defaults(),
+            .launch_kind = GTY_SESSION_LAUNCH_POSIX, .posix = {CLEARTTY_POSIX_PTY_CHILD, argv, envp}
+        };
+        stl_allocator selected = allocation_probe_allocator(&allocation);
+        check_equal(gty_session_options_validate(&options), GTY_OK);
+        options.command_line = vstr_from_cstr("cmd.exe");
+        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
+        options.command_line = (vstr){0};
+        options.directory = vstr_from_cstr("relative");
+        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
+        const char embedded_nul[] = {'/', '\0', 'x'};
+        options.directory = vstr_from_buf(embedded_nul, sizeof(embedded_nul));
+        check_equal(gty_session_options_validate(&options), GTY_INVALID_ARGUMENT);
+        options.directory = (vstr){0};
+        options.posix.envp = NULL;
+        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
+        options.posix.envp = envp;
+        options.clipboard_permissions = GTY_OSC52_READ;
+        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_STATE);
+        options.clipboard_permissions = 0u;
+        options.keyboard_protocol = true;
+        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_STATE);
+        options.keyboard_protocol = false;
+        options.notifications.desktop = true;
+        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_STATE);
+        options.notifications.desktop = false;
+        options.launch_kind = GTY_SESSION_LAUNCH_WIN32;
+        options.posix = (gty_session_posix_launch){0};
+        options.command_line = vstr_from_cstr("cmd.exe");
+        check_equal(gty_session_options_validate(&options), GTY_OK);
+        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
+        check_null(managed);
+        check_equal(allocation.calls, (size_t)0u);
     }
 
     it("managed worker handles real VT reply, synchronous snapshots and resize, then joins natural EOF") {
