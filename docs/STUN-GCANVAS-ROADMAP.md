@@ -282,3 +282,36 @@ PR #28 merged as `36d7f513788de85da0d4a5e3540bdbabfc98b941`. Exact tested head `
 Extend the qualified headless graph, without changing production terminal behavior. Keep Linux x64 and add real native Linux ARM64 (`ubuntu-24.04-arm`, `arm64-linux`) and macOS ARM64 (`macos-15`, `arm64-osx`, explicit ARM64 CMake architecture). Use the already pinned platform-specific SaltsBase 0.1.8 and CMeta 0.1.7 release archives, host Clang and the existing product-owned allocator overlays. Each profile builds all six production libraries and all registered headless executables, then runs the identical 44-suite formal selection. Windows x64 keeps its existing full product build and 36-suite gate unchanged. No cross-compilation, emulation, substitute SDK, installer/consumer test or probing workflow is added.
 
 The existing Native Linux workflow is named Native Portable Core and has an explicit three-profile matrix; each job retains independent architecture-specific cache and SDK/build/CTest evidence. Preserve the established x64 dependency cache key prefix and separate the ARM64 cache prefixes. All four exact-head native jobs must pass before this slice is qualified. The additional ARM64 profiles are not established by the x64 results. Windows ARM64 and macOS x64 are still outside this slice because the locked producer graph does not contain those architecture-matched releases. POSIX PTY, the native macOS/Linux application, and the gCanvas terminal renderer remain separate #21 and #19 work.
+
+
+### M4a — Native POSIX PTY transport
+
+M4 can proceed independently of the gCanvas SDK release (#19/#21). The first native
+Linux/macOS slice builds `ClearTTY::PosixPTY` from production C11 code and a real
+controlling-terminal child. Launch requires an exact absolute executable, explicit
+argv and envp, and an optional absolute child cwd. There is no shell parsing or
+implicit PATH lookup. The child creates a session, attaches its controlling
+terminal, duplicates standard streams and executes the image. A close-on-exec
+report pipe reports setup/exec failure before publishing ownership.
+
+The master is nonblocking; poll admits readable/writable directions with a single
+monotonic timeout budget, partial byte transfers retain the unconsumed caller
+span, and resize uses the native window size/SIGWINCH path. Child exit is reaped
+once; normal output drain is independent of exit observation. Explicit close
+terminates the original owned process group before reaping and releases the
+master. This is not Windows Job Object containment: descendants creating other
+process groups or sessions are not covered. No independent input half-close.
+
+The current owner is serialized: the host coordinates native launch and
+descriptor creation, uses CLOEXEC on unrelated descriptors and does not reap
+the owned child independently. Darwin's pipe descriptor setup in particular
+must not race a foreign fork/spawn. Full multithreaded launch/cancel/join,
+TermIO integration, Session provider, retained parser state, platform GUI
+services and native terminal pixels are separate milestones. No platform stub.
+
+The existing formal native CTest graph now includes `cleartty_pty_posix_test`
+on Linux x64/ARM64 and macOS ARM64. A real child asserts session leader/foreground
+terminal identity, argv/env/cwd, initial size, SIGWINCH and resized dimensions,
+exact 8192-byte binary input/output, EOF, exit status, close/reap, failed exec/cwd,
+and selected allocator failure. Windows ConPTY and its existing gate are unchanged.
+Native evidence is pending until the exact candidate HEAD passes CI.

@@ -1,0 +1,61 @@
+#ifndef CLEARTTY_PTY_POSIX_H
+#define CLEARTTY_PTY_POSIX_H
+
+#include <cleartty/allocation.h>
+#include <cleartty/status.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct gty_posix_pty gty_posix_pty;
+typedef struct gty_posix_pty_options {
+    uint16_t cols, rows;
+    const char *executable; /* Absolute path; no PATH lookup or shell parsing. */
+    char *const *argv; /* Required NUL-terminated vector, including argv[0]. */
+    char *const *envp; /* Required NUL-terminated vector; empty is explicit. */
+    const char *directory; /* NULL inherits cwd; otherwise absolute path. */
+} gty_posix_pty_options;
+
+/* Single lifecycle/I/O owner; serialize all operations, including launches.
+ * Host must coordinate fork/spawn with descriptor creation (Darwin pipe +
+ * CLOEXEC), keep unrelated descriptors CLOEXEC and not reap this child or
+ * suppress SIGCHLD reaping. No allocator calls in the forked child.
+ * Creates a real session leader and controlling terminal, installs initial
+ * window size, resets terminal-related signal dispositions/mask, then execs
+ * the exact image. Child setup/exec failures report through a CLOEXEC pipe.
+ * Launch views borrow through return. Admitted failure clears out_pty;
+ * selected allocator owns metadata, never native kernel storage. */
+gty_status gty_posix_pty_launch(stl_allocator allocator,
+    const gty_posix_pty_options *options, gty_posix_pty **out_pty);
+
+enum { GTY_POSIX_PTY_READ = 1u, GTY_POSIX_PTY_WRITE = 2u };
+/* Poll the live master for requested directions; UINT32_MAX waits indefinitely.
+ * HUP is readable so queued output can drain before EOF. Finite waits use one
+ * monotonic budget across EINTR. No busy loop; output changes only on OK.
+ * This slice has no cross-thread cancellation or independent half-close. */
+gty_status gty_posix_pty_poll(gty_posix_pty *pty, unsigned events,
+    uint32_t timeout_ms, unsigned *out_ready);
+
+/* Nonblocking, one syscall result (apart from EINTR). Partial writes are
+ * successful; caller retains the remainder. TIMEOUT means would block.
+ * CLOSED means EOF/hangup; neither failure publishes a byte count. */
+gty_status gty_posix_pty_read(gty_posix_pty *pty, uint8_t *buffer,
+    size_t capacity, size_t *out_read);
+gty_status gty_posix_pty_write(gty_posix_pty *pty, const uint8_t *bytes,
+    size_t length, size_t *out_written);
+gty_status gty_posix_pty_resize(gty_posix_pty *pty, uint16_t cols, uint16_t rows);
+
+/* Reap the owned child exactly once and retain its exit code. Signals map to
+ * 128+signal. Poll returns TIMEOUT while running; wait blocks until exit.
+ * Draining terminal output and observing exit are independent operations. */
+gty_status gty_posix_pty_poll_exit(gty_posix_pty *pty, uint32_t *out_code);
+gty_status gty_posix_pty_wait(gty_posix_pty *pty, uint32_t *out_code);
+
+/* Close the live master and terminate/reap the initial child process group
+ * while its leader PID is still owned. This is not an arbitrary descendant
+ * tree guarantee (other groups/sessions can escape). Never signal a reaped
+ * PID. Close is idempotent; destroy requires successful retirement. */
+gty_status gty_posix_pty_close(gty_posix_pty *pty);
+void gty_posix_pty_destroy(gty_posix_pty *pty);
+
+#endif
