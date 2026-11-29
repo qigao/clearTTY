@@ -5,6 +5,7 @@
 #include "posix_io_internal.h"
 #include "../link_current_internal.h"
 #include "../../term/navigation_owner_internal.h"
+#include "../../term/preedit_owner_internal.h"
 
 #include <cstl/vec_alloc.h>
 #include <queue/ring_buffer_spsc.h>
@@ -22,6 +23,7 @@ struct gty_posix_termio {
     stl_allocator allocator;
     gty_terminal terminal;
     gty_selection_owner selected;
+    gty_preedit *preedit;
     uint64_t screen_namespace; /* Nonzero, replacement only, never wraps. */
     char title[GTY_VT_MAX_TITLE_BYTES + 1u];
     size_t title_length;
@@ -202,6 +204,8 @@ gty_status gty_posix_termio_launch(stl_allocator allocator,
     io->terminal.screen.cursor_style = options->cursor_style;
     io->terminal.screen.cell_width = options->cell_width;
     io->terminal.screen.cell_height = options->cell_height;
+    status = gty_preedit_create(allocator, &io->preedit);
+    if (status != GTY_OK) goto cleanup_terminal;
     stl_status ring_status = vec_alloc_new_bytes(sizeof(ring_spsc_t), _Alignof(ring_spsc_t),
         2u, &allocator, &io->ring_controls);
     if (ring_status == STL_OK) ring_status = vec_alloc_resize(io->ring_controls, 2u);
@@ -240,6 +244,7 @@ gty_status gty_posix_termio_launch(stl_allocator allocator,
 
 cleanup_terminal:
     vec_alloc_destroy(io->ring_controls);
+    gty_preedit_destroy(io->preedit);
     gty_terminal_destroy(&io->terminal);
 cleanup:
     mtx_destroy(&io->admission_lock);
@@ -436,6 +441,8 @@ gty_status gty_posix_termio_sync(gty_posix_termio *io, gty_render_state *state,
     status = gty_render_state_sync(state, &io->terminal.screen, out_rows);
     if (status == GTY_OK && !gty_screen_synchronized_output(&io->terminal.screen))
         gty_selection_owner_overlay(&io->selected, &io->terminal.screen, state);
+    if (status == GTY_OK)
+        status = gty_preedit_owner_overlay(io->preedit, &io->terminal.screen, state, out_rows);
     return status;
 }
 
@@ -515,6 +522,7 @@ void gty_posix_termio_destroy(gty_posix_termio *io) {
     }
     gty_posix_pty_destroy(io->pty);
     vec_alloc_destroy(io->ring_controls);
+    gty_preedit_destroy(io->preedit);
     gty_terminal_destroy(&io->terminal);
     mtx_destroy(&io->admission_lock);
     stl_allocator allocator = io->allocator;
@@ -533,7 +541,8 @@ typedef enum worker_request_kind {
     WORKER_LINKS_SNAPSHOT, WORKER_LINK_CURRENT,
     WORKER_SELECTION_BEGIN, WORKER_SELECTION_EXTEND, WORKER_SELECTION_END,
     WORKER_SELECTION_CLEAR, WORKER_SELECTION_GET, WORKER_SELECTION_COPY,
-    WORKER_FIND, WORKER_SHELL_ACTION, WORKER_BROWSE, WORKER_REGEX_CAPTURE, WORKER_REGEX_CURRENT
+    WORKER_FIND, WORKER_SHELL_ACTION, WORKER_BROWSE, WORKER_REGEX_CAPTURE, WORKER_REGEX_CURRENT,
+    WORKER_PREEDIT, WORKER_IME_CURSOR
 } worker_request_kind;
 typedef struct worker_request {
     worker_request_kind kind;
@@ -575,6 +584,9 @@ typedef struct worker_request {
     gty_browse_state *out_browse;
     gty_regex_capture_request *regex_capture;
     gty_regex_current_request *regex_current;
+    vstr preedit_text;
+    const uint8_t *attributes;
+    size_t units, caret;
     gty_status status;
 } worker_request;
 
@@ -794,8 +806,23 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
     case WORKER_REGEX_CURRENT:
         if (io->stopped) return GTY_INVALID_STATE;
         return gty_navigation_regex_current(screen, io->screen_namespace, request->regex_current);
+    case WORKER_PREEDIT:
+        if (io->stopped) return GTY_INVALID_STATE;
+        return gty_preedit_update(io->preedit, request->preedit_text,
+            request->attributes, request->units, request->caret);
+    case WORKER_IME_CURSOR:
+        return gty_preedit_owner_cursor(io->preedit, screen, &request->row, &request->col);
     }
     abort();
+}
+
+/* Gate held, after a completed request. Composition is snapshot-only, so
+ * its successful update wakes the renderer without touching Screen generation. */
+static void publish_request_activity(gty_posix_termio_worker *worker, const worker_request *request,
+    gty_status status, uint64_t generation) {
+    if (status == GTY_OK && (worker->io->terminal.screen.generation != generation ||
+        request->kind == WORKER_PREEDIT))
+        worker_activity(worker);
 }
 
 static int worker_main(void *context) {
@@ -810,8 +837,7 @@ static int worker_main(void *context) {
             const uint64_t generation = worker->io->terminal.screen.generation;
             const gty_status status = execute_worker_request(worker->io, request);
             worker_lock(worker);
-            if (status == GTY_OK && worker->io->terminal.screen.generation != generation)
-                worker_activity(worker);
+            publish_request_activity(worker, request, status, generation);
             request->status = status;
             worker->request = NULL;
             worker_changed(worker);
@@ -1037,8 +1063,14 @@ static gty_status worker_call(gty_posix_termio_worker *worker, worker_request *r
     worker_lock(worker);
     if (worker->finished) {
         worker_unlock(worker);
-        const gty_status status = worker_join(worker);
-        return status == GTY_OK ? execute_worker_request(worker->io, request) : status;
+        gty_status status = worker_join(worker);
+        if (status != GTY_OK) return status;
+        const uint64_t generation = worker->io->terminal.screen.generation;
+        status = execute_worker_request(worker->io, request);
+        worker_lock(worker);
+        publish_request_activity(worker, request, status, generation);
+        worker_unlock(worker);
+        return status;
     }
     if (worker->request != NULL) abort();
     worker->request = request;
@@ -1240,6 +1272,20 @@ gty_status gty_termio_regex_current(gty_termio *io, gty_regex_current_request *r
         request->index >= gty_regex_snapshot_count(request->snapshot)) return GTY_INVALID_ARGUMENT;
     worker_request operation = {.kind = WORKER_REGEX_CURRENT, .regex_current = request};
     return worker_call(io, &operation);
+}
+
+gty_status gty_termio_preedit(gty_termio *io, vstr text, const uint8_t *attributes,
+    size_t units, size_t caret) {
+    worker_request request = {.kind = WORKER_PREEDIT, .preedit_text = text,
+        .attributes = attributes, .units = units, .caret = caret};
+    return worker_call(io, &request);
+}
+gty_status gty_termio_ime_cursor(gty_termio *io, uint32_t *out_row, uint32_t *out_col) {
+    if (out_row == NULL || out_col == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_IME_CURSOR};
+    const gty_status status = worker_call(io, &request);
+    if (status == GTY_OK) { *out_row = request.row; *out_col = request.col; }
+    return status;
 }
 
 gty_status gty_termio_dimensions(gty_termio *io, uint32_t *rows, uint32_t *cols) {
