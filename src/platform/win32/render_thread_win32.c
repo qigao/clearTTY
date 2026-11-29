@@ -1,4 +1,5 @@
 #include <cleartty/render_thread.h>
+#include <cleartty/render_source_native.h>
 #include <cleartty/render_pipeline.h>
 #include <cleartty/render_request.h>
 #include <cleartty/render_worker.h>
@@ -43,29 +44,6 @@ struct gty_render_thread {
 static void gty_render_thread_release_handle(HANDLE handle) {
     if (!CloseHandle(handle)) abort();
 }
-
-static gty_status gty_render_io_dimensions(void *context, gty_termio *io, uint32_t *rows, uint32_t *cols) {
-    (void)context; return gty_termio_dimensions(io, rows, cols);
-}
-static gty_status gty_render_io_resize(void *context, gty_termio *io, uint16_t cols, uint16_t rows) {
-    (void)context; return gty_termio_resize(io, cols, rows);
-}
-static gty_status gty_render_io_metrics(void *context, gty_termio *io, uint32_t width, uint32_t height) {
-    (void)context; return gty_termio_set_cell_metrics(io, width, height);
-}
-static gty_status gty_render_io_sync(void *context, gty_termio *io, gty_render_state *state, size_t *copied) {
-    (void)context; return gty_termio_sync_render_state(io, state, copied);
-}
-static gty_status gty_render_io_end_sync(void *context, gty_termio *io) {
-    (void)context; return gty_termio_end_synchronized_output(io);
-}
-static gty_status gty_render_io_rebase(void *context, gty_termio *io, const gty_terminal_colors *colors) {
-    (void)context; return gty_termio_rebase_colors(io,colors);
-}
-CMETA_IMPLEMENTS(gty_render_source_backend, gty_render_io, 0u,
-    .dimensions = gty_render_io_dimensions, .resize = gty_render_io_resize,
-    .cell_metrics = gty_render_io_metrics, .sync = gty_render_io_sync,
-    .end_synchronized_output = gty_render_io_end_sync, .rebase_colors = gty_render_io_rebase);
 
 static void gty_render_thread_fail(gty_render_thread *thread,
                                    gty_status status) {
@@ -185,7 +163,7 @@ static gty_status gty_render_thread_create_impl(stl_allocator allocator, gty_ter
     if (status != GTY_OK) return status;
     thread = storage; thread->allocator = allocator;
     status = gty_render_scene_init(allocator, &thread->scene,
-        gty_render_io_as_gty_render_source_backend(thread), termio);
+        gty_native_render_source_backend(thread), termio);
     if (status != GTY_OK) goto cleanup;
     thread->requests.source = termio;
     if (layout != NULL) {

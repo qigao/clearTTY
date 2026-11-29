@@ -1,4 +1,5 @@
-#include <cleartty/render_source_posix.h>
+#include <cleartty/render_source_native.h>
+#include <cleartty/termio_posix_worker.h>
 #include <cleartty/termio.h>
 #include <cleartty/session_native.h>
 #include <cleartty/keyboard.h>
@@ -977,7 +978,7 @@ suite("actual POSIX child through shared terminal owner") {
         /* Transfer the sole damage-consumer role to the shared scene. */
         gty_render_state_destroy(&state);
         gty_render_state_destroy(&other_state);
-        gty_render_source_backend source = gty_posix_render_source_backend(&scene);
+        gty_render_source_backend source = gty_native_render_source_backend(&scene);
         check_true(gty_render_source_backend_valid(&source));
         uint32_t rows = 0u, cols = 0u;
         check_equal(gty_render_source_backend_dimensions(&source, managed, &rows, &cols), GTY_OK);

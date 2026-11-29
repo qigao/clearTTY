@@ -13,7 +13,7 @@ target_link_libraries(cleartty_posix_pty PUBLIC ClearTTY::Common
   PRIVATE $<BUILD_INTERFACE:cleartty_warnings>)
 set_target_properties(cleartty_posix_pty PROPERTIES EXPORT_NAME PosixPTY FOLDER "ClearTTY")
 
-add_library(cleartty_posix_termio STATIC termio_posix.c ../session_native.c)
+add_library(cleartty_posix_termio STATIC termio_posix.c ../session_native.c ../render_source_native.c)
 add_library(ClearTTY::PosixTermIO ALIAS cleartty_posix_termio)
 target_include_directories(cleartty_posix_termio PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
