@@ -117,6 +117,20 @@ int main(int argc, char **argv) {
         return transfer(STDOUT_FILENO, final, sizeof(final) - 1u, 1) ? 23 : 70;
     }
 
+    if (strcmp(argv[1], "navigation") == 0) {
+        uint8_t content[] = "\x1b[2J\x1b[H"
+            "\x1b]133;A\x07$ \x1b]133;B\x07one\r\n"
+            "\x1b]133;C\x07out-one\x1b]133;D;0\x07\r\n"
+            "\x1b]133;A\x07$ \x1b]133;B\x07two\r\n"
+            "\x1b]133;C\x07out-two\x1b]133;D;0\x07\r\n"
+            "\x1b]133;A\x07$ \x1b]133;B\x07NAV-READY";
+        if (!transfer(STDOUT_FILENO, content, sizeof(content) - 1u, 1)) return 71;
+        uint8_t input;
+        if (!transfer(STDIN_FILENO, &input, 1u, 0) || input != '!') return 72;
+        uint8_t final[] = "\x1b[2;1H\x1b[2KREPLACED\x1b[6;1HNAV-DONE";
+        return transfer(STDOUT_FILENO, final, sizeof(final) - 1u, 1) ? 23 : 73;
+    }
+
     if (strcmp(argv[1], "render-source") == 0) {
         uint8_t content[] = "\x1b[2J\x1b[H\x1b[31mB\x1b[0mC"
             "\x1b]4;1;#00ff00\x07\x1b]11;#778899\x07\x1b]12;#aabbcc\x07"

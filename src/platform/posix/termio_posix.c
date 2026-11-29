@@ -4,7 +4,7 @@
 #include "../../common/owned_bytes_internal.h"
 #include "posix_io_internal.h"
 #include "../link_current_internal.h"
-#include "../../term/selection_owner_internal.h"
+#include "../../term/navigation_owner_internal.h"
 
 #include <cstl/vec_alloc.h>
 #include <queue/ring_buffer_spsc.h>
@@ -22,6 +22,7 @@ struct gty_posix_termio {
     stl_allocator allocator;
     gty_terminal terminal;
     gty_selection_owner selected;
+    uint64_t screen_namespace; /* Nonzero, replacement only, never wraps. */
     char title[GTY_VT_MAX_TITLE_BYTES + 1u];
     size_t title_length;
     uint64_t title_generation;
@@ -196,6 +197,7 @@ gty_status gty_posix_termio_launch(stl_allocator allocator,
     status = gty_terminal_init_transcript(allocator, &io->terminal,
         options->rows, options->cols, options->history_rows, options->transcript, options->colors);
     if (status != GTY_OK) goto cleanup;
+    io->screen_namespace = 1u;
     io->terminal.screen.initial_cursor_style = options->cursor_style;
     io->terminal.screen.cursor_style = options->cursor_style;
     io->terminal.screen.cell_width = options->cell_width;
@@ -444,6 +446,7 @@ static gty_status resize_owner(gty_posix_termio *io, uint16_t cols, uint16_t row
     if (io->stopped || io->eof) return GTY_CLOSED;
     gty_screen *screen = &io->terminal.screen;
     if (screen->cols == cols && screen->rows == rows) return GTY_OK;
+    if (io->screen_namespace == UINT64_MAX) return GTY_CAPACITY_EXCEEDED;
     gty_screen candidate;
     gty_status status = gty_screen_init_with_history(io->allocator, &candidate, rows, cols,
         screen->history_capacity);
@@ -452,6 +455,7 @@ static gty_status resize_owner(gty_posix_termio *io, uint16_t cols, uint16_t row
     if (status != GTY_OK) { gty_screen_destroy(&candidate); return status; }
     gty_screen previous = *screen;
     *screen = candidate;
+    ++io->screen_namespace;
     gty_selection_owner_forget(&io->selected);
     status = gty_posix_pty_resize(io->pty, cols, rows);
     gty_screen_destroy(&previous);
@@ -528,7 +532,8 @@ typedef enum worker_request_kind {
     WORKER_COPY_TEXT, WORKER_CURSOR, WORKER_COPY_HYPERLINK,
     WORKER_LINKS_SNAPSHOT, WORKER_LINK_CURRENT,
     WORKER_SELECTION_BEGIN, WORKER_SELECTION_EXTEND, WORKER_SELECTION_END,
-    WORKER_SELECTION_CLEAR, WORKER_SELECTION_GET, WORKER_SELECTION_COPY
+    WORKER_SELECTION_CLEAR, WORKER_SELECTION_GET, WORKER_SELECTION_COPY,
+    WORKER_FIND, WORKER_SHELL_ACTION, WORKER_BROWSE, WORKER_REGEX_CAPTURE, WORKER_REGEX_CURRENT
 } worker_request_kind;
 typedef struct worker_request {
     worker_request_kind kind;
@@ -562,6 +567,14 @@ typedef struct worker_request {
     gty_selection_unit unit;
     bool finish, strict, *out_flag;
     gty_selection *out_selection;
+    const uint32_t *query;
+    size_t query_length;
+    bool regex, backwards, restart, shell_output;
+    gty_search_match *out_match;
+    const gty_browse_request *browse;
+    gty_browse_state *out_browse;
+    gty_regex_capture_request *regex_capture;
+    gty_regex_current_request *regex_current;
     gty_status status;
 } worker_request;
 
@@ -764,6 +777,23 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
     case WORKER_SELECTION_COPY:
         return gty_selection_owner_copy(&io->selected, screen,
             request->destination, request->capacity, request->out_length);
+    case WORKER_FIND:
+        if (io->stopped) return GTY_INVALID_STATE;
+        return gty_navigation_find(&io->selected, screen, request->query, request->query_length,
+            request->regex, request->backwards, request->restart, request->out_match);
+    case WORKER_SHELL_ACTION:
+        if (io->stopped) return GTY_INVALID_STATE;
+        return gty_navigation_shell_action(&io->selected, screen, request->shell_output,
+            request->backwards, request->out_flag);
+    case WORKER_BROWSE:
+        if (io->stopped) return GTY_INVALID_STATE;
+        return gty_navigation_browse(&io->selected, screen, request->browse, request->out_browse);
+    case WORKER_REGEX_CAPTURE:
+        if (io->stopped) return GTY_INVALID_STATE;
+        return gty_navigation_regex_capture(io->allocator, screen, io->screen_namespace, request->regex_capture);
+    case WORKER_REGEX_CURRENT:
+        if (io->stopped) return GTY_INVALID_STATE;
+        return gty_navigation_regex_current(screen, io->screen_namespace, request->regex_current);
     }
     abort();
 }
@@ -1167,6 +1197,49 @@ gty_status gty_termio_copy_for_clipboard(gty_termio *io, char *destination,
     worker_request request = {.kind = WORKER_SELECTION_COPY, .destination = destination,
         .capacity = capacity, .out_length = out_length};
     return worker_call(io, &request);
+}
+
+static gty_status gty_termio_find_mode(gty_termio *io, vstr query, bool regex,
+    bool backwards, bool restart, gty_search_match *out_match) {
+    if (io == NULL || out_match == NULL) return GTY_INVALID_ARGUMENT;
+    uint32_t scalars[GTY_SEARCH_MAX_CODEPOINTS];
+    size_t length;
+    const gty_status status = gty_navigation_decode(query, scalars, &length);
+    if (status != GTY_OK) return status;
+    worker_request request = {.kind = WORKER_FIND, .query = scalars, .query_length = length,
+        .regex = regex, .backwards = backwards, .restart = restart, .out_match = out_match};
+    return worker_call(io, &request);
+}
+gty_status gty_termio_find(gty_termio *io, vstr query, bool backwards, bool restart,
+    gty_search_match *out_match) {
+    return gty_termio_find_mode(io, query, false, backwards, restart, out_match);
+}
+gty_status gty_termio_find_regex(gty_termio *io, vstr pattern, bool backwards, bool restart,
+    gty_search_match *out_match) {
+    return gty_termio_find_mode(io, pattern, true, backwards, restart, out_match);
+}
+gty_status gty_termio_shell_action(gty_termio *io, bool output, bool backwards, bool *out_changed) {
+    if (out_changed == NULL) return GTY_INVALID_ARGUMENT;
+    worker_request request = {.kind = WORKER_SHELL_ACTION, .shell_output = output,
+        .backwards = backwards, .out_flag = out_changed};
+    return worker_call(io, &request);
+}
+gty_status gty_termio_browse(gty_termio *io, const gty_browse_request *request, gty_browse_state *out) {
+    if (out == NULL || !gty_browse_request_valid(request)) return GTY_INVALID_ARGUMENT;
+    worker_request operation = {.kind = WORKER_BROWSE, .browse = request, .out_browse = out};
+    return worker_call(io, &operation);
+}
+gty_status gty_termio_regex_capture(gty_termio *io, gty_regex_capture_request *request) {
+    if (io == NULL || request == NULL) return GTY_INVALID_ARGUMENT;
+    if (request->snapshot != NULL || request->namespace_id != 0u) return GTY_INVALID_STATE;
+    worker_request operation = {.kind = WORKER_REGEX_CAPTURE, .regex_capture = request};
+    return worker_call(io, &operation);
+}
+gty_status gty_termio_regex_current(gty_termio *io, gty_regex_current_request *request) {
+    if (io == NULL || request == NULL || request->snapshot == NULL || request->namespace_id == 0u ||
+        request->index >= gty_regex_snapshot_count(request->snapshot)) return GTY_INVALID_ARGUMENT;
+    worker_request operation = {.kind = WORKER_REGEX_CURRENT, .regex_current = request};
+    return worker_call(io, &operation);
 }
 
 gty_status gty_termio_dimensions(gty_termio *io, uint32_t *rows, uint32_t *cols) {

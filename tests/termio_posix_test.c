@@ -126,6 +126,7 @@ suite("actual POSIX child through shared terminal owner") {
     static gty_render_scene scene;
     static gty_owned_bytes archive;
     static gty_link_snapshot *links;
+    static gty_regex_capture_request regex_capture;
     static bool trace_retirement;
     static allocation_probe allocation;
     before_each() {
@@ -137,6 +138,7 @@ suite("actual POSIX child through shared terminal owner") {
         scene = (gty_render_scene){0};
         archive = (gty_owned_bytes){0};
         links = NULL;
+        regex_capture = (gty_regex_capture_request){0};
         trace_retirement = false;
         allocation = (allocation_probe){.limit = SIZE_MAX, .failure = STL_OUT_OF_MEMORY};
     }
@@ -146,6 +148,8 @@ suite("actual POSIX child through shared terminal owner") {
         gty_owned_bytes_destroy(&archive);
         gty_link_snapshot_destroy(links);
         links = NULL;
+        gty_regex_snapshot_destroy(regex_capture.snapshot);
+        regex_capture = (gty_regex_capture_request){0};
         gty_render_state_destroy(&state);
         gty_render_state_destroy(&other_state);
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy begin\n");
@@ -597,6 +601,76 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(allocation.calls, (size_t)0u);
     }
 
+    it("navigates real POSIX shell output and retains bounded regex captures across natural exit") {
+        check_equal(launch_worker(gty_heap_allocator(), "navigation", &managed), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(worker_until_text(managed, &state, 4u, "$ NAV-READY"), GTY_OK);
+        gty_search_match match;
+        char text[128];
+        size_t length;
+        check_equal(gty_termio_find(managed, vstr_from_cstr("out-one"), false, true, &match), GTY_OK);
+        check_true(match.found); check_equal(match.row, 1u);
+        check_equal(gty_termio_copy_for_clipboard(managed, text, sizeof(text), &length), GTY_OK);
+        check_equal(text, "out-one");
+        check_equal(gty_termio_find(managed, vstr_from_cstr("absent"), false, true, &match), GTY_OK);
+        check_false(match.found);
+        check_equal(gty_termio_copy_for_clipboard(managed, text, sizeof(text), &length), GTY_OK);
+        check_equal(text, "out-one");
+        check_equal(gty_termio_find_regex(managed, vstr_from_cstr("out-(one|two)"), false, true, &match), GTY_OK);
+        check_true(match.found); check_equal(match.row, 1u);
+        check_equal(gty_termio_find_regex(managed, vstr_from_cstr("out-(one|two)"), false, false, &match), GTY_OK);
+        check_true(match.found); check_equal(match.row, 3u);
+        gty_browse_state browse;
+        check_equal(gty_termio_browse(managed, &(gty_browse_request){.operation=GTY_BROWSE_ENTER}, &browse), GTY_OK);
+        check_true(browse.cursor.active);
+        check_equal(gty_termio_browse(managed, &(gty_browse_request){.operation=GTY_BROWSE_SEEK,.point={1u,0u}}, &browse), GTY_OK);
+        check_equal(gty_termio_browse(managed, &(gty_browse_request){.operation=GTY_BROWSE_SELECT,.unit=GTY_SELECT_CHARACTER}, &browse), GTY_OK);
+        check_true(browse.selecting);
+        check_equal(gty_termio_browse(managed, &(gty_browse_request){.operation=GTY_BROWSE_MOVE,.motion=GTY_TEXT_RIGHT,.count=6u}, &browse), GTY_OK);
+        check_equal(browse.cursor.point.col, 6u);
+        check_equal(gty_termio_copy_for_clipboard(managed, text, sizeof(text), &length), GTY_OK);
+        check_equal(text, "out-one");
+        size_t copied;
+        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(state.cursor_row, 1u); check_equal(state.cursor_col, 6u);
+        uint32_t native_row, native_col;
+        check_equal(gty_termio_cursor(managed, &native_row, &native_col), GTY_OK);
+        check_equal(native_row, 4u); check_equal(native_col, 11u);
+        check_equal(gty_termio_browse(managed, &(gty_browse_request){.operation=GTY_BROWSE_LEAVE}, &browse), GTY_OK);
+        check_false(browse.cursor.active); check_false(browse.selecting);
+        bool changed;
+        check_equal(gty_termio_shell_action(managed, true, true, &changed), GTY_OK); check_true(changed);
+        check_equal(gty_termio_copy_for_clipboard(managed, text, sizeof(text), &length), GTY_OK);
+        check_equal(text, "out-two");
+        check_equal(gty_termio_shell_action(managed, true, true, &changed), GTY_OK); check_true(changed);
+        check_equal(gty_termio_copy_for_clipboard(managed, text, sizeof(text), &length), GTY_OK);
+        check_equal(text, "out-one");
+
+        const uint32_t pattern[] = {'o','u','t','-','(','o','n','e','|','t','w','o',')'};
+        regex_capture = (gty_regex_capture_request){.pattern=pattern,.length=sizeof(pattern)/sizeof(pattern[0]),
+            .limits={8u,65536u,4096u,1024u*1024u}};
+        check_equal(gty_termio_regex_capture(managed, &regex_capture), GTY_OK);
+        check_equal(regex_capture.namespace_id, UINT64_C(1));
+        check_equal(gty_regex_snapshot_count(regex_capture.snapshot), (size_t)2u);
+        const gty_regex_target *target;
+        check_equal(gty_regex_snapshot_at(regex_capture.snapshot, 0u, &target), GTY_OK);
+        check_true(vstr_eq(target->text[1], vstr_from_cstr("one")));
+        gty_regex_current_request current = {.snapshot=regex_capture.snapshot,.namespace_id=regex_capture.namespace_id};
+        check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_true(current.state.current);
+        const uint8_t finish = '!';
+        check_equal(gty_posix_termio_worker_enqueue_input(managed, &finish, 1u), GTY_OK);
+        gty_status execution;
+        uint32_t code;
+        check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK); check_equal(execution, GTY_OK);
+        check_equal(gty_posix_termio_worker_wait_exit(managed, &code), GTY_OK); check_equal(code, 23u);
+        check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_false(current.state.current);
+        current.index = 1u;
+        check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_true(current.state.current);
+        check_true(vstr_eq(target->text[1], vstr_from_cstr("one")));
+        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_true(matches(&state, 1u, "REPLACED")); check_true(matches(&state, 5u, "NAV-DONE"));
+    }
+
     it("managed worker handles real VT reply, synchronous snapshots and resize, then joins natural EOF") {
         check_equal(launch_worker(allocation_probe_allocator(&allocation), "terminal", &managed), GTY_OK);
         check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
@@ -615,10 +689,19 @@ suite("actual POSIX child through shared terminal owner") {
         gty_selection selected;
         check_equal(gty_termio_selection_begin_unit(managed, 1u, 1u, GTY_SELECT_WORD), GTY_OK);
         check_equal(gty_termio_selection_end(managed), GTY_OK);
+        const uint32_t pattern[] = {'R','E','A','D','Y'};
+        regex_capture = (gty_regex_capture_request){.pattern=pattern,.length=5u,
+            .limits={8u,65536u,4096u,1024u*1024u}};
+        check_equal(gty_termio_regex_capture(managed, &regex_capture), GTY_OK);
+        check_equal(gty_regex_snapshot_count(regex_capture.snapshot), (size_t)1u);
+        gty_regex_current_request current = {.snapshot=regex_capture.snapshot,.namespace_id=regex_capture.namespace_id};
+        check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_true(current.state.current);
         check_equal(gty_posix_termio_worker_resize(managed, 80u, 24u), GTY_OK);
         check_equal(gty_termio_selection_get(managed, &selected), GTY_OK); check_true(selected.active);
+        check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_true(current.state.current);
         check_equal(gty_posix_termio_worker_resize(managed, 101u, 37u), GTY_OK);
         check_equal(gty_termio_selection_get(managed, &selected), GTY_OK); check_false(selected.active);
+        check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_false(current.state.current);
         gty_render_state_destroy(&state);
         check_equal(gty_render_state_init(gty_heap_allocator(), &state, 37u, 101u), GTY_OK);
         size_t copied;

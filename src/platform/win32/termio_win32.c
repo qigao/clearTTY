@@ -4,7 +4,7 @@
 #include <cleartty/termio.h>
 #include <cleartty/hyperlink.h>
 #include "../link_current_internal.h"
-#include "../../term/selection_owner_internal.h"
+#include "../../term/navigation_owner_internal.h"
 #include "image_media_win32.h"
 #include "../../common/owned_bytes_internal.h"
 
@@ -602,18 +602,10 @@ gty_status gty_termio_regex_capture(gty_termio *termio, gty_regex_capture_reques
     if (request->snapshot != NULL || request->namespace_id != 0u) return GTY_INVALID_STATE;
     if (InterlockedCompareExchange(&termio->lifecycle,0,0) != GTY_TERMIO_RUNNING) return GTY_INVALID_STATE;
     EnterCriticalSection(&termio->terminal_lock);
-    const gty_screen *screen = &termio->terminal.screen;
     gty_status status = termio->reader_status;
-    gty_regex_snapshot *snapshot = NULL;
-    if (status == GTY_OK || status == GTY_CLOSED) {
-        status = GTY_INVALID_STATE;
-        if (termio->screen_namespace != 0u && screen->rows != 0u && screen->view_offset <= screen->history_count) {
-            uint32_t top = gty_selection_view_top(screen);
-            status = gty_screen_regex_snapshot(termio->allocator,screen,request->pattern,request->length,
-                top,top+screen->rows-1u,request->limits,&snapshot);
-            if (status == GTY_OK) { request->snapshot = snapshot; request->namespace_id = termio->screen_namespace; }
-        }
-    }
+    if (status == GTY_OK || status == GTY_CLOSED)
+        status = gty_navigation_regex_capture(termio->allocator, &termio->terminal.screen,
+            termio->screen_namespace, request);
     LeaveCriticalSection(&termio->terminal_lock);
     return status;
 }
@@ -621,17 +613,11 @@ gty_status gty_termio_regex_current(gty_termio *termio, gty_regex_current_reques
     if (termio == NULL || request == NULL || request->snapshot == NULL || request->namespace_id == 0u ||
         request->index >= gty_regex_snapshot_count(request->snapshot)) return GTY_INVALID_ARGUMENT;
     if (InterlockedCompareExchange(&termio->lifecycle,0,0) != GTY_TERMIO_RUNNING) return GTY_INVALID_STATE;
-    gty_regex_target_state state = {0}; gty_status status = GTY_OK;
     EnterCriticalSection(&termio->terminal_lock);
-    status = termio->reader_status;
-    if (status == GTY_OK || status == GTY_CLOSED) {
-        status = GTY_OK;
-        if (termio->screen_namespace == 0u) status = GTY_INVALID_STATE;
-        else if (termio->screen_namespace == request->namespace_id)
-            status = gty_screen_regex_snapshot_current(&termio->terminal.screen,request->snapshot,request->index,&state);
-    }
+    gty_status status = termio->reader_status;
+    if (status == GTY_OK || status == GTY_CLOSED)
+        status = gty_navigation_regex_current(&termio->terminal.screen, termio->screen_namespace, request);
     LeaveCriticalSection(&termio->terminal_lock);
-    if (status == GTY_OK) request->state = state;
     return status;
 }
 
@@ -830,55 +816,17 @@ gty_status gty_termio_scroll_view(gty_termio *termio, int64_t rows) {
 
 static gty_status gty_termio_find_mode(gty_termio *termio, vstr query, bool regex,
     bool backwards, bool restart, gty_search_match *out_match) {
+    if (termio == NULL || out_match == NULL) return GTY_INVALID_ARGUMENT;
     uint32_t scalars[GTY_SEARCH_MAX_CODEPOINTS];
-    size_t length = 0u;
-    gty_search_match match;
-    gty_search_origin origin;
-    gty_status status;
-    gty_screen *screen;
-    uint32_t history, top;
-    if (termio == NULL || out_match == NULL || !vstr_is_valid(query) || query.len == 0u)
-        return GTY_INVALID_ARGUMENT;
-    if (query.len > GTY_SEARCH_MAX_CODEPOINTS * 4u) return GTY_CAPACITY_EXCEEDED;
-    if (!vstr_utf8_valid(query)) return GTY_INVALID_DATA;
-    while (query.len != 0u) {
-        if (length == GTY_SEARCH_MAX_CODEPOINTS) return GTY_CAPACITY_EXCEEDED;
-        if (!vstr_utf8_next(&query, &scalars[length++])) return GTY_INVALID_DATA;
-    }
+    size_t length;
+    gty_status status = gty_navigation_decode(query, scalars, &length);
+    if (status != GTY_OK) return status;
     if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != GTY_TERMIO_RUNNING)
         return GTY_INVALID_STATE;
+    gty_search_match match;
     EnterCriticalSection(&termio->terminal_lock);
-    screen = &termio->terminal.screen;
-    history = screen->alternate_active ? 0u : screen->history_count;
-    top = history - screen->view_offset;
-    gty_browse_cursor browse;
-    status = gty_screen_browse_get(screen,&browse);
-    if (status != GTY_OK) { LeaveCriticalSection(&termio->terminal_lock); return status; }
-    if (browse.active) {
-        origin = (gty_search_origin){browse.point.row,browse.point.col,!restart};
-    } else if (!restart && termio->selected.selection.active) {
-        origin = (gty_search_origin){termio->selected.selection.first_row, termio->selected.selection.first_col, true};
-    } else {
-        origin = backwards ? (gty_search_origin){top + screen->rows - 1u, screen->cols - 1u, false} :
-            (gty_search_origin){top, 0u, false};
-    }
-    status = regex ? gty_screen_find_regex(screen, scalars, length, origin, backwards, &match) :
-        gty_screen_find(screen, scalars, length, origin, backwards, &match);
-    if (status == GTY_OK && match.found) {
-        if (browse.active) {
-            status = gty_screen_browse_seek(screen,(gty_text_point){match.row,match.first_col});
-            if (status != GTY_OK) { LeaveCriticalSection(&termio->terminal_lock); return status; }
-        }
-        uint32_t next_top = match.row < history ? match.row : history;
-        screen->view_offset = history - next_top;
-        termio->selected.selection = (gty_selection){match.row, match.first_col,
-            match.last_row, match.last_col, true, false};
-        termio->selected.selection_dragging = false;
-        termio->selected.selection_moved = false;
-        termio->selected.selection_browsing = false;
-        status = gty_selection_owner_remember(&termio->selected, &termio->terminal.screen);
-        gty_screen_mark_all_dirty(screen);
-    }
+    status = gty_navigation_find(&termio->selected, &termio->terminal.screen,
+        scalars, length, regex, backwards, restart, &match);
     LeaveCriticalSection(&termio->terminal_lock);
     if (status != GTY_OK) return status;
     *out_match = match;
@@ -898,133 +846,15 @@ gty_status gty_termio_find_regex(gty_termio *termio, vstr pattern, bool backward
 gty_status gty_termio_shell_action(gty_termio *termio, bool output, bool backwards, bool *out_changed) {
     if (termio == NULL || out_changed == NULL) return GTY_INVALID_ARGUMENT;
     if (InterlockedCompareExchange(&termio->lifecycle,0,0) != GTY_TERMIO_RUNNING) return GTY_INVALID_STATE;
-    bool changed = false;
-    gty_status status;
+    bool changed;
     EnterCriticalSection(&termio->terminal_lock);
-    gty_screen *screen = &termio->terminal.screen;
-    uint32_t history = screen->alternate_active ? 0u : screen->history_count;
-    if (screen->view_offset > history) {
-        LeaveCriticalSection(&termio->terminal_lock); return GTY_INVALID_STATE;
-    }
-    uint32_t top = history-screen->view_offset;
-    if (output) {
-        gty_search_origin origin;
-        if (termio->selected.selection.active) origin = backwards ?
-            (gty_search_origin){termio->selected.selection.first_row,termio->selected.selection.first_col,true} :
-            (gty_search_origin){termio->selected.selection.last_row,termio->selected.selection.last_col,true};
-        else origin = backwards ? (gty_search_origin){top+screen->rows-1u,screen->cols,false} :
-            (gty_search_origin){top,0u,false};
-        gty_selection selection;
-        status = gty_screen_command_output(screen,origin,backwards,&selection);
-        if (status == GTY_OK && selection.active) {
-            termio->selected.selection = selection;
-            termio->selected.selection_dragging = termio->selected.selection_moved = false;
-            termio->selected.selection_browsing = false;
-            status = gty_selection_owner_remember(&termio->selected, &termio->terminal.screen);
-            if (status == GTY_OK) {
-                screen->view_offset = history-(selection.first_row < history ? selection.first_row : history);
-                changed = true;
-            }
-        }
-    } else {
-        gty_semantic_position position;
-        gty_search_origin origin = {top,backwards ? 0u : screen->cols,false};
-        status = gty_screen_prompt(screen,origin,backwards,&position);
-        if (status == GTY_OK && position.found) {
-            uint32_t offset = history-(position.row < history ? position.row : history);
-            changed = offset != screen->view_offset;
-            screen->view_offset = offset;
-        }
-    }
-    if (changed) gty_screen_mark_all_dirty(screen);
+    const gty_status status = gty_navigation_shell_action(&termio->selected,
+        &termio->terminal.screen, output, backwards, &changed);
     LeaveCriticalSection(&termio->terminal_lock);
     if (status != GTY_OK) return status;
     if (changed && !SetEvent(termio->damage_event)) return GTY_DEPENDENCY_ERROR;
-    *out_changed = changed; return GTY_OK;
-}
-
-static gty_status gty_termio_browse_state(const gty_termio *termio, gty_browse_state *out) {
-    gty_browse_cursor cursor;
-    gty_status status = gty_screen_browse_get(&termio->terminal.screen,&cursor);
-    if (status != GTY_OK) return status;
-    if (termio->selected.selection_browsing && (!cursor.active || !termio->selected.selection.active || termio->selected.selection_dragging ||
-        (unsigned)termio->selected.selection_unit > GTY_SELECT_RECTANGLE ||
-        termio->selected.selection_anchor_row < termio->selected.selection.first_row || termio->selected.selection_anchor_row > termio->selected.selection.last_row))
-        return GTY_INVALID_STATE;
-    *out = (gty_browse_state){cursor,termio->selected.selection_browsing,
-        termio->selected.selection_browsing ? termio->selected.selection_unit : GTY_SELECT_CHARACTER};
+    *out_changed = changed;
     return GTY_OK;
-}
-
-/* Verify admission before a cursor mutation. The same locked rows are consumed
- * by remember_selection after commit; no second cache or allocation is needed. */
-static gty_status gty_termio_browse_admit_selection(const gty_screen *screen, const gty_selection *selection) {
-    for (uint32_t row = selection->first_row; row <= selection->last_row; ++row)
-        if (gty_screen_logical_row_token(screen,row) == 0u) return GTY_CAPACITY_EXCEEDED;
-    return GTY_OK;
-}
-
-static gty_status gty_termio_browse_locked(gty_termio *termio, const gty_browse_request *request, gty_browse_state *out) {
-    gty_screen *screen = &termio->terminal.screen;
-    gty_browse_state before;
-    gty_status status = gty_termio_browse_state(termio,&before);
-    if (status != GTY_OK) return status;
-    if (request->operation == GTY_BROWSE_GET) { *out = before; return GTY_OK; }
-    if (request->operation == GTY_BROWSE_ENTER || request->operation == GTY_BROWSE_LEAVE) {
-        bool enter = request->operation == GTY_BROWSE_ENTER;
-        status = gty_screen_browse_set(screen,enter);
-        if (status != GTY_OK) return status;
-        if (before.cursor.active != enter) gty_selection_owner_forget(&termio->selected);
-        return gty_termio_browse_state(termio,out);
-    }
-    if (!before.cursor.active) return GTY_INVALID_STATE;
-    if (request->operation == GTY_BROWSE_CLEAR) {
-        bool changed = termio->selected.selection.active || termio->selected.selection_dragging || termio->selected.selection_browsing;
-        gty_selection_owner_forget(&termio->selected);
-        if (changed) {
-            (void)gty_screen_set_synchronized_output(screen,false);
-            gty_screen_mark_all_dirty(screen);
-        }
-        return gty_termio_browse_state(termio,out);
-    }
-    gty_text_point next = before.cursor.point;
-    bool selecting = request->operation == GTY_BROWSE_SELECT || before.selecting;
-    gty_selection_unit unit = request->operation == GTY_BROWSE_SELECT ? request->unit : before.unit;
-    gty_text_point anchor = request->operation == GTY_BROWSE_SELECT ? next :
-        (gty_text_point){termio->selected.selection_anchor_row,termio->selected.selection_anchor_col};
-    if (request->operation == GTY_BROWSE_MOVE) {
-        status = gty_screen_text_move(screen,next,request->motion,request->count,before.cursor.preferred_col,&next);
-    } else if (request->operation == GTY_BROWSE_SEEK) {
-        gty_selection normalized;
-        status = gty_screen_text_select(screen,request->point,request->point,GTY_SELECT_CHARACTER,&normalized);
-        if (status != GTY_OK) return status;
-        next = (gty_text_point){normalized.first_row,normalized.first_col};
-    }
-    if (status != GTY_OK) return status;
-    if (selecting) {
-        gty_selection candidate;
-        status = gty_screen_text_select(screen,anchor,next,unit,&candidate);
-        if (status != GTY_OK) return status;
-        status = gty_termio_browse_admit_selection(screen,&candidate);
-        if (status != GTY_OK) return status;
-        if (request->operation == GTY_BROWSE_MOVE) status = gty_screen_browse_move(screen,request->motion,request->count);
-        else if (request->operation == GTY_BROWSE_SEEK) status = gty_screen_browse_seek(screen,request->point);
-        if (status != GTY_OK) return status;
-        termio->selected.selection = candidate;
-        termio->selected.selection_anchor_row = anchor.row; termio->selected.selection_anchor_col = anchor.col;
-        termio->selected.selection_unit = unit;
-        termio->selected.selection_dragging = termio->selected.selection_moved = false; termio->selected.selection_browsing = true;
-        status = gty_selection_owner_remember(&termio->selected, &termio->terminal.screen);
-        if (status != GTY_OK) return status;
-        (void)gty_screen_set_synchronized_output(screen,false);
-        gty_screen_mark_all_dirty(screen);
-        return gty_termio_browse_state(termio,out);
-    }
-    if (request->operation == GTY_BROWSE_MOVE) status = gty_screen_browse_move(screen,request->motion,request->count);
-    else if (request->operation == GTY_BROWSE_SEEK) status = gty_screen_browse_seek(screen,request->point);
-    if (status != GTY_OK) return status;
-    gty_selection_owner_forget(&termio->selected);
-    return gty_termio_browse_state(termio,out);
 }
 
 gty_status gty_termio_browse(gty_termio *termio, const gty_browse_request *request, gty_browse_state *out) {
@@ -1033,7 +863,7 @@ gty_status gty_termio_browse(gty_termio *termio, const gty_browse_request *reque
     gty_browse_state state;
     EnterCriticalSection(&termio->terminal_lock);
     uint64_t generation = termio->terminal.screen.generation;
-    gty_status status = gty_termio_browse_locked(termio,request,&state);
+    gty_status status = gty_navigation_browse(&termio->selected, &termio->terminal.screen,request,&state);
     bool changed = generation != termio->terminal.screen.generation;
     LeaveCriticalSection(&termio->terminal_lock);
     if (status != GTY_OK) return status;
