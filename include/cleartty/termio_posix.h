@@ -25,9 +25,9 @@ typedef struct gty_posix_termio_tick {
  * options only through return and constructs all parser/queue storage before
  * starting the child. Shared Session options require POSIX launch kind.
  * Transcript, baseline colors, cursor and metrics are installed before exec.
- * This host-driven API has no controller clipboard/notification service:
- * enabled OSC52 or notifications require managed gty_termio_launch. Keyboard
- * extension remains rejected until supported; no silent downgrade. Native PTY launch
+ * This host-driven API has no controller clipboard/notification service or
+ * negotiated keyboard mode snapshot: enabled OSC52, notifications or Kitty
+ * capability require managed gty_termio_launch. No silent downgrade. Native PTY launch
  * coordination still applies. No claim of external media or full Session. */
 gty_status gty_posix_termio_launch(stl_allocator allocator,
     const gty_session_options *options, gty_posix_termio **out);

@@ -187,10 +187,10 @@ static gty_status validate_posix_launch(const gty_session_options *options, bool
     const gty_status status = gty_session_options_validate(options);
     if (status != GTY_OK) return status;
     if (options->launch_kind != GTY_SESSION_LAUNCH_POSIX) return GTY_INVALID_ARGUMENT;
-    /* No successful launch with unimplemented host capabilities. */
-    if (options->keyboard_protocol ||
-        (!managed && (options->clipboard_permissions != 0u || options->notifications.desktop ||
-            options->notifications.command_finished != GTY_NOTIFICATION_NEVER)))
+    /* The host-driven pump does not expose the managed Session services or
+     * negotiated keyboard mode snapshot. Do not advertise those capabilities. */
+    if (!managed && (options->clipboard_permissions != 0u || options->keyboard_protocol ||
+        options->notifications.desktop || options->notifications.command_finished != GTY_NOTIFICATION_NEVER))
         return GTY_INVALID_STATE;
     return GTY_OK;
 }
@@ -240,6 +240,8 @@ static gty_status launch_owner(stl_allocator allocator,
         if (status != GTY_OK) goto cleanup_terminal;
     }
     status = gty_vt_parser_set_reply(&io->terminal.parser, io, reply);
+    if (status == GTY_OK && options->keyboard_protocol)
+        status = gty_vt_parser_enable_keyboard(&io->terminal.parser);
     if (status == GTY_OK)
         status = gty_vt_parser_set_title(&io->terminal.parser, io, title_changed);
     if (status == GTY_OK)

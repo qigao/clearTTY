@@ -69,8 +69,10 @@ gty_status gty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols
  * rejects the other representation. Options/views borrow only through return;
  * empty directory inherits parent, with no parent cwd mutation. The native
  * provider admits only implemented capabilities before child creation. POSIX
- * supports OSC52 through the managed controller port and bounded notification
- * delivery; Kitty input capability still requires explicit host support. Pixel metrics1..4096, cursor_style1..6, shared shape/budget
+ * supports OSC52 through the managed controller port, bounded notification
+ * delivery and opt-in Kitty negotiation. A host must supply the complete
+ * normalized keyboard input contract before opting in on either platform.
+ * Pixel metrics1..4096, cursor_style1..6, shared shape/budget
  * admission precedes output mutation. Admitted failures clear out and retire
  * partial owners. Restore the bounded plain transcript to primary history
  * before child creation, with capacity=max(history_rows,archival rows).
