@@ -157,6 +157,19 @@ int main(int argc, char **argv) {
         return 23;
     }
 
+    if (strcmp(argv[1], "notices") == 0) {
+        uint8_t first[] = "\x1b[2J\x1b[H\x1b]9;first\x07" "NOTICE-READY";
+        if (!transfer(STDOUT_FILENO, first, sizeof(first) - 1u, 1)) return 84;
+        uint8_t input;
+        if (!transfer(STDIN_FILENO, &input, 1u, 0) || input != '!') return 85;
+        uint8_t final[] =
+            "\x1b]777;notify;\xe4\xb8\xad\xf0\x9f\x98\x80;second;body\x07"
+            "\x1b[2;1H\x1b]133;A\x07$ \x1b]133;B\x07" "run\r\n"
+            "\x1b]133;C\x07" "output\x1b]133;D;-7\x07"
+            "\x1b[4;1HNOTICE-DONE";
+        return transfer(STDOUT_FILENO, final, sizeof(final) - 1u, 1) ? 23 : 86;
+    }
+
     if (strcmp(argv[1], "navigation") == 0) {
         uint8_t content[] = "\x1b[2J\x1b[H"
             "\x1b]133;A\x07$ \x1b]133;B\x07one\r\n"

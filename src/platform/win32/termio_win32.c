@@ -7,6 +7,7 @@
 #include "../../term/navigation_owner_internal.h"
 #include "../../term/preedit_owner_internal.h"
 #include "../../term/clipboard_owner_internal.h"
+#include "../../term/notification_owner_internal.h"
 #include "image_media_win32.h"
 #include "../../common/owned_bytes_internal.h"
 
@@ -33,15 +34,10 @@ enum {
     GTY_TERMIO_STOPPED = 3,
     GTY_TERMIO_READ_CAPACITY = 16384,
     GTY_TERMIO_INPUT_CAPACITY = 65536,
-    GTY_TERMIO_RING_COUNT = 3,
-    /* Salts byte ring requires a power-of-two capacity. Fixed2048-byte slots
-     * preserve record boundaries and leave31 usable entries in64KiB. */
-    GTY_TERMIO_NOTIFICATION_SLOT_BYTES = 2048,
-    GTY_TERMIO_NOTIFICATION_BYTES = GTY_NOTIFICATION_QUEUE_SLOTS*GTY_TERMIO_NOTIFICATION_SLOT_BYTES,
+    GTY_TERMIO_RING_COUNT = 2,
     /* The Salts ring reserves one byte to distinguish full from empty. */
     GTY_TERMIO_INPUT_MAX_BYTES = GTY_TERMIO_INPUT_CAPACITY - 1
 };
-_Static_assert(sizeof(gty_notification)<=GTY_TERMIO_NOTIFICATION_SLOT_BYTES,"Notification record fits one fixed ring slot");
 struct gty_termio {
     stl_allocator allocator; /* Immutable through reader/writer join and final free. */
     gty_pty *pty;
@@ -56,9 +52,7 @@ struct gty_termio {
     HANDLE input_event;
     ring_spsc_t *input_ring;
     ring_spsc_t *reply_ring;
-    ring_spsc_t *notification_ring;
-    uint8_t *notification_storage; /* One selected-allocator block; enabled policy only. */
-    bool notification_ready;
+    gty_notification_owner notices; /* terminal_lock; enabled policy only. */
     gty_clipboard_owner clipboard; /* terminal_lock; includes controller borrow. */
     vec_alloc_t *ring_controls; /* Frozen after both aligned elements initialize. */
     uint8_t input_storage[GTY_TERMIO_INPUT_CAPACITY];
@@ -113,39 +107,13 @@ static gty_status gty_termio_clipboard(void *context, const gty_osc52_request *r
     return SetEvent(io->damage_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
 
-/* Before child/reader creation, without terminal_lock. No per-message allocation. */
-static gty_status gty_termio_notification_initialize(gty_termio *io) {
-    if (io->notification_ready || io->notification_storage!=NULL || io->notification_ring==NULL) return GTY_INVALID_STATE;
-    void *storage=NULL; size_t extent;
-    gty_status status=gty_array_allocate(io->allocator,GTY_TERMIO_NOTIFICATION_BYTES,1u,&storage,&extent);
-    if (status!=GTY_OK) return status;
-    if (!ring_spsc_init(io->notification_ring,storage,extent)) {
-        io->allocator.deallocate(io->allocator.context,storage,extent); return GTY_DEPENDENCY_ERROR;
-    }
-    io->notification_storage=storage; io->notification_ready=true; return GTY_OK;
-}
-/* Reader under terminal_lock. Claim/copy/commit only, no allocation/native GUI. */
+/* Reader under terminal_lock. Copy one admitted value and publish the
+ * native wake; no allocation or native notification UI runs here. */
 static gty_status gty_termio_notification_enqueue(void *context,const gty_notification *value) {
-    gty_termio *io=context;
-    if (!gty_notification_valid(value)) return GTY_INVALID_DATA;
-    if (!io->notification_ready) return GTY_INVALID_STATE;
-    uint8_t *slot=ring_spsc_write_acquire(io->notification_ring,GTY_TERMIO_NOTIFICATION_SLOT_BYTES);
-    if (slot==NULL) return GTY_CAPACITY_EXCEEDED;
-    memcpy(slot,value,sizeof(*value)); ring_spsc_write_release(io->notification_ring,GTY_TERMIO_NOTIFICATION_SLOT_BYTES);
-    return SetEvent(io->damage_event)?GTY_OK:GTY_DEPENDENCY_ERROR;
-}
-static bool gty_termio_notification_take(gty_termio *io,gty_notification *out) {
-    if (!io->notification_ready) return false; /* Disabled channel is empty. */
-    size_t available=0u; uint8_t *slot=ring_spsc_read_acquire(io->notification_ring,&available);
-    if (slot==NULL || available==0u) return false;
-    if (available<GTY_TERMIO_NOTIFICATION_SLOT_BYTES) abort();
-    memcpy(out,slot,sizeof(*out)); ring_spsc_read_release(io->notification_ring,GTY_TERMIO_NOTIFICATION_SLOT_BYTES); return true;
-}
-static void gty_termio_notification_discard(gty_termio *io) {
-    /* Producer joined, no slot borrow retained; fixed records own no pointers. */
-    if (io->notification_storage!=NULL)
-        io->allocator.deallocate(io->allocator.context,io->notification_storage,GTY_TERMIO_NOTIFICATION_BYTES);
-    io->notification_storage=NULL; io->notification_ready=false;
+    gty_termio *io = context;
+    const gty_status status = gty_notification_owner_enqueue(&io->notices, value);
+    if (status != GTY_OK) return status;
+    return SetEvent(io->damage_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
 
 static gty_status gty_termio_send(gty_termio *termio, const uint8_t *bytes,
@@ -308,9 +276,7 @@ static gty_status gty_termio_construct(stl_allocator allocator, uint16_t cols, u
     if (ring_status != STL_OK) { status = gty_allocation_status(ring_status); goto cleanup_event; }
     termio->input_ring = vec_alloc_at(termio->ring_controls, 0u);
     termio->reply_ring = vec_alloc_at(termio->ring_controls, 1u);
-    termio->notification_ring = vec_alloc_at(termio->ring_controls, 2u);
     if (termio->input_ring == NULL || termio->reply_ring == NULL) { status = GTY_INVALID_DATA; goto cleanup_event; }
-    if (termio->notification_ring == NULL) { status=GTY_INVALID_DATA; goto cleanup_event; }
     termio->damage_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     termio->input_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (termio->damage_event == NULL || termio->input_event == NULL) {
@@ -324,7 +290,8 @@ static gty_status gty_termio_construct(stl_allocator allocator, uint16_t cols, u
         goto cleanup_event;
     }
     if (notifications.desktop || notifications.command_finished!=GTY_NOTIFICATION_NEVER) {
-        status=gty_termio_notification_initialize(termio); if (status!=GTY_OK) goto cleanup_event;
+        status = gty_notification_owner_init(&termio->notices, allocator);
+        if (status != GTY_OK) goto cleanup_event;
     }
     const gty_pty_launch_options launch = {cols, rows, command_line, directory};
     status = gty_pty_launch(allocator, &launch, &termio->pty);
@@ -364,7 +331,7 @@ static gty_status gty_termio_construct(stl_allocator allocator, uint16_t cols, u
     return GTY_OK;
 
 cleanup_event:
-    gty_termio_notification_discard(termio);
+    gty_notification_owner_discard(&termio->notices, termio->allocator);
     gty_clipboard_owner_discard(&termio->clipboard, termio->allocator);
     vec_alloc_destroy(termio->ring_controls);
     if (termio->input_event != NULL) gty_termio_release_handle(termio->input_event);
@@ -504,14 +471,7 @@ gty_status gty_termio_notification(gty_termio *io,gty_notification *out) {
     EnterCriticalSection(&io->terminal_lock);
     gty_status status=io->reader_status;
     if (status==GTY_CLOSED) status=GTY_OK;
-    if (status==GTY_OK) {
-        gty_notification value;
-        if (!gty_termio_notification_take(io,&value)) status=GTY_TIMEOUT;
-        else {
-            if (!gty_notification_valid(&value)) status=GTY_INVALID_DATA;
-            else *out=value;
-        }
-    }
+    if (status == GTY_OK) status = gty_notification_owner_take(&io->notices, out);
     LeaveCriticalSection(&io->terminal_lock); return status;
 }
 
@@ -1037,7 +997,7 @@ void gty_termio_destroy(gty_termio *termio) {
     /* A failed join cannot authorize freeing storage still borrowed by IO. */
     if (gty_termio_stop(termio) != GTY_OK) abort();
     gty_clipboard_owner_discard(&termio->clipboard, termio->allocator);
-    gty_termio_notification_discard(termio);
+    gty_notification_owner_discard(&termio->notices, termio->allocator);
     gty_pty_destroy(termio->pty);
     gty_terminal_destroy(&termio->terminal);
     gty_preedit_destroy(termio->preedit);

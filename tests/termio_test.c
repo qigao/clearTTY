@@ -548,17 +548,16 @@ suite("native selected terminal storage") {
         check_equal(memory.used, retained); check_equal(memory.calls, calls+failure);
     }
     }
-    it("publishes three aligned stable ring controls until both actual IO workers join") {
+    it("publishes two aligned stable byte ring controls until both actual IO workers join") {
         check_equal(gty_termio_create_with_history(allocation_probe_allocator(&memory), 80u, 24u,
             vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\""), 4u, &io), GTY_OK);
         ring_spsc_t *input = io->input_ring, *reply = io->reply_ring;
         check_equal((uintptr_t)input % _Alignof(ring_spsc_t), (uintptr_t)0u);
         check_equal((uintptr_t)reply % _Alignof(ring_spsc_t), (uintptr_t)0u);
         check_true(_Alignof(ring_spsc_t) >= 64u);
-        check_equal(vec_size(vec_alloc_view(io->ring_controls)), (size_t)3u);
+        check_equal(vec_size(vec_alloc_view(io->ring_controls)), (size_t)2u);
         check_true(vec_alloc_at(io->ring_controls, 0u) == input); check_true(vec_alloc_at(io->ring_controls, 1u) == reply);
-        check_true(vec_alloc_at(io->ring_controls,2u)==io->notification_ring);
-        check_null(vec_alloc_at(io->ring_controls,3u));
+        check_null(vec_alloc_at(io->ring_controls,2u));
         check_true(input->data == io->input_storage); check_true(reply->data == io->reply_storage);
         check_equal(gty_termio_resize(io, 81u, 25u), GTY_OK);
         check_equal(gty_termio_enqueue_input(io, (const uint8_t *)"n", 1u), GTY_OK);

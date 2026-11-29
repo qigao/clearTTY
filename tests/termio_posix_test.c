@@ -641,8 +641,10 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_STATE);
         options.keyboard_protocol = false;
         options.notifications.desktop = true;
-        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_STATE);
-        options.notifications.desktop = false;
+        check_equal(gty_posix_termio_launch(selected, &options, &io), GTY_INVALID_STATE);
+        options.notifications.command_finished = (gty_notification_mode)99;
+        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
+        options.notifications = (gty_notification_policy){0};
         options.launch_kind = GTY_SESSION_LAUNCH_WIN32;
         options.posix = (gty_session_posix_launch){0};
         options.command_line = vstr_from_cstr("cmd.exe");
@@ -1417,6 +1419,51 @@ suite("native POSIX Session provider without a graphics host") {
         /* Fixture teardown ends all borrows, joins/retires and checks the
          * selected allocator, including the still-pending query on failure. */
     }
+    }
+
+
+    it("delivers real OSC desktop and command notices in FIFO order through normal EOF") {
+        char *argv[] = {"cleartty-posix-child", "notices", "/", NULL};
+        char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
+        const gty_session_options options = {
+            .cols=80u,.rows=24u,.history_rows=32u,.cell_width=8u,.cell_height=16u,
+            .directory=vstr_from_cstr("/"),.cursor_style=GTY_CURSOR_DEFAULT_STYLE,
+            .colors=gty_terminal_colors_defaults(),.launch_kind=GTY_SESSION_LAUNCH_POSIX,
+            .posix={CLEARTTY_POSIX_PTY_CHILD,argv,envp},
+            .notifications={.desktop=true,.command_finished=GTY_NOTIFICATION_UNFOCUSED}
+        };
+        check_equal(gty_session_create(allocator,registry,&session_group,&thread_group,
+            backend,&options,&session),GTY_OK);
+        gty_termio *borrowed = gty_session_io(session);
+        check_equal(gty_render_state_init(allocator,&state,24u,80u),GTY_OK);
+        check_equal(worker_until_text(borrowed,&state,0u,"NOTICE-READY"),GTY_OK);
+        gty_notification value;
+        check_equal(gty_session_notification(session,&value),GTY_OK);
+        check_equal(value.kind,GTY_NOTIFICATION_DESKTOP);
+        check_equal(value.body,"first");
+        check_false(value.unfocused_only);
+        check_equal(gty_session_notification(session,&value),GTY_TIMEOUT);
+        check_equal(value.body,"first");
+        check_equal(gty_session_enqueue_input(session,vstr_from_cstr("!")),GTY_OK);
+        gty_status execution;
+        uint32_t code;
+        check_equal(gty_posix_termio_worker_join(borrowed,&execution),GTY_OK);
+        check_equal(execution,GTY_OK);
+        check_equal(gty_posix_termio_worker_wait_exit(borrowed,&code),GTY_OK);
+        check_equal(code,23u);
+        check_equal(gty_session_notification(session,&value),GTY_OK);
+        check_equal(value.kind,GTY_NOTIFICATION_DESKTOP);
+        check_equal(value.title,"\xe4\xb8\xad\xf0\x9f\x98\x80");
+        check_equal(value.body,"second;body");
+        check_equal(gty_session_notification(session,&value),GTY_OK);
+        check_equal(value.kind,GTY_NOTIFICATION_COMMAND);
+        check_true(value.unfocused_only); check_true(value.exit_known);
+        check_equal(value.exit_status,INT64_C(-7));
+        check_equal(gty_session_notification(session,&value),GTY_TIMEOUT);
+        check_equal(value.exit_status,INT64_C(-7));
+        size_t copied;
+        check_equal(gty_termio_sync_render_state(borrowed,&state,&copied),GTY_OK);
+        check_true(matches(&state,3u,"NOTICE-DONE"));
     }
 
 }
