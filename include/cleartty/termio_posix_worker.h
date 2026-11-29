@@ -16,7 +16,7 @@ typedef struct gty_termio gty_posix_termio_worker;
  * Launch publishes only after thread creation; failure retires unpublished
  * resources. A successful launch is not a child-ready or first-frame ACK. */
 gty_status gty_posix_termio_worker_launch(stl_allocator allocator,
-    const gty_posix_termio_options *options, gty_posix_termio_worker **out);
+    const gty_session_options *options, gty_posix_termio_worker **out);
 gty_status gty_posix_termio_worker_enqueue_input(gty_posix_termio_worker *worker,
     const uint8_t *bytes, size_t length);
 
