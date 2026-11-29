@@ -1,4 +1,4 @@
-#include <cleartty/termio_posix.h>
+#include <cleartty/termio_posix_worker.h>
 #include <tinytest.h>
 #include <string.h>
 #include <stdio.h>
@@ -19,6 +19,17 @@ static gty_status launch_with(stl_allocator allocator, char *mode, gty_posix_ter
 
 static gty_status launch(char *mode, gty_posix_termio **out) {
     return launch_with(gty_heap_allocator(), mode, out);
+}
+
+static gty_status launch_worker(stl_allocator allocator, char *mode,
+    gty_posix_termio_worker **out) {
+    char *argv[] = {"cleartty-posix-child", mode, "/", NULL};
+    char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
+    const gty_posix_termio_options options = {
+        .process = {80u, 24u, CLEARTTY_POSIX_PTY_CHILD, argv, envp, "/"},
+        .history_rows = 32u, .cell_width = 8u, .cell_height = 16u
+    };
+    return gty_posix_termio_worker_launch(allocator, &options, out);
 }
 
 static bool matches(const gty_render_state *state, uint32_t row, const char *text) {
@@ -43,6 +54,28 @@ static gty_status until_text(gty_posix_termio *io, gty_render_state *state,
         if (tick.eof) return GTY_CLOSED;
     }
     return GTY_TIMEOUT;
+}
+
+/* Observe retained output through actual owner requests and activity events.
+ * No sleep, repeated timed poll, or direct parser/PTY borrow. The CTest
+ * deadline bounds a broken native notification or child protocol. */
+static gty_status worker_until_text(gty_posix_termio_worker *worker,
+    gty_render_state *state, uint32_t row, const char *expected) {
+    uint64_t sequence = 0u;
+    for (;;) {
+        size_t copied;
+        gty_status status = gty_posix_termio_worker_sync(worker, state, &copied);
+        if (status != GTY_OK) return status;
+        if (matches(state, row, expected)) return GTY_OK;
+        gty_render_state_mark_clean(state);
+        status = gty_posix_termio_worker_wait_activity(worker, sequence, &sequence);
+        if (status == GTY_CLOSED) {
+            /* A final activity can race with the snapshot preceding the wait. */
+            status = gty_posix_termio_worker_sync(worker, state, &copied);
+            return status == GTY_OK && !matches(state, row, expected) ? GTY_CLOSED : status;
+        }
+        if (status != GTY_OK) return status;
+    }
 }
 
 /* Controller only publishes. All pump, stop and exit observation during
@@ -80,11 +113,13 @@ static int drive_control_owner(void *context) {
 
 suite("actual POSIX child through shared terminal owner") {
     static gty_posix_termio *io;
+    static gty_posix_termio_worker *managed;
     static gty_render_state state;
     static bool trace_retirement;
     static allocation_probe allocation;
     before_each() {
         io = NULL;
+        managed = NULL;
         state = (gty_render_state){0};
         trace_retirement = false;
         allocation = (allocation_probe){.limit = SIZE_MAX, .failure = STL_OUT_OF_MEMORY};
@@ -95,6 +130,8 @@ suite("actual POSIX child through shared terminal owner") {
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy begin\n");
         gty_posix_termio_destroy(io);
         io = NULL;
+        gty_posix_termio_worker_destroy(managed);
+        managed = NULL;
         check_equal(allocation.used, (size_t)0u);
         check_equal(allocation.live, (size_t)0u);
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy complete\n");
@@ -319,6 +356,108 @@ suite("actual POSIX child through shared terminal owner") {
         const uint8_t byte = 'x';
         check_equal(gty_posix_termio_enqueue_input(io, &byte, 1u), GTY_OK);
         check_equal(gty_posix_termio_stop(io), GTY_OK);
+    }
+
+    it("managed worker handles real VT reply, synchronous snapshots and resize, then joins natural EOF") {
+        check_equal(launch_worker(allocation_probe_allocator(&allocation), "terminal", &managed), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(worker_until_text(managed, &state, 1u, "READY"), GTY_OK);
+        check_true(matches(&state, 0u, "A"));
+        check_equal(gty_render_state_cell(&state, 0u, 0u)->foreground, UINT32_C(0x0a141eff));
+        gty_status execution = GTY_IO_ERROR;
+        check_equal(gty_posix_termio_worker_poll(managed, &execution), GTY_TIMEOUT);
+        check_equal(execution, GTY_IO_ERROR);
+        uint32_t code = 99u;
+        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_INVALID_STATE);
+        check_equal(code, 99u);
+        uint64_t sequence = 99u;
+        check_equal(gty_posix_termio_worker_wait_activity(managed, UINT64_MAX, &sequence), GTY_INVALID_ARGUMENT);
+        check_equal(sequence, UINT64_C(99));
+        check_equal(gty_posix_termio_worker_resize(managed, 80u, 24u), GTY_OK);
+        check_equal(gty_posix_termio_worker_resize(managed, 101u, 37u), GTY_OK);
+        gty_render_state_destroy(&state);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 37u, 101u), GTY_OK);
+        size_t copied;
+        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_true(matches(&state, 0u, "A"));
+        check_true(matches(&state, 1u, "READY"));
+        const uint8_t input[] = "xyz";
+        check_equal(gty_posix_termio_worker_enqueue_input(managed, input, sizeof(input) - 1u), GTY_OK);
+        check_equal(worker_until_text(managed, &state, 0u, "ALT"), GTY_OK);
+        const uint8_t finish = '!';
+        check_equal(gty_posix_termio_worker_enqueue_input(managed, &finish, 1u), GTY_OK);
+        check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
+        check_equal(execution, GTY_OK);
+        check_equal(gty_posix_termio_worker_poll(managed, &execution), GTY_OK);
+        check_equal(execution, GTY_OK);
+        check_equal(gty_posix_termio_worker_wait_exit(managed, &code), GTY_OK);
+        check_equal(code, 23u);
+        check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
+        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_true(matches(&state, 0u, "A"));
+        check_true(matches(&state, 1u, "READY"));
+        check_true(matches(&state, 2u, "DONE"));
+        check_equal(gty_posix_termio_worker_resize(managed, 80u, 24u), GTY_CLOSED);
+        check_equal(gty_posix_termio_worker_enqueue_input(managed, &finish, 1u), GTY_CLOSED);
+        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_OK);
+        check_equal(code, 23u);
+    }
+
+    it("managed stop wakes and joins a real held child without discarding the final Screen") {
+        check_equal(launch_worker(allocation_probe_allocator(&allocation), "hold", &managed), GTY_OK);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        check_equal(worker_until_text(managed, &state, 0u, "PTY-READY"), GTY_OK);
+        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        gty_status execution = GTY_IO_ERROR;
+        check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
+        check_equal(execution, GTY_OK);
+        uint32_t code = 0u;
+        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_OK);
+        check_equal(code, 128u + (uint32_t)SIGKILL);
+        size_t copied;
+        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_true(matches(&state, 0u, "PTY-READY"));
+        uint64_t sequence = 0u;
+        check_equal(gty_posix_termio_worker_wait_activity(managed, 0u, &sequence), GTY_OK);
+        check_greater(sequence, UINT64_C(0));
+        uint64_t unchanged = 99u;
+        check_equal(gty_posix_termio_worker_wait_activity(managed, sequence, &unchanged), GTY_CLOSED);
+        check_equal(unchanged, UINT64_C(99));
+    }
+
+    it("managed execution failure is independent of successful child retirement and join") {
+        check_equal(launch_worker(allocation_probe_allocator(&allocation), "invalid-vt-hold", &managed), GTY_OK);
+        gty_status execution = GTY_OK;
+        check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
+        check_equal(execution, GTY_INVALID_DATA);
+        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
+        size_t copied = 99u;
+        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_INVALID_DATA);
+        check_equal(copied, (size_t)99u);
+        uint64_t sequence = 99u;
+        check_equal(gty_posix_termio_worker_wait_activity(managed, 0u, &sequence), GTY_INVALID_DATA);
+        check_equal(sequence, UINT64_C(99));
+        const uint8_t byte = 'x';
+        check_equal(gty_posix_termio_worker_enqueue_input(managed, &byte, 1u), GTY_INVALID_DATA);
+        check_equal(gty_posix_termio_worker_resize(managed, 101u, 37u), GTY_INVALID_DATA);
+        uint32_t code = 99u;
+        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_TIMEOUT);
+        check_equal(code, 99u);
+        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        check_equal(gty_posix_termio_worker_poll_exit(managed, &code), GTY_OK);
+        check_equal(code, 128u + (uint32_t)SIGKILL);
+        check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
+        check_equal(execution, GTY_INVALID_DATA);
+    }
+
+    it("managed launch refuses selected allocator failure before publishing a worker") {
+        allocation.fail_at = 1u;
+        check_equal(launch_worker(allocation_probe_allocator(&allocation), "hold", &managed), GTY_OUT_OF_MEMORY);
+        check_null(managed);
+        check_equal(allocation.calls, (size_t)1u);
+        check_equal(allocation.used, (size_t)0u);
     }
 
     for (unsigned live = 1u; live <= 2u; ++live) {
