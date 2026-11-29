@@ -1,6 +1,7 @@
 #include <cleartty/render_source_posix.h>
+#include <cleartty/termio.h>
 #include <cleartty/terminal.h>
-#include "../../common/allocation_internal.h"
+#include "../../common/owned_bytes_internal.h"
 #include "posix_io_internal.h"
 
 #include <cstl/vec_alloc.h>
@@ -18,6 +19,9 @@ typedef enum resize_phase {
 struct gty_posix_termio {
     stl_allocator allocator;
     gty_terminal terminal;
+    char title[GTY_VT_MAX_TITLE_BYTES + 1u];
+    size_t title_length;
+    uint64_t title_generation;
     gty_posix_pty *pty;
     vec_alloc_t *ring_controls;
     ring_spsc_t *input, *replies;
@@ -88,6 +92,20 @@ static gty_status reply(void *context, const uint8_t *bytes, size_t length) {
     return enqueue(io->replies, bytes, length);
 }
 
+/* Same copied title contract as the Windows reader; no retained parser view. */
+static gty_status title_changed(void *context, const uint8_t *bytes, size_t length) {
+    gty_posix_termio *io = context;
+    if (length > GTY_VT_MAX_TITLE_BYTES) return GTY_INVALID_DATA;
+    if (io->title_generation != 0u && io->title_length == length &&
+        memcmp(io->title, bytes, length) == 0) return GTY_OK;
+    if (io->title_generation == UINT64_MAX) return GTY_CAPACITY_EXCEEDED;
+    memcpy(io->title, bytes, length);
+    io->title[length] = '\0';
+    io->title_length = length;
+    ++io->title_generation;
+    return GTY_OK;
+}
+
 static gty_status advance(gty_posix_termio *io, uint32_t *out_delay) {
     uint64_t ms;
     const gty_status status = clock_ms(&ms);
@@ -143,13 +161,22 @@ static gty_status service_control(gty_posix_termio *io, bool *serviced, bool *re
     }
 }
 
+static gty_status validate_posix_launch(const gty_session_options *options) {
+    const gty_status status = gty_session_options_validate(options);
+    if (status != GTY_OK) return status;
+    if (options->launch_kind != GTY_SESSION_LAUNCH_POSIX) return GTY_INVALID_ARGUMENT;
+    /* No successful launch with unimplemented host capabilities. */
+    if (options->clipboard_permissions != 0u || options->keyboard_protocol ||
+        options->notifications.desktop || options->notifications.command_finished != GTY_NOTIFICATION_NEVER)
+        return GTY_INVALID_STATE;
+    return GTY_OK;
+}
+
 gty_status gty_posix_termio_launch(stl_allocator allocator,
-    const gty_posix_termio_options *options, gty_posix_termio **out) {
-    if (!gty_allocator_valid(allocator) || options == NULL || out == NULL ||
-        options->cell_width == 0u || options->cell_width > 4096u ||
-        options->cell_height == 0u || options->cell_height > 4096u ||
-        options->process.rows == 0u || options->process.cols == 0u)
-        return GTY_INVALID_ARGUMENT;
+    const gty_session_options *options, gty_posix_termio **out) {
+    if (!gty_allocator_valid(allocator) || out == NULL) return GTY_INVALID_ARGUMENT;
+    const gty_status admission = validate_posix_launch(options);
+    if (admission != GTY_OK) return admission;
     *out = NULL;
     void *storage = NULL;
     size_t bytes;
@@ -163,9 +190,11 @@ gty_status gty_posix_termio_launch(stl_allocator allocator,
         allocator.deallocate(allocator.context, storage, bytes);
         return lock_status == thrd_nomem ? GTY_OUT_OF_MEMORY : GTY_DEPENDENCY_ERROR;
     }
-    status = gty_terminal_init_with_history(allocator, &io->terminal,
-        options->process.rows, options->process.cols, options->history_rows);
+    status = gty_terminal_init_transcript(allocator, &io->terminal,
+        options->rows, options->cols, options->history_rows, options->transcript, options->colors);
     if (status != GTY_OK) goto cleanup;
+    io->terminal.screen.initial_cursor_style = options->cursor_style;
+    io->terminal.screen.cursor_style = options->cursor_style;
     io->terminal.screen.cell_width = options->cell_width;
     io->terminal.screen.cell_height = options->cell_height;
     stl_status ring_status = vec_alloc_new_bytes(sizeof(ring_spsc_t), _Alignof(ring_spsc_t),
@@ -183,7 +212,23 @@ gty_status gty_posix_termio_launch(stl_allocator allocator,
         goto cleanup_terminal;
     }
     status = gty_vt_parser_set_reply(&io->terminal.parser, io, reply);
-    if (status == GTY_OK) status = gty_posix_pty_launch(allocator, &options->process, &io->pty);
+    if (status == GTY_OK)
+        status = gty_vt_parser_set_title(&io->terminal.parser, io, title_changed);
+    if (status != GTY_OK) goto cleanup_terminal;
+    /* A Session directory is a bounded view, not necessarily a C string.
+     * Copy once into the selected allocator before native launch. */
+    gty_owned_bytes directory = {0};
+    if (options->directory.len != 0u)
+        status = gty_owned_bytes_copy(allocator, options->directory,
+            GTY_SESSION_MAX_DIRECTORY_BYTES, &directory);
+    if (status == GTY_OK) {
+        const gty_posix_pty_options process = {
+            options->cols, options->rows, options->posix.executable,
+            options->posix.argv, options->posix.envp, directory.bytes.data
+        };
+        status = gty_posix_pty_launch(allocator, &process, &io->pty);
+    }
+    gty_owned_bytes_destroy(&directory);
     if (status != GTY_OK) goto cleanup_terminal;
     *out = io;
     return GTY_OK;
@@ -618,9 +663,10 @@ static gty_status thread_error(int status) {
 }
 
 gty_status gty_posix_termio_worker_launch(stl_allocator allocator,
-    const gty_posix_termio_options *options, gty_posix_termio_worker **out) {
-    if (!gty_allocator_valid(allocator) || options == NULL || out == NULL)
-        return GTY_INVALID_ARGUMENT;
+    const gty_session_options *options, gty_posix_termio_worker **out) {
+    if (!gty_allocator_valid(allocator) || out == NULL) return GTY_INVALID_ARGUMENT;
+    const gty_status admission = validate_posix_launch(options);
+    if (admission != GTY_OK) return admission;
     *out = NULL;
     void *storage = NULL;
     size_t bytes;
