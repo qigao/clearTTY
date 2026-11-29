@@ -72,9 +72,15 @@ int main(int argc, char **argv) {
         if (!transfer(STDOUT_FILENO, final, sizeof(final) - 1u, 1)) return 52;
         return 23;
     }
-    if (strcmp(argv[1], "invalid-vt") == 0) {
+    if (strcmp(argv[1], "invalid-vt") == 0 ||
+        strcmp(argv[1], "invalid-vt-hold") == 0) {
         uint8_t bad[] = {0xc3u, 0x28u};
-        return transfer(STDOUT_FILENO, bad, sizeof(bad), 1) ? 24 : 53;
+        if (!transfer(STDOUT_FILENO, bad, sizeof(bad), 1)) return 53;
+        if (strcmp(argv[1], "invalid-vt-hold") == 0) {
+            uint8_t byte;
+            return transfer(STDIN_FILENO, &byte, 1u, 0) ? 55 : 56;
+        }
+        return 24;
     }
 
     if (strcmp(argv[1], "exit-unreaped") == 0) {
