@@ -8,7 +8,7 @@ install(FILES "${cleartty_conpty_host}" "${cleartty_conpty_dll}" DESTINATION bin
 # Terminal transport owns the native child, byte I/O and local image source.
 # It does not depend on the private WGL renderer or on a GUI/window library.
 add_library(cleartty_transport STATIC
-  pty_win32.c termio_win32.c image_media_win32.c session_native.c)
+  pty_win32.c termio_win32.c image_media_win32.c ../session_native.c)
 add_library(ClearTTY::Transport ALIAS cleartty_transport)
 target_include_directories(cleartty_transport PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>

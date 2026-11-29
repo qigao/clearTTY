@@ -1,5 +1,6 @@
 #include <cleartty/render_source_posix.h>
 #include <cleartty/termio.h>
+#include <cleartty/session_native.h>
 #include <tinytest.h>
 #include <string.h>
 #include <stdio.h>
@@ -29,7 +30,7 @@ static gty_status launch(char *mode, gty_posix_termio **out) {
 }
 
 static gty_status launch_worker(stl_allocator allocator, char *mode,
-    gty_posix_termio_worker **out) {
+    gty_termio **out) {
     char *argv[] = {"cleartty-posix-child", mode, "/", NULL};
     char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
     const gty_session_options options = {
@@ -38,7 +39,7 @@ static gty_status launch_worker(stl_allocator allocator, char *mode,
         .colors = gty_terminal_colors_defaults(), .launch_kind = GTY_SESSION_LAUNCH_POSIX,
         .posix = {CLEARTTY_POSIX_PTY_CHILD, argv, envp}
     };
-    return gty_posix_termio_worker_launch(allocator, &options, out);
+    return gty_termio_launch(allocator, &options, out);
 }
 
 static bool matches(const gty_render_state *state, uint32_t row, const char *text) {
@@ -68,19 +69,19 @@ static gty_status until_text(gty_posix_termio *io, gty_render_state *state,
 /* Observe retained output through actual owner requests and activity events.
  * No sleep, repeated timed poll, or direct parser/PTY borrow. The CTest
  * deadline bounds a broken native notification or child protocol. */
-static gty_status worker_until_text(gty_posix_termio_worker *worker,
+static gty_status worker_until_text(gty_termio *worker,
     gty_render_state *state, uint32_t row, const char *expected) {
     uint64_t sequence = 0u;
     for (;;) {
         size_t copied;
-        gty_status status = gty_posix_termio_worker_sync(worker, state, &copied);
+        gty_status status = gty_termio_sync_render_state(worker, state, &copied);
         if (status != GTY_OK) return status;
         if (matches(state, row, expected)) return GTY_OK;
         gty_render_state_mark_clean(state);
         status = gty_posix_termio_worker_wait_activity(worker, sequence, &sequence);
         if (status == GTY_CLOSED) {
             /* A final activity can race with the snapshot preceding the wait. */
-            status = gty_posix_termio_worker_sync(worker, state, &copied);
+            status = gty_termio_sync_render_state(worker, state, &copied);
             return status == GTY_OK && !matches(state, row, expected) ? GTY_CLOSED : status;
         }
         if (status != GTY_OK) return status;
@@ -122,7 +123,7 @@ static int drive_control_owner(void *context) {
 
 suite("actual POSIX child through shared terminal owner") {
     static gty_posix_termio *io;
-    static gty_posix_termio_worker *managed, *other;
+    static gty_termio *managed, *other;
     static gty_render_state state, other_state;
     static gty_render_scene scene;
     static gty_owned_bytes archive;
@@ -156,9 +157,9 @@ suite("actual POSIX child through shared terminal owner") {
         if (trace_retirement) fprintf(stderr, "TermIO malformed-VT: owner destroy begin\n");
         gty_posix_termio_destroy(io);
         io = NULL;
-        gty_posix_termio_worker_destroy(managed);
+        gty_termio_destroy(managed);
         managed = NULL;
-        gty_posix_termio_worker_destroy(other);
+        gty_termio_destroy(other);
         other = NULL;
         check_equal(allocation.used, (size_t)0u);
         check_equal(allocation.live, (size_t)0u);
@@ -401,7 +402,7 @@ suite("actual POSIX child through shared terminal owner") {
         options.colors.foreground = UINT32_C(0x102030ff);
         options.colors.background = UINT32_C(0x223344ff);
         check_equal(gty_session_options_validate(&options), GTY_OK);
-        check_equal(gty_posix_termio_worker_launch(gty_heap_allocator(), &options, &managed), GTY_OK);
+        check_equal(gty_termio_launch(gty_heap_allocator(), &options, &managed), GTY_OK);
         check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
         check_equal(worker_until_text(managed, &state, 0u, "SESSION-READY"), GTY_OK);
         check_equal(gty_render_state_cell(&state, 0u, 0u)->foreground, UINT32_C(0x102030ff));
@@ -450,7 +451,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_termio_cursor(managed, &row, &col), GTY_OK);
         check_equal(row, 0u); check_equal(col, 13u);
         size_t preedit_rows;
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &preedit_rows), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &preedit_rows), GTY_OK);
         check_true(state.has_preedit);
         check_equal(state.cursor_col, 14u);
         check_equal(gty_render_state_cell(&state, 0u, 13u)->codepoint, (uint32_t)'a');
@@ -463,16 +464,16 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_termio_copy_text(managed, viewport, sizeof(viewport), &length), GTY_OK);
         check_true(strstr(viewport, "SESSION-READYab") == NULL);
         check_equal(gty_termio_scroll_view(managed, 1), GTY_OK);
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &preedit_rows), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &preedit_rows), GTY_OK);
         check_false(state.has_preedit); check_true(matches(&state, 0u, "ARCHIVE"));
         check_equal(gty_termio_scroll_view(managed, INT64_MIN), GTY_OK);
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &preedit_rows), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &preedit_rows), GTY_OK);
         check_true(state.has_preedit);
         check_equal(gty_posix_termio_worker_wait_notification(managed, 0u, &before), GTY_OK);
         check_equal(gty_termio_preedit(managed, (vstr){0}, NULL, 0u, 0u), GTY_OK);
         check_equal(gty_posix_termio_worker_wait_notification(managed, 0u, &after), GTY_OK);
         check_greater(after.sequence, before.sequence);
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &preedit_rows), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &preedit_rows), GTY_OK);
         check_false(state.has_preedit);
         check_equal(gty_render_state_cell(&state, 0u, 13u)->codepoint, (uint32_t)' ');
         check_equal(state.cursor_col, 13u);
@@ -523,7 +524,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_termio_copy_for_clipboard(managed, selection_text, sizeof(selection_text), &length), GTY_OK);
         check_equal(selection_text, "LINK");
         size_t copied;
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_OK);
         check_equal(gty_render_state_cell(&state, 3u, 0u)->foreground, options.colors.selection_foreground);
         check_equal(gty_render_state_cell(&state, 3u, 3u)->background, options.colors.selection_background);
         check_equal(gty_render_state_cell(&state, 3u, 4u)->background, options.colors.background);
@@ -536,7 +537,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_false(current);
         check_equal(gty_termio_history_info(managed, &history), GTY_OK);
         check_equal(history.view_offset, 1u);
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_OK);
         check_true(matches(&state, 0u, "ARCHIVE"));
         check_equal(gty_render_state_cell(&state, 4u, 0u)->background, options.colors.selection_background);
         check_equal(gty_termio_scroll_view(managed, INT64_MIN), GTY_OK);
@@ -544,7 +545,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(history.view_offset, 0u);
         bool cleared;
         check_equal(gty_termio_selection_clear(managed, &cleared), GTY_OK); check_true(cleared);
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_OK);
         check_equal(gty_render_state_cell(&state, 3u, 0u)->foreground, options.colors.foreground);
         check_equal(gty_render_state_cell(&state, 3u, 0u)->background, options.colors.background);
         check_equal(gty_termio_selection_begin(managed, 3u, 3u), GTY_OK);
@@ -602,10 +603,10 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_termio_preedit(managed, vstr_from_cstr("ab"), attributes, 2u, 1u), GTY_OK);
         check_equal(gty_posix_termio_worker_wait_notification(managed, 0u, &after), GTY_OK);
         check_true(after.finished); check_greater(after.sequence, before.sequence);
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &preedit_rows), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &preedit_rows), GTY_OK);
         check_true(state.has_preedit);
         check_equal(gty_termio_preedit(managed, (vstr){0}, NULL, 0u, 0u), GTY_OK);
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &preedit_rows), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &preedit_rows), GTY_OK);
         check_false(state.has_preedit);
     }
 
@@ -620,31 +621,31 @@ suite("actual POSIX child through shared terminal owner") {
         stl_allocator selected = allocation_probe_allocator(&allocation);
         check_equal(gty_session_options_validate(&options), GTY_OK);
         options.command_line = vstr_from_cstr("cmd.exe");
-        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
+        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
         options.command_line = (vstr){0};
         options.directory = vstr_from_cstr("relative");
-        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
+        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
         const char embedded_nul[] = {'/', '\0', 'x'};
         options.directory = vstr_from_buf(embedded_nul, sizeof(embedded_nul));
         check_equal(gty_session_options_validate(&options), GTY_INVALID_ARGUMENT);
         options.directory = (vstr){0};
         options.posix.envp = NULL;
-        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
+        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
         options.posix.envp = envp;
         options.clipboard_permissions = GTY_OSC52_READ;
-        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_STATE);
+        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_STATE);
         options.clipboard_permissions = 0u;
         options.keyboard_protocol = true;
-        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_STATE);
+        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_STATE);
         options.keyboard_protocol = false;
         options.notifications.desktop = true;
-        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_STATE);
+        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_STATE);
         options.notifications.desktop = false;
         options.launch_kind = GTY_SESSION_LAUNCH_WIN32;
         options.posix = (gty_session_posix_launch){0};
         options.command_line = vstr_from_cstr("cmd.exe");
         check_equal(gty_session_options_validate(&options), GTY_OK);
-        check_equal(gty_posix_termio_worker_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
+        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
         check_null(managed);
         check_equal(allocation.calls, (size_t)0u);
     }
@@ -679,7 +680,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_termio_copy_for_clipboard(managed, text, sizeof(text), &length), GTY_OK);
         check_equal(text, "out-one");
         size_t copied;
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_OK);
         check_equal(state.cursor_row, 1u); check_equal(state.cursor_col, 6u);
         uint32_t native_row, native_col;
         check_equal(gty_termio_cursor(managed, &native_row, &native_col), GTY_OK);
@@ -706,7 +707,7 @@ suite("actual POSIX child through shared terminal owner") {
         gty_regex_current_request current = {.snapshot=regex_capture.snapshot,.namespace_id=regex_capture.namespace_id};
         check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_true(current.state.current);
         const uint8_t finish = '!';
-        check_equal(gty_posix_termio_worker_enqueue_input(managed, &finish, 1u), GTY_OK);
+        check_equal(gty_termio_enqueue_input(managed, &finish, 1u), GTY_OK);
         gty_status execution;
         uint32_t code;
         check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK); check_equal(execution, GTY_OK);
@@ -715,7 +716,7 @@ suite("actual POSIX child through shared terminal owner") {
         current.index = 1u;
         check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_true(current.state.current);
         check_true(vstr_eq(target->text[1], vstr_from_cstr("one")));
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_OK);
         check_true(matches(&state, 1u, "REPLACED")); check_true(matches(&state, 5u, "NAV-DONE"));
     }
 
@@ -744,28 +745,28 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_regex_snapshot_count(regex_capture.snapshot), (size_t)1u);
         gty_regex_current_request current = {.snapshot=regex_capture.snapshot,.namespace_id=regex_capture.namespace_id};
         check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_true(current.state.current);
-        check_equal(gty_posix_termio_worker_resize(managed, 80u, 24u), GTY_OK);
+        check_equal(gty_termio_resize(managed, 80u, 24u), GTY_OK);
         check_equal(gty_termio_selection_get(managed, &selected), GTY_OK); check_true(selected.active);
         check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_true(current.state.current);
-        check_equal(gty_posix_termio_worker_resize(managed, 101u, 37u), GTY_OK);
+        check_equal(gty_termio_resize(managed, 101u, 37u), GTY_OK);
         check_equal(gty_termio_selection_get(managed, &selected), GTY_OK); check_false(selected.active);
         check_equal(gty_termio_regex_current(managed, &current), GTY_OK); check_false(current.state.current);
         gty_render_state_destroy(&state);
         check_equal(gty_render_state_init(gty_heap_allocator(), &state, 37u, 101u), GTY_OK);
         size_t copied;
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_OK);
         check_true(matches(&state, 0u, "A"));
         check_true(matches(&state, 1u, "READY"));
         check_equal(gty_termio_selection_begin_unit(managed, 1u, 1u, GTY_SELECT_WORD), GTY_OK);
         const uint8_t input[] = "xyz";
-        check_equal(gty_posix_termio_worker_enqueue_input(managed, input, sizeof(input) - 1u), GTY_OK);
+        check_equal(gty_termio_enqueue_input(managed, input, sizeof(input) - 1u), GTY_OK);
         check_equal(worker_until_text(managed, &state, 0u, "ALT"), GTY_OK);
         check_equal(gty_termio_selection_get(managed, &selected), GTY_OK); check_false(selected.active);
         bool dragging = true;
         check_equal(gty_termio_selection_drag(managed, 0, 0u, 0u, false, &dragging), GTY_OK);
         check_false(dragging);
         const uint8_t finish = '!';
-        check_equal(gty_posix_termio_worker_enqueue_input(managed, &finish, 1u), GTY_OK);
+        check_equal(gty_termio_enqueue_input(managed, &finish, 1u), GTY_OK);
         check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
         check_equal(execution, GTY_OK);
         check_equal(gty_posix_termio_worker_poll(managed, &execution), GTY_OK);
@@ -773,13 +774,13 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_worker_wait_exit(managed, &code), GTY_OK);
         check_equal(code, 23u);
         check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_OK);
         check_true(matches(&state, 0u, "A"));
         check_true(matches(&state, 1u, "READY"));
         check_true(matches(&state, 2u, "DONE"));
-        check_equal(gty_posix_termio_worker_resize(managed, 80u, 24u), GTY_CLOSED);
-        check_equal(gty_posix_termio_worker_enqueue_input(managed, &finish, 1u), GTY_CLOSED);
-        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        check_equal(gty_termio_resize(managed, 80u, 24u), GTY_CLOSED);
+        check_equal(gty_termio_enqueue_input(managed, &finish, 1u), GTY_CLOSED);
+        check_equal(gty_termio_stop(managed), GTY_OK);
         check_equal(gty_termio_poll_exit(managed, &code), GTY_OK);
         check_equal(code, 23u);
     }
@@ -804,7 +805,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_termio_poll_exit(managed, &code), GTY_TIMEOUT);
         check_equal(code, 99u);
         const uint8_t finish = '!';
-        check_equal(gty_posix_termio_worker_enqueue_input(managed, &finish, 1u), GTY_OK);
+        check_equal(gty_termio_enqueue_input(managed, &finish, 1u), GTY_OK);
         gty_status execution;
         if (eof_first) {
             /* All slave FDs are closed, but the exact root is held in sigwait.
@@ -833,7 +834,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
         check_equal(execution, GTY_OK);
         size_t copied;
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_OK);
         check_true(matches(&state, 3u, "EXIT-FINAL"));
         check_equal(gty_posix_termio_worker_wait_exit(managed, &code), GTY_OK); check_equal(code, 23u);
         info = (siginfo_t){0};
@@ -842,7 +843,7 @@ suite("actual POSIX child through shared terminal owner") {
         const int wait_error = errno;
         check_equal(observed, -1); check_equal(wait_error, ECHILD);
         check_equal(gty_termio_poll_exit(managed, &code), GTY_OK); check_equal(code, 23u);
-        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        check_equal(gty_termio_stop(managed), GTY_OK);
     }
     }
 
@@ -850,8 +851,8 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(launch_worker(allocation_probe_allocator(&allocation), "hold", &managed), GTY_OK);
         check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
         check_equal(worker_until_text(managed, &state, 0u, "PTY-READY"), GTY_OK);
-        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
-        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        check_equal(gty_termio_stop(managed), GTY_OK);
+        check_equal(gty_termio_stop(managed), GTY_OK);
         gty_status execution = GTY_IO_ERROR;
         check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
         check_equal(execution, GTY_OK);
@@ -859,7 +860,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_termio_poll_exit(managed, &code), GTY_OK);
         check_equal(code, 128u + (uint32_t)SIGKILL);
         size_t copied;
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_OK);
         check_true(matches(&state, 0u, "PTY-READY"));
         uint64_t sequence = 0u;
         check_equal(gty_posix_termio_worker_wait_activity(managed, 0u, &sequence), GTY_OK);
@@ -905,11 +906,11 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_worker_wait_notification(managed, 15u, &a_event), GTY_TIMEOUT);
         check_equal(a_event.sequence, UINT64_C(99));
         size_t copied;
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_OK);
         check_equal(gty_posix_termio_worker_wait_notification(managed, 0u, &a_event), GTY_TIMEOUT);
 
         const uint8_t input[] = "xyz";
-        check_equal(gty_posix_termio_worker_enqueue_input(other, input, sizeof(input) - 1u), GTY_OK);
+        check_equal(gty_termio_enqueue_input(other, input, sizeof(input) - 1u), GTY_OK);
         int ready;
         do { ready = poll(fds, 2u, 4000); } while (ready < 0 && errno == EINTR);
         check_equal(ready, 1);
@@ -923,7 +924,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_true(b_event.finished);
         check_equal(b_event.execution, GTY_OK);
         check_greater(b_event.sequence, b_initial);
-        check_equal(gty_posix_termio_worker_sync(other, &other_state, &copied), GTY_OK);
+        check_equal(gty_termio_sync_render_state(other, &other_state, &copied), GTY_OK);
         check_true(matches(&other_state, 1u, "CONTROLLER-OK"));
         uint32_t code;
         check_equal(gty_posix_termio_worker_wait_exit(other, &code), GTY_OK);
@@ -936,7 +937,7 @@ suite("actual POSIX child through shared terminal owner") {
 
         /* Stopping an idle worker publishes terminal readiness even with no
          * newer activity sequence. Join does not invalidate the descriptor. */
-        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        check_equal(gty_termio_stop(managed), GTY_OK);
         check_equal(poll(fds, 2u, 0), 1);
         check_true((fds[0].revents & POLLIN) != 0);
         check_equal(fds[1].revents, (short)0);
@@ -951,11 +952,11 @@ suite("actual POSIX child through shared terminal owner") {
 
         /* Deregister our local poll array before retiring the borrowed FD. */
         fds[0].fd = fds[1].fd = -1;
-        gty_posix_termio_worker_destroy(other); other = NULL;
+        gty_termio_destroy(other); other = NULL;
         const int b_retired = fcntl(b_fd, F_GETFD), b_errno = errno;
         check_equal(b_retired, -1);
         check_equal(b_errno, EBADF);
-        gty_posix_termio_worker_destroy(managed); managed = NULL;
+        gty_termio_destroy(managed); managed = NULL;
         const int a_retired = fcntl(a_fd, F_GETFD), a_errno = errno;
         check_equal(a_retired, -1);
         check_equal(a_errno, EBADF);
@@ -1026,7 +1027,7 @@ suite("actual POSIX child through shared terminal owner") {
             check_false(event.finished);
         }
         const uint8_t hold = 'h';
-        check_equal(gty_posix_termio_worker_enqueue_input(other, &hold, 1u), GTY_OK);
+        check_equal(gty_termio_enqueue_input(other, &hold, 1u), GTY_OK);
         bool visible = false;
         for (unsigned turn = 0u; turn < 8u && !visible; ++turn) {
             check_equal(gty_posix_termio_worker_wait_notification(other, 4000u, &event), GTY_OK);
@@ -1042,7 +1043,7 @@ suite("actual POSIX child through shared terminal owner") {
         }
         check_true(visible);
         const uint8_t finish = '!';
-        check_equal(gty_posix_termio_worker_enqueue_input(other, &finish, 1u), GTY_OK);
+        check_equal(gty_termio_enqueue_input(other, &finish, 1u), GTY_OK);
         check_equal(gty_posix_termio_worker_join(other, &execution), GTY_OK);
         check_equal(execution, GTY_OK);
         check_equal(gty_posix_termio_worker_wait_exit(other, &code), GTY_OK);
@@ -1063,7 +1064,7 @@ suite("actual POSIX child through shared terminal owner") {
         event.sequence = 99u;
         check_equal(gty_posix_termio_worker_wait_notification(managed, 0u, &event), GTY_CLOSED);
         check_equal(event.sequence, UINT64_C(99));
-        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        check_equal(gty_termio_stop(managed), GTY_OK);
     }
 
     it("managed execution failure is independent of successful child retirement and join") {
@@ -1073,7 +1074,7 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(execution, GTY_INVALID_DATA);
         check_equal(gty_render_state_init(gty_heap_allocator(), &state, 24u, 80u), GTY_OK);
         size_t copied = 99u;
-        check_equal(gty_posix_termio_worker_sync(managed, &state, &copied), GTY_INVALID_DATA);
+        check_equal(gty_termio_sync_render_state(managed, &state, &copied), GTY_INVALID_DATA);
         check_equal(copied, (size_t)99u);
         char text[16] = "unchanged";
         size_t length = 99u;
@@ -1091,12 +1092,12 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_worker_wait_activity(managed, 0u, &sequence), GTY_INVALID_DATA);
         check_equal(sequence, UINT64_C(99));
         const uint8_t byte = 'x';
-        check_equal(gty_posix_termio_worker_enqueue_input(managed, &byte, 1u), GTY_INVALID_DATA);
-        check_equal(gty_posix_termio_worker_resize(managed, 101u, 37u), GTY_INVALID_DATA);
+        check_equal(gty_termio_enqueue_input(managed, &byte, 1u), GTY_INVALID_DATA);
+        check_equal(gty_termio_resize(managed, 101u, 37u), GTY_INVALID_DATA);
         uint32_t code = 99u;
         check_equal(gty_termio_poll_exit(managed, &code), GTY_TIMEOUT);
         check_equal(code, 99u);
-        check_equal(gty_posix_termio_worker_stop(managed), GTY_OK);
+        check_equal(gty_termio_stop(managed), GTY_OK);
         check_equal(gty_termio_poll_exit(managed, &code), GTY_OK);
         check_equal(code, 128u + (uint32_t)SIGKILL);
         check_equal(gty_posix_termio_worker_join(managed, &execution), GTY_OK);
@@ -1160,5 +1161,186 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(status, GTY_OK);
 
     }
+    }
+}
+
+
+/* Same selected allocator spans the real native provider and Session registry.
+ * Separate lock only in this test fixture, not a new production owner. */
+typedef struct session_memory {
+    mtx_t lock;
+    allocation_probe probe;
+} session_memory;
+static stl_status session_allocate(void *context, size_t bytes, void **out) {
+    session_memory *memory = context;
+    if (mtx_lock(&memory->lock) != thrd_success) abort();
+    stl_allocator allocator = allocation_probe_allocator(&memory->probe);
+    const stl_status status = allocator.allocate(allocator.context, bytes, out);
+    if (mtx_unlock(&memory->lock) != thrd_success) abort();
+    return status;
+}
+static void session_deallocate(void *context, void *data, size_t bytes) {
+    session_memory *memory = context;
+    if (mtx_lock(&memory->lock) != thrd_success) abort();
+    stl_allocator allocator = allocation_probe_allocator(&memory->probe);
+    allocator.deallocate(allocator.context, data, bytes);
+    if (mtx_unlock(&memory->lock) != thrd_success) abort();
+}
+/* Deliberately fail on access. A real child sends both OSC52 directions,
+ * but a denied Session must never invoke either supplied host callback. */
+static gty_status denied_read(void *context, stl_allocator allocator, size_t maximum, gty_owned_bytes *out) {
+    (void)allocator; (void)maximum; (void)out;
+    ++*(unsigned *)context;
+    return GTY_IO_ERROR;
+}
+static gty_status denied_write(void *context, vstr text) {
+    (void)text;
+    ++*(unsigned *)context;
+    return GTY_IO_ERROR;
+}
+CMETA_IMPLEMENTS(gty_clipboard_port, denied_clipboard, 0u, .read = denied_read, .write = denied_write);
+
+suite("native POSIX Session provider without a graphics host") {
+    static gty_count_budget sessions, threads;
+    static gty_count_reservation session_group, thread_group;
+    static gty_session_registry *registry;
+    static gty_session *session;
+    static gty_render_state state;
+    static gty_session_link_list links;
+    static gty_owned_bytes archive;
+    static session_memory memory;
+    static stl_allocator allocator;
+    static int host_identity;
+    static gty_session_backend backend;
+    before_each() {
+        memory.probe = (allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
+        if (mtx_init(&memory.lock, mtx_plain) != thrd_success) abort();
+        allocator = (stl_allocator){&memory,session_allocate,session_deallocate};
+        state = (gty_render_state){0};
+        links = (gty_session_link_list){0};
+        archive = (gty_owned_bytes){0};
+        check_equal(gty_count_budget_init(&sessions,1u),GTY_OK);
+        check_equal(gty_count_budget_init(&threads,GTY_TERMIO_RUNTIME_THREADS),GTY_OK);
+        check_equal(gty_session_registry_create(&sessions,&allocator,&registry),GTY_OK);
+        check_equal(gty_count_budget_reserve(&sessions,1u,&session_group),GTY_OK);
+        check_equal(gty_count_budget_reserve(&threads,GTY_TERMIO_RUNTIME_THREADS,&thread_group),GTY_OK);
+        backend = gty_native_session_backend(&host_identity);
+    }
+    after_each() {
+        gty_session_links_reset(&links);
+        gty_owned_bytes_destroy(&archive);
+        gty_render_state_destroy(&state);
+        gty_session_destroy(session); session = NULL;
+        gty_count_reservation_cancel(&session_group);
+        gty_count_reservation_cancel(&thread_group);
+        gty_session_registry_destroy(registry); registry = NULL;
+        check_equal(sessions.used, UINT64_C(0));
+        check_equal(threads.used, UINT64_C(0));
+        gty_count_budget_destroy(&sessions);
+        gty_count_budget_destroy(&threads);
+        check_equal(memory.probe.used, (size_t)0u);
+        check_equal(memory.probe.live, (size_t)0u);
+        mtx_destroy(&memory.lock);
+    }
+    it("admits one actual worker and routes real PTY operations through Session until retirement") {
+        char *argv[] = {"cleartty-posix-child", "session-state", "/", NULL};
+        char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
+        const gty_session_options options = {
+            .cols=80u,.rows=24u,.history_rows=32u,.cell_width=8u,.cell_height=16u,
+            .directory=vstr_from_cstr("/"),.cursor_style=GTY_CURSOR_DEFAULT_STYLE,
+            .colors=gty_terminal_colors_defaults(),.launch_kind=GTY_SESSION_LAUNCH_POSIX,
+            .posix={CLEARTTY_POSIX_PTY_CHILD,argv,envp}
+        };
+        check_true(gty_session_backend_valid(&backend));
+        uint64_t demand = 0u;
+        check_equal(gty_session_backend_runtime_threads(&backend,&demand),GTY_OK);
+        check_equal(demand,UINT64_C(1));
+        gty_count_reservation_cancel(&thread_group);
+        const size_t calls = memory.probe.calls;
+        check_equal(gty_session_create(allocator,registry,&session_group,&thread_group,
+            backend,&options,&session),GTY_INVALID_STATE);
+        check_null(session);
+        check_equal(memory.probe.calls,calls);
+        check_equal(gty_session_registry_used(registry),(size_t)0u);
+        check_equal(session_group.remaining,UINT64_C(1));
+        check_equal(gty_count_budget_reserve(&threads,1u,&thread_group),GTY_OK);
+
+        check_equal(gty_session_create(allocator,registry,&session_group,&thread_group,
+            backend,&options,&session),GTY_OK);
+        check_not_null(session);
+        const gty_session_token id = gty_session_identity(session);
+        gty_session *resolved = NULL;
+        check_equal(gty_session_registry_lookup(registry,id,&resolved),GTY_OK);
+        check_true(resolved==session);
+        check_equal(sessions.used,UINT64_C(1)); check_equal(threads.used,UINT64_C(1));
+        check_equal(gty_render_state_init(allocator,&state,24u,80u),GTY_OK);
+        gty_termio *borrowed = gty_session_io(session);
+        check_not_null(borrowed);
+        check_equal(worker_until_text(borrowed,&state,0u,"SESSION-READY"),GTY_OK);
+        char text[128];
+        size_t length;
+        uint64_t generation;
+        check_equal(gty_session_copy_title(session,text,sizeof(text),&length,&generation),GTY_OK);
+        check_equal(text,"POSIX Session");
+        vstr directory;
+        check_equal(gty_session_launch_directory(session,&directory),GTY_OK);
+        check_true(vstr_eq(directory,vstr_from_cstr("/")));
+        gty_shell_directory shell;
+        check_equal(gty_session_directory(session,&shell),GTY_OK);
+        check_equal(shell.path,"/session path");
+        gty_progress progress;
+        check_equal(gty_session_progress(session,&progress),GTY_OK);
+        check_equal(progress.percent,(uint8_t)42);
+        uint32_t row,col;
+        check_equal(gty_session_dimensions(session,&row,&col),GTY_OK);
+        check_equal(row,24u); check_equal(col,80u);
+        check_equal(gty_session_selection_begin_unit(session,3u,1u,GTY_SELECT_WORD),GTY_OK);
+        check_equal(gty_session_selection_end(session),GTY_OK);
+        check_equal(gty_session_copy_for_clipboard(session,text,sizeof(text),&length),GTY_OK);
+        check_equal(text,"LINK");
+        check_equal(gty_session_copy_hyperlink(session,3u,0u,text,sizeof(text),&length,&generation),GTY_OK);
+        check_equal(text,"https://example.org/osc");
+        check_equal(gty_session_links_capture(session,&links),GTY_OK);
+        check_equal(links.snapshot->count,(size_t)2u);
+        gty_session_links_reset(&links);
+
+        const uint8_t attributes[] = {0u,1u};
+        check_equal(gty_session_preedit(session,vstr_from_cstr("ab"),attributes,2u,1u),GTY_OK);
+        check_equal(gty_session_ime_cursor(session,&row,&col),GTY_OK);
+        check_equal(row,0u); check_equal(col,14u);
+        size_t copied;
+        check_equal(gty_termio_sync_render_state(borrowed,&state,&copied),GTY_OK);
+        check_true(state.has_preedit);
+        check_equal(gty_session_preedit(session,(vstr){0},NULL,0u,0u),GTY_OK);
+        unsigned access = 0u;
+        const gty_clipboard_port clipboard = denied_clipboard_as_gty_clipboard_port(&access);
+        check_equal(gty_session_service_clipboard(session,&clipboard),GTY_OK);
+        check_equal(access,0u);
+        gty_notification notification = {.duration_ms=99u};
+        check_equal(gty_session_notification(session,&notification),GTY_TIMEOUT);
+        check_equal(notification.duration_ms,UINT64_C(99));
+        uint32_t code = 99u;
+        check_equal(gty_session_poll_exit(session,&code),GTY_TIMEOUT); check_equal(code,99u);
+        gty_vt_input_modes modes;
+        check_equal(gty_session_input_modes(session,&modes),GTY_OK); check_true(modes.bracketed_paste);
+        check_equal(gty_session_enqueue_paste(session,vstr_from_cstr("xyz")),GTY_OK);
+        check_equal(worker_until_text(borrowed,&state,1u,"PLAIN-READY"),GTY_OK);
+        check_equal(gty_session_enqueue_input(session,vstr_from_cstr("abc")),GTY_OK);
+        gty_status execution;
+        check_equal(gty_posix_termio_worker_join(borrowed,&execution),GTY_OK);
+        check_equal(execution,GTY_OK);
+        check_equal(gty_posix_termio_worker_wait_exit(borrowed,&code),GTY_OK);
+        check_equal(gty_session_poll_exit(session,&code),GTY_OK); check_equal(code,23u);
+        check_equal(gty_session_copy_transcript(allocator,session,4096u,&archive),GTY_OK);
+        check_true(strstr(archive.bytes.data,"SESSION-DONE")!=NULL);
+        check_equal(gty_session_registry_used(registry),(size_t)1u);
+        check_equal(sessions.used,UINT64_C(1)); check_equal(threads.used,UINT64_C(1));
+        borrowed = NULL;
+        gty_render_state_destroy(&state);
+        gty_session_destroy(session); session = NULL;
+        resolved = NULL;
+        check_equal(gty_session_registry_lookup(registry,id,&resolved),GTY_INVALID_STATE);
+        check_equal(gty_session_registry_used(registry),(size_t)0u);
+        check_equal(sessions.used,UINT64_C(0)); check_equal(threads.used,UINT64_C(0));
     }
 }

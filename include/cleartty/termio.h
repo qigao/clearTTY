@@ -32,9 +32,14 @@ gty_status gty_termio_end_synchronized_output(gty_termio *termio);
  * Lifecycle owner keeps IO alive and excludes independent resize/destruction.
  * Example: rebase_colors(io,&theme.colors) on the render worker before a frame. */
 gty_status gty_termio_rebase_colors(gty_termio *termio, const gty_terminal_colors *colors);
-/* Runtime-owned reader/parser and queued-input writer; launch joins both on
- * partial failure/destroy. Process adapters reserve this demand before launch. */
+/* Immutable native worker demand: Windows reader/parser plus writer; POSIX
+ * one worker owns native reads, writes, parser and control requests. Session
+ * reserves the actual platform demand before launch, releases it after join. */
+#if defined(_WIN32)
 enum { GTY_TERMIO_RUNTIME_THREADS = 2 };
+#else
+enum { GTY_TERMIO_RUNTIME_THREADS = 1 };
+#endif
 
 /*
  * Creates a terminal and starts its sole parser/ConPTY reader thread. The
@@ -59,17 +64,18 @@ gty_status gty_termio_create_with_history(stl_allocator allocator, uint16_t cols
  * the parser thread starts. Zero/oversized metrics fail; no font is selected. */
 gty_status gty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
     uint32_t history_rows, uint32_t cell_width, uint32_t cell_height, gty_termio **out_termio);
-/* Explicit launch directory plus the with_metrics lifecycle. Options/views borrow
- * only through this call; no parent current-directory mutation. Empty directory
- * inherits the parent. Both strings follow gty_pty_launch's strict UTF-8/NUL/size
- * contract; pixel metrics are1..4096 and cursor_style is1..6. NULL options/output, zero dimensions,
- * invalid shared options reject before output mutation (session_options_validate).
- * After admission, failures clear out and release partial runtime/process/thread owners.
- * transcript is an optional plain-text archive (empty means none), with the
- * strict transcript.h format/quotas. Imported completely into primary history
- * before child creation; history capacity=max(history_rows,archival rows).
- * Invalid/oversized archives fail without starting a child. No VT replay.
- * Example: options with command_line="cmd.exe /d", directory="C:/work". */
+/* Canonical native managed launch. Explicit Windows command line or POSIX
+ * executable/argv/envp as selected by session_options.h; native boundary
+ * rejects the other representation. Options/views borrow only through return;
+ * empty directory inherits parent, with no parent cwd mutation. The native
+ * provider admits only implemented capabilities before child creation. POSIX
+ * currently requires denied OSC52, disabled notifications and no Kitty input
+ * capability. Pixel metrics1..4096, cursor_style1..6, shared shape/budget
+ * admission precedes output mutation. Admitted failures clear out and retire
+ * partial owners. Restore the bounded plain transcript to primary history
+ * before child creation, with capacity=max(history_rows,archival rows).
+ * No VT replay, fallback or implicit shell. POSIX publishes only after its
+ * single worker is created; Windows starts the reader and writer. */
 gty_status gty_termio_launch(stl_allocator allocator, const gty_session_options *options, gty_termio **out_termio);
 /* Owning plain-text archive of primary history/live plus active alternate text,
  * following screen_copy_transcript. Sole GUI/lifecycle owner, synchronous:
@@ -182,7 +188,9 @@ gty_status gty_termio_enqueue_paste(gty_termio *termio, const uint8_t *bytes,
  * Query replies use raw queued input (no paste framing/scroll); a previously
  * selected synchronous producer rejects before native clipboard access. EOF cancels
  * unserviced requests; stop joins producers before freeing all pending storage.
- * Queue:31 entries and64KiB selected storage including the active request.
+ * Queue:31 entries and64KiB selected storage including the active request
+ * when supported/enabled. POSIX launch currently admits only denied OSC52;
+ * service then checks owner state and never invokes a clipboard port.
  * Example: service_clipboard(io,&window_clipboard_port) from the GUI poll. */
 gty_status gty_termio_service_clipboard(gty_termio *termio, const gty_clipboard_port *port);
 /* Locked mode snapshot, including coherent keyboard flags; no retained storage.
@@ -307,9 +315,12 @@ gty_status gty_termio_last_status(gty_termio *termio);
  * leaves out_exit_code unchanged. A parser error does not erase exit status. */
 gty_status gty_termio_poll_exit(gty_termio *termio, uint32_t *out_exit_code);
 
-/* Idempotent; stop and destroy are called by one lifecycle owner. stop returns
- * DEPENDENCY_ERROR if cancellation/wake/join fails. destroy terminates on failed
- * stop/private-handle retirement; storage is never freed without confirmed join. */
+/* Idempotent stop and destroy by the sole lifecycle owner. POSIX fences
+ * admission, wakes and joins its worker, then retires the transferred PTY
+ * owner; normal worker completion alone does not imply root exit. Stop
+ * reports retirement status, not parser execution status. Failed wake/join/
+ * retirement never permits freeing borrowed storage. Destroy terminates on
+ * failed retirement. All renderer/notification descriptor borrows end first. */
 gty_status gty_termio_stop(gty_termio *termio);
 void gty_termio_destroy(gty_termio *termio);
 
