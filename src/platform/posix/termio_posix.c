@@ -474,6 +474,7 @@ struct gty_posix_termio_worker {
     cnd_t changed;
     thrd_t thread;
     bool finished, joined;
+    uint64_t activity;
     gty_status execution, shutdown_failure;
     gty_render_state *snapshot;
     gty_status snapshot_status;
@@ -493,6 +494,12 @@ static void worker_wait_changed(gty_posix_termio_worker *worker) {
     if (cnd_wait(&worker->changed, &worker->gate) != thrd_success) abort();
 }
 
+/* Gate held. This counter cannot alias a previous observation. */
+static void worker_activity(gty_posix_termio_worker *worker) {
+    if (worker->activity == UINT64_MAX) abort();
+    ++worker->activity;
+}
+
 static int worker_main(void *context) {
     gty_posix_termio_worker *worker = context;
     bool terminal = false;
@@ -502,9 +509,12 @@ static int worker_main(void *context) {
         if (worker->snapshot != NULL) {
             gty_render_state *state = worker->snapshot;
             worker_unlock(worker);
+            const uint64_t generation = worker->io->terminal.screen.generation;
             size_t rows = 0u;
             const gty_status status = gty_posix_termio_sync(worker->io, state, &rows);
             worker_lock(worker);
+            if (status == GTY_OK && worker->io->terminal.screen.generation != generation)
+                worker_activity(worker);
             worker->snapshot_status = status;
             worker->snapshot_rows = rows;
             worker->snapshot = NULL;
@@ -519,6 +529,7 @@ static int worker_main(void *context) {
             return 0;
         }
         worker_unlock(worker);
+        const uint64_t generation = worker->io->terminal.screen.generation;
         gty_posix_termio_tick tick;
         const gty_status status = gty_posix_termio_pump(worker->io, UINT32_MAX, &tick);
         if (status != GTY_OK) {
@@ -530,6 +541,9 @@ static int worker_main(void *context) {
             terminal = true;
         }
         worker_lock(worker);
+        if (status == GTY_OK && (tick.read_bytes != 0u || tick.resized ||
+            worker->io->terminal.screen.generation != generation))
+            worker_activity(worker);
         worker_changed(worker); /* The pump may have published a resize ACK. */
         worker_unlock(worker);
     }
@@ -604,6 +618,26 @@ gty_status gty_posix_termio_worker_resize(gty_posix_termio_worker *worker,
     return status;
 }
 
+gty_status gty_posix_termio_worker_wait_activity(gty_posix_termio_worker *worker,
+    uint64_t after, uint64_t *out_sequence) {
+    if (worker == NULL || out_sequence == NULL) return GTY_INVALID_ARGUMENT;
+    if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
+    worker_lock(worker);
+    gty_status status = GTY_INVALID_ARGUMENT;
+    if (after <= worker->activity) {
+        while (worker->activity == after && !worker->finished)
+            worker_wait_changed(worker);
+        if (worker->finished && worker->execution != GTY_OK)
+            status = worker->execution;
+        else if (worker->activity > after) {
+            *out_sequence = worker->activity;
+            status = GTY_OK;
+        } else status = GTY_CLOSED;
+    }
+    worker_unlock(worker);
+    return status;
+}
+
 gty_status gty_posix_termio_worker_poll(gty_posix_termio_worker *worker,
     gty_status *out_execution) {
     if (worker == NULL || out_execution == NULL) return GTY_INVALID_ARGUMENT;
@@ -648,7 +682,9 @@ gty_status gty_posix_termio_worker_sync(gty_posix_termio_worker *worker,
     }
     if (worker->snapshot != NULL) abort();
     worker->snapshot = state;
-    gty_status status = gty_posix_termio_wake(worker->io);
+    lock_admission(worker->io);
+    gty_status status = notify_owner(worker->io);
+    unlock_admission(worker->io);
     if (status == GTY_OK) {
         while (worker->snapshot != NULL) worker_wait_changed(worker);
         status = worker->snapshot_status;
