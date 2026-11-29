@@ -244,7 +244,7 @@ suite("native worker notification failure") {
         worker->requests.source = io; worker->enter_status = GTY_INVALID_STATE;
         worker->force_redraw = 1;
         check_equal(gty_render_scene_init(gty_heap_allocator(), &worker->scene,
-            gty_render_source_backend_bind(worker, &gty_render_io_vtable), io), GTY_OK);
+            gty_native_render_source_backend(worker), io), GTY_OK);
         check_equal(gty_render_pipeline_init(gty_heap_allocator(), &worker->pipeline, &backend, 24u, 80u), GTY_OK);
     }
     after_each() {
