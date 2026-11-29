@@ -13,6 +13,9 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <libproc.h>
+#endif
 
 struct gty_posix_pty {
     stl_allocator allocator;
@@ -335,12 +338,29 @@ gty_status gty_posix_pty_poll_exit(gty_posix_pty *pty, uint32_t *out_code) {
 gty_status gty_posix_pty_wait(gty_posix_pty *pty, uint32_t *out_code) {
     return wait_child(pty, 0, out_code);
 }
-/* Darwin's POSIX killpg path can report EPERM for a group containing
- * only exited members. Observe the still-owned child's terminal state
- * without consuming it; a real permission failure against a live child
- * remains an error. Never signal an unrelated/reaped PID or assume that
- * an unobserved child has exited. */
-static gty_status observe_child_exit(pid_t child, bool *out_exited) {
+/* A group signal can fail even though the still-owned leader is
+ * irreversibly exiting. Darwin removes the leader from normal proc_find
+ * before waitpid can reap it (XNU proc_refdrain precedes SZOMB). Query the
+ * native exit phase, including the dead process reference, rather than
+ * interpreting WNOHANG's not-yet-waitable result as a live process.
+ * On Linux the ordinary nonconsuming terminal wait state suffices.
+ * A true permission failure against a live child stays an error. */
+static gty_status observe_child_retiring(pid_t child, bool *out_retiring) {
+#if defined(__APPLE__)
+    struct proc_bsdshortinfo info = {0};
+    /* Nonzero arg includes the unreaped/dead process reference. The
+     * original PID is pinned by our sole wait/reap ownership. */
+    int size = proc_pidinfo(child, PROC_PIDT_SHORTBSDINFO, 1u, &info, (int)sizeof(info));
+    if (size != (int)sizeof(info)) {
+        const int error = errno;
+        fprintf(stderr, "ClearTTY POSIX PTY: proc_pidinfo(child=%ld) returned %d, errno=%d\n",
+            (long)child, size, error);
+        return GTY_DEPENDENCY_ERROR;
+    }
+    *out_retiring = info.pbsi_pid == (uint32_t)child &&
+        info.pbsi_ppid == (uint32_t)getpid() &&
+        (info.pbsi_flags & PROC_FLAG_INEXIT) != 0u;
+#else
     siginfo_t info = {0};
     int result;
     do { result = waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT); }
@@ -351,9 +371,10 @@ static gty_status observe_child_exit(pid_t child, bool *out_exited) {
             (long)child, error);
         return GTY_DEPENDENCY_ERROR;
     }
-    *out_exited = info.si_pid == child &&
+    *out_retiring = info.si_pid == child &&
         (info.si_code == CLD_EXITED || info.si_code == CLD_KILLED ||
          info.si_code == CLD_DUMPED);
+#endif
     return GTY_OK;
 }
 
@@ -367,14 +388,19 @@ gty_status gty_posix_pty_close(gty_posix_pty *pty) {
                     (long)pty->child, error);
                 return GTY_DEPENDENCY_ERROR;
             }
-            bool exited;
-            gty_status status = observe_child_exit(pty->child, &exited);
+            bool retiring;
+            gty_status status = observe_child_retiring(pty->child, &retiring);
             if (status != GTY_OK) return status;
-            if (!exited) {
-                fprintf(stderr, "ClearTTY POSIX PTY: group=%ld returned EPERM and leader is not yet waitable\n",
+            if (!retiring) {
+                fprintf(stderr, "ClearTTY POSIX PTY: group=%ld returned EPERM without confirmed leader exit\n",
                     (long)pty->child);
                 return GTY_DEPENDENCY_ERROR;
             }
+            /* The exact leader is committed to exit. Wait for its natural
+             * terminal status without polling, re-signalling or reaping
+             * any other child. This does not claim group delivery. */
+            fprintf(stderr, "ClearTTY POSIX PTY: group=%ld EPERM with confirmed leader exit; reaping\n",
+                (long)pty->child);
         }
         uint32_t code;
         gty_status status = gty_posix_pty_wait(pty, &code);
