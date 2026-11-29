@@ -790,6 +790,7 @@ gty_status gty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols
 gty_status gty_termio_launch(stl_allocator allocator, const gty_session_options *options, gty_termio **out_termio) {
     gty_status status = gty_session_options_validate(options);
     if (status != GTY_OK) return status;
+    if (options->launch_kind != GTY_SESSION_LAUNCH_WIN32) return GTY_INVALID_ARGUMENT;
     return gty_termio_construct(allocator, options->cols, options->rows, options->command_line, options->directory,
         options->history_rows, options->cell_width, options->cell_height, options->transcript, options->cursor_style, options->colors, options->clipboard_permissions, options->keyboard_protocol, options->notifications, out_termio);
 }
