@@ -44,14 +44,14 @@ static bool set_size(int fd, uint16_t cols, uint16_t rows) {
     return ioctl(fd, TIOCSWINSZ, &size) == 0;
 }
 
-static void child_failure(int fd) {
+static _Noreturn void child_failure(int fd) {
     const uint8_t failed = 1u;
     ssize_t n;
     do { n = write(fd, &failed, 1u); } while (n < 0 && errno == EINTR);
     _exit(127);
 }
 
-static void launch_child(const gty_posix_pty_options *options, int master, int slave,
+static _Noreturn void launch_child(const gty_posix_pty_options *options, int master, int slave,
     int report_read, int report_write) {
     /* Native child path: no allocator, stdio, locale, logging or host locks. */
     if (close(report_read) != 0 || close(master) != 0 ||
@@ -108,10 +108,11 @@ gty_status gty_posix_pty_launch(stl_allocator allocator,
     int slave = -1, report[2] = {-1, -1};
     char name[PATH_MAX];
     status = GTY_DEPENDENCY_ERROR;
-    pty->master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+    pty->master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (!private_fd(&pty->master) || grantpt(pty->master) != 0 ||
         unlockpt(pty->master) != 0 || ptsname_r(pty->master, name, sizeof(name)) != 0)
         goto fail;
+    if (fcntl(pty->master, F_SETFL, O_NONBLOCK) != 0) goto fail;
     slave = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (!private_fd(&slave) || !set_size(slave, options->cols, options->rows))
         goto fail;
