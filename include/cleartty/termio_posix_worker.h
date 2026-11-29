@@ -3,7 +3,9 @@
 
 #include <cleartty/termio_posix.h>
 
-typedef struct gty_posix_termio_worker gty_posix_termio_worker;
+/* The POSIX managed worker is this platform's concrete native TermIO
+ * identity, also used by the existing shared RenderSource ABI. */
+typedef struct gty_termio gty_posix_termio_worker;
 
 /* Managed variant of the existing host-driven PosixTermIO. Owns exactly one
  * Salts Core thread and one PosixTermIO. Launch/allocator/PTY coordination
