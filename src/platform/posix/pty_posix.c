@@ -1,0 +1,291 @@
+#include <cleartty/pty_posix.h>
+#include "../../common/allocation_internal.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+struct gty_posix_pty {
+    stl_allocator allocator;
+    int master;
+    pid_t child;
+    uint16_t cols, rows;
+    bool reaped;
+    uint32_t exit_code;
+};
+
+static void release_fd(int fd) {
+    if (fd >= 0 && close(fd) != 0) abort();
+}
+
+static bool private_fd(int *fd) {
+    if (*fd < 0) return false;
+    if (*fd < 3) {
+        int moved = fcntl(*fd, F_DUPFD_CLOEXEC, 3);
+        if (moved < 0) return false;
+        release_fd(*fd);
+        *fd = moved;
+    }
+    return fcntl(*fd, F_SETFD, FD_CLOEXEC) == 0;
+}
+
+static bool set_size(int fd, uint16_t cols, uint16_t rows) {
+    struct winsize size = {0};
+    size.ws_col = cols;
+    size.ws_row = rows;
+    return ioctl(fd, TIOCSWINSZ, &size) == 0;
+}
+
+static void child_failure(int fd) {
+    const uint8_t failed = 1u;
+    ssize_t n;
+    do { n = write(fd, &failed, 1u); } while (n < 0 && errno == EINTR);
+    _exit(127);
+}
+
+static void launch_child(const gty_posix_pty_options *options, int master, int slave,
+    int report_read, int report_write) {
+    /* Native child path: no allocator, stdio, locale, logging or host locks. */
+    if (close(report_read) != 0 || close(master) != 0 ||
+        setsid() < 0 || ioctl(slave, TIOCSCTTY, 0) != 0)
+        child_failure(report_write);
+
+    const int signals[] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGPIPE, SIGCHLD,
+        SIGTSTP, SIGTTIN, SIGTTOU, SIGWINCH};
+    struct sigaction action = {0};
+    action.sa_handler = SIG_DFL;
+    if (sigemptyset(&action.sa_mask) != 0) child_failure(report_write);
+    for (size_t i = 0u; i < sizeof(signals) / sizeof(signals[0]); ++i)
+        if (sigaction(signals[i], &action, NULL) != 0) child_failure(report_write);
+    sigset_t empty;
+    if (sigemptyset(&empty) != 0 || sigprocmask(SIG_SETMASK, &empty, NULL) != 0)
+        child_failure(report_write);
+
+    for (int fd = 0; fd < 3; ++fd)
+        if (dup2(slave, fd) < 0) child_failure(report_write);
+    if (close(slave) != 0 ||
+        (options->directory != NULL && chdir(options->directory) != 0))
+        child_failure(report_write);
+    execve(options->executable, options->argv, options->envp);
+    child_failure(report_write);
+}
+
+static pid_t reap(pid_t child, int *status, int flags) {
+    pid_t result;
+    do { result = waitpid(child, status, flags); } while (result < 0 && errno == EINTR);
+    return result;
+}
+
+gty_status gty_posix_pty_launch(stl_allocator allocator,
+    const gty_posix_pty_options *options, gty_posix_pty **out_pty) {
+    if (!gty_allocator_valid(allocator) || options == NULL || out_pty == NULL ||
+        options->cols == 0u || options->rows == 0u ||
+        options->executable == NULL || options->executable[0] != '/' ||
+        options->argv == NULL || options->argv[0] == NULL ||
+        options->argv[0][0] == '\0' || options->envp == NULL ||
+        (options->directory != NULL && options->directory[0] != '/'))
+        return GTY_INVALID_ARGUMENT;
+    *out_pty = NULL;
+    void *storage = NULL;
+    size_t bytes = 0u;
+    gty_status status = gty_array_allocate(allocator, 1u, sizeof(gty_posix_pty),
+                                          &storage, &bytes);
+    if (status != GTY_OK) return status;
+    gty_posix_pty *pty = storage;
+    pty->allocator = allocator;
+    pty->master = -1;
+    pty->cols = options->cols;
+    pty->rows = options->rows;
+
+    int slave = -1, report[2] = {-1, -1};
+    char name[PATH_MAX];
+    status = GTY_DEPENDENCY_ERROR;
+    pty->master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+    if (!private_fd(&pty->master) || grantpt(pty->master) != 0 ||
+        unlockpt(pty->master) != 0 || ptsname_r(pty->master, name, sizeof(name)) != 0)
+        goto fail;
+    slave = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (!private_fd(&slave) || !set_size(slave, options->cols, options->rows))
+        goto fail;
+#if defined(__linux__)
+    if (pipe2(report, O_CLOEXEC) != 0) goto fail;
+#elif defined(__APPLE__)
+    if (pipe(report) != 0) goto fail;
+#else
+#error "Select an explicitly supported POSIX PTY platform"
+#endif
+    if (!private_fd(&report[0]) || !private_fd(&report[1])) goto fail;
+
+    pid_t child = fork();
+    if (child < 0) goto fail;
+    if (child == 0) launch_child(options, pty->master, slave, report[0], report[1]);
+
+    release_fd(slave);
+    slave = -1;
+    release_fd(report[1]);
+    report[1] = -1;
+    uint8_t result;
+    ssize_t n;
+    do { n = read(report[0], &result, 1u); } while (n < 0 && errno == EINTR);
+    release_fd(report[0]);
+    report[0] = -1;
+    if (n != 0) {
+        if (n < 0 && kill(child, SIGKILL) != 0 && errno != ESRCH) abort();
+        int child_status;
+        if (reap(child, &child_status, 0) != child) abort();
+        goto fail;
+    }
+    pty->child = child;
+    *out_pty = pty;
+    return GTY_OK;
+
+fail:
+    release_fd(report[0]);
+    release_fd(report[1]);
+    release_fd(slave);
+    release_fd(pty->master);
+    allocator.deallocate(allocator.context, storage, bytes);
+    return status;
+}
+
+static gty_status clock_ms(uint64_t *out) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return GTY_DEPENDENCY_ERROR;
+    *out = (uint64_t)now.tv_sec * UINT64_C(1000) + (uint64_t)now.tv_nsec / UINT64_C(1000000);
+    return GTY_OK;
+}
+
+gty_status gty_posix_pty_poll(gty_posix_pty *pty, unsigned events,
+    uint32_t timeout_ms, unsigned *out_ready) {
+    const unsigned mask = GTY_POSIX_PTY_READ | GTY_POSIX_PTY_WRITE;
+    if (pty == NULL || out_ready == NULL || events == 0u || (events & ~mask) != 0u)
+        return GTY_INVALID_ARGUMENT;
+    if (pty->master < 0) return GTY_CLOSED;
+    struct pollfd fd = {.fd = pty->master};
+    if ((events & GTY_POSIX_PTY_READ) != 0u) fd.events |= POLLIN;
+    if ((events & GTY_POSIX_PTY_WRITE) != 0u) fd.events |= POLLOUT;
+    const bool infinite = timeout_ms == UINT32_MAX;
+    uint64_t start = 0u;
+    if (!infinite) {
+        gty_status status = clock_ms(&start);
+        if (status != GTY_OK) return status;
+    }
+    uint64_t remaining = timeout_ms;
+    for (;;) {
+        const int delay = infinite ? -1 : remaining > (uint64_t)INT_MAX ? INT_MAX : (int)remaining;
+        int result = poll(&fd, 1u, delay);
+        if (result > 0) {
+            if ((fd.revents & POLLNVAL) != 0) return GTY_DEPENDENCY_ERROR;
+            unsigned ready = 0u;
+            if ((fd.revents & (POLLIN | POLLHUP | POLLERR)) != 0)
+                ready |= GTY_POSIX_PTY_READ;
+            if ((fd.revents & POLLOUT) != 0 &&
+                (fd.revents & (POLLHUP | POLLERR)) == 0)
+                ready |= GTY_POSIX_PTY_WRITE;
+            ready &= events;
+            if (ready == 0u) return GTY_CLOSED;
+            *out_ready = ready;
+            return GTY_OK;
+        }
+        if (result < 0 && errno != EINTR) return GTY_DEPENDENCY_ERROR;
+        if (!infinite) {
+            if (result == 0 && remaining <= (uint64_t)INT_MAX) return GTY_TIMEOUT;
+            uint64_t now;
+            gty_status status = clock_ms(&now);
+            if (status != GTY_OK) return status;
+            if (now < start) return GTY_INVALID_DATA;
+            if (now - start >= timeout_ms) return GTY_TIMEOUT;
+            remaining = timeout_ms - (now - start);
+        }
+    }
+}
+
+gty_status gty_posix_pty_read(gty_posix_pty *pty, uint8_t *buffer,
+    size_t capacity, size_t *out_read) {
+    if (pty == NULL || buffer == NULL || capacity == 0u || out_read == NULL)
+        return GTY_INVALID_ARGUMENT;
+    if (capacity > (size_t)SSIZE_MAX) return GTY_CAPACITY_EXCEEDED;
+    if (pty->master < 0) return GTY_CLOSED;
+    ssize_t n;
+    do { n = read(pty->master, buffer, capacity); } while (n < 0 && errno == EINTR);
+    if (n == 0 || (n < 0 && errno == EIO)) return GTY_CLOSED;
+    if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK ? GTY_TIMEOUT : GTY_IO_ERROR;
+    *out_read = (size_t)n;
+    return GTY_OK;
+}
+
+gty_status gty_posix_pty_write(gty_posix_pty *pty, const uint8_t *bytes,
+    size_t length, size_t *out_written) {
+    if (pty == NULL || out_written == NULL || (length != 0u && bytes == NULL))
+        return GTY_INVALID_ARGUMENT;
+    if (length > (size_t)SSIZE_MAX) return GTY_CAPACITY_EXCEEDED;
+    if (pty->master < 0) return GTY_CLOSED;
+    if (length == 0u) { *out_written = 0u; return GTY_OK; }
+    ssize_t n;
+    do { n = write(pty->master, bytes, length); } while (n < 0 && errno == EINTR);
+    if (n == 0 || (n < 0 && errno == EIO)) return GTY_CLOSED;
+    if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK ? GTY_TIMEOUT : GTY_IO_ERROR;
+    *out_written = (size_t)n;
+    return GTY_OK;
+}
+
+gty_status gty_posix_pty_resize(gty_posix_pty *pty, uint16_t cols, uint16_t rows) {
+    if (pty == NULL || cols == 0u || rows == 0u) return GTY_INVALID_ARGUMENT;
+    if (pty->master < 0) return GTY_CLOSED;
+    if (cols == pty->cols && rows == pty->rows) return GTY_OK;
+    if (!set_size(pty->master, cols, rows)) return GTY_DEPENDENCY_ERROR;
+    pty->cols = cols;
+    pty->rows = rows;
+    return GTY_OK;
+}
+
+static gty_status wait_child(gty_posix_pty *pty, int flags, uint32_t *out_code) {
+    if (pty == NULL || out_code == NULL) return GTY_INVALID_ARGUMENT;
+    if (!pty->reaped) {
+        int status;
+        pid_t result = reap(pty->child, &status, flags);
+        if (result == 0) return GTY_TIMEOUT;
+        if (result != pty->child) return GTY_DEPENDENCY_ERROR;
+        if (WIFEXITED(status)) pty->exit_code = (uint32_t)WEXITSTATUS(status);
+        else if (WIFSIGNALED(status)) pty->exit_code = 128u + (uint32_t)WTERMSIG(status);
+        else abort();
+        pty->reaped = true;
+        pty->child = 0;
+    }
+    *out_code = pty->exit_code;
+    return GTY_OK;
+}
+
+gty_status gty_posix_pty_poll_exit(gty_posix_pty *pty, uint32_t *out_code) {
+    return wait_child(pty, WNOHANG, out_code);
+}
+gty_status gty_posix_pty_wait(gty_posix_pty *pty, uint32_t *out_code) {
+    return wait_child(pty, 0, out_code);
+}
+gty_status gty_posix_pty_close(gty_posix_pty *pty) {
+    if (pty == NULL) return GTY_INVALID_ARGUMENT;
+    if (!pty->reaped) {
+        if (kill(-pty->child, SIGKILL) != 0 && errno != ESRCH)
+            return GTY_DEPENDENCY_ERROR;
+        uint32_t code;
+        gty_status status = gty_posix_pty_wait(pty, &code);
+        if (status != GTY_OK) return status;
+    }
+    release_fd(pty->master);
+    pty->master = -1;
+    return GTY_OK;
+}
+void gty_posix_pty_destroy(gty_posix_pty *pty) {
+    if (pty == NULL) return;
+    if (gty_posix_pty_close(pty) != GTY_OK) abort();
+    stl_allocator allocator = pty->allocator;
+    allocator.deallocate(allocator.context, pty, sizeof(*pty));
+}
