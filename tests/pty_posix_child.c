@@ -20,6 +20,8 @@ static int transfer(int fd, uint8_t *bytes, size_t length, int output) {
     return 1;
 }
 
+static void resize_signal(int signal_number) { (void)signal_number; }
+
 int main(int argc, char **argv) {
     if (argc != 3 || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) ||
         !isatty(STDERR_FILENO) || getsid(0) != getpid() ||
@@ -39,6 +41,11 @@ int main(int argc, char **argv) {
     sigset_t signals;
     if (sigemptyset(&signals) != 0 || sigaddset(&signals, SIGWINCH) != 0 ||
         sigprocmask(SIG_BLOCK, &signals, NULL) != 0) return 37;
+    /* Give SIGWINCH a non-ignored disposition while it is blocked for sigwait. */
+    struct sigaction resize_action = {0};
+    resize_action.sa_handler = resize_signal;
+    if (sigemptyset(&resize_action.sa_mask) != 0 ||
+        sigaction(SIGWINCH, &resize_action, NULL) != 0) return 37;
     uint8_t ready[] = "PTY-READY";
     if (!transfer(STDOUT_FILENO, ready, sizeof(ready) - 1u, 1)) return 38;
 
