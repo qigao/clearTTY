@@ -97,6 +97,26 @@ int main(int argc, char **argv) {
         return transfer(STDOUT_FILENO, confirmed, sizeof(confirmed) - 1u, 1) ? 23 : 60;
     }
 
+    if (strcmp(argv[1], "render-source") == 0) {
+        uint8_t content[] = "\x1b[2J\x1b[H\x1b[31mB\x1b[0mC"
+            "\x1b]4;1;#00ff00\x07\x1b]11;#778899\x07\x1b]12;#aabbcc\x07"
+            "\x1b[2;1HSCENE-READY";
+        if (!transfer(STDOUT_FILENO, content, sizeof(content) - 1u, 1)) return 61;
+        uint8_t input;
+        if (!transfer(STDIN_FILENO, &input, 1u, 0) || input != 'h') return 62;
+        uint8_t held[] = "\x1b[?2026h\x1b[3;1HHELD\x1b[6n";
+        uint8_t reply[6];
+        if (!transfer(STDOUT_FILENO, held, sizeof(held) - 1u, 1) ||
+            !transfer(STDIN_FILENO, reply, sizeof(reply), 0) ||
+            memcmp(reply, "\x1b[3;5R", sizeof(reply)) != 0) return 63;
+        /* An extra native byte sequence after the reply confirms the parser
+         * has admitted the hold and its content. It does not release mode2026. */
+        uint8_t confirmed[] = "\x1b[0m";
+        if (!transfer(STDOUT_FILENO, confirmed, sizeof(confirmed) - 1u, 1)) return 64;
+        if (!transfer(STDIN_FILENO, &input, 1u, 0) || input != '!') return 65;
+        return 23;
+    }
+
     if (strcmp(argv[1], "control-input") == 0) {
         uint8_t input[3];
         if (!transfer(STDIN_FILENO, input, sizeof(input), 0) ||
