@@ -447,10 +447,12 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_posix_termio_worker_activity_fd(other, &b_fd), GTY_OK);
         check_greater(a_fd, 2); check_greater(b_fd, 2);
         check_true(a_fd != b_fd);
-        check_true((fcntl(a_fd, F_GETFD) & FD_CLOEXEC) != 0);
-        check_true((fcntl(b_fd, F_GETFD) & FD_CLOEXEC) != 0);
-        check_true((fcntl(a_fd, F_GETFL) & O_NONBLOCK) != 0);
-        check_true((fcntl(b_fd, F_GETFL) & O_NONBLOCK) != 0);
+        const int a_flags = fcntl(a_fd, F_GETFD), b_flags = fcntl(b_fd, F_GETFD);
+        const int a_mode = fcntl(a_fd, F_GETFL), b_mode = fcntl(b_fd, F_GETFL);
+        check_true(a_flags >= 0 && (a_flags & FD_CLOEXEC) != 0);
+        check_true(b_flags >= 0 && (b_flags & FD_CLOEXEC) != 0);
+        check_true(a_mode >= 0 && (a_mode & O_NONBLOCK) != 0);
+        check_true(b_mode >= 0 && (b_mode & O_NONBLOCK) != 0);
         check_equal(worker_until_text(managed, &state, 0u, "PTY-READY"), GTY_OK);
         check_equal(worker_until_text(other, &other_state, 0u, "PTY-READY"), GTY_OK);
 
@@ -516,11 +518,13 @@ suite("actual POSIX child through shared terminal owner") {
         /* Deregister our local poll array before retiring the borrowed FD. */
         fds[0].fd = fds[1].fd = -1;
         gty_posix_termio_worker_destroy(other); other = NULL;
-        check_equal(fcntl(b_fd, F_GETFD), -1);
-        check_equal(errno, EBADF);
+        const int b_retired = fcntl(b_fd, F_GETFD), b_errno = errno;
+        check_equal(b_retired, -1);
+        check_equal(b_errno, EBADF);
         gty_posix_termio_worker_destroy(managed); managed = NULL;
-        check_equal(fcntl(a_fd, F_GETFD), -1);
-        check_equal(errno, EBADF);
+        const int a_retired = fcntl(a_fd, F_GETFD), a_errno = errno;
+        check_equal(a_retired, -1);
+        check_equal(a_errno, EBADF);
     }
 
     it("native notification wait publishes a real worker failure, not a false clean exit") {
