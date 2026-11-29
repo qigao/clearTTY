@@ -49,6 +49,34 @@ int main(int argc, char **argv) {
     uint8_t ready[] = "PTY-READY";
     if (!transfer(STDOUT_FILENO, ready, sizeof(ready) - 1u, 1)) return 38;
 
+    if (strcmp(argv[1], "terminal") == 0) {
+        uint8_t query[] = "\x1b[2J\x1b[H\x1b[38;2;10;20;30mA\x1b[0m\x1b[6n";
+        uint8_t reply[6];
+        if (!transfer(STDOUT_FILENO, query, sizeof(query) - 1u, 1) ||
+            !transfer(STDIN_FILENO, reply, sizeof(reply), 0) ||
+            memcmp(reply, "\x1b[1;2R", sizeof(reply)) != 0) return 46;
+        uint8_t confirmed[] = "\x1b[2;1HREADY";
+        if (!transfer(STDOUT_FILENO, confirmed, sizeof(confirmed) - 1u, 1)) return 47;
+        int resized;
+        if (sigwait(&signals, &resized) != 0 || resized != SIGWINCH ||
+            ioctl(STDIN_FILENO, TIOCGWINSZ, &size) != 0 ||
+            size.ws_col != 101u || size.ws_row != 37u) return 48;
+        uint8_t input[3];
+        if (!transfer(STDIN_FILENO, input, sizeof(input), 0) ||
+            memcmp(input, "xyz", sizeof(input)) != 0) return 49;
+        uint8_t alternate[] = "\x1b[?1049h\x1b[HALT";
+        if (!transfer(STDOUT_FILENO, alternate, sizeof(alternate) - 1u, 1)) return 50;
+        uint8_t finish;
+        if (!transfer(STDIN_FILENO, &finish, 1u, 0) || finish != '!') return 51;
+        uint8_t final[] = "\x1b[?1049l\x1b[?2026h\x1b[3;1HDONE";
+        if (!transfer(STDOUT_FILENO, final, sizeof(final) - 1u, 1)) return 52;
+        return 23;
+    }
+    if (strcmp(argv[1], "invalid-vt") == 0) {
+        uint8_t bad[] = {0xc3u, 0x28u};
+        return transfer(STDOUT_FILENO, bad, sizeof(bad), 1) ? 24 : 53;
+    }
+
     if (strcmp(argv[1], "hold") == 0) {
         uint8_t b;
         return transfer(STDIN_FILENO, &b, 1u, 0) ? 39 : 40;
