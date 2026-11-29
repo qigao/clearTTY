@@ -667,6 +667,18 @@ suite("threaded terminal IO") {
         check_equal(queued_state.cells[0].attrs & GTY_ATTR_BACKGROUND_SET, 0u);
         check_equal(gty_termio_enqueue_input(queued_termio, (const uint8_t *)"n", 1u), GTY_OK);
     }
+    it("rejects a valid POSIX launch representation before entering ConPTY") {
+        char *argv[] = {"sh", NULL};
+        char *envp[] = {NULL};
+        const gty_session_options options = {
+            .cols = 40u, .rows = 4u, .cell_width = 8u, .cell_height = 16u,
+            .cursor_style = GTY_CURSOR_DEFAULT_STYLE, .colors = gty_terminal_colors_defaults(),
+            .launch_kind = GTY_SESSION_LAUNCH_POSIX, .posix = {"/bin/sh", argv, envp}
+        };
+        check_equal(gty_session_options_validate(&options), GTY_OK);
+        check_equal(gty_termio_launch(gty_heap_allocator(), &options, &queued_termio), GTY_INVALID_ARGUMENT);
+        check_null(queued_termio);
+    }
     it("rejects archives before invoking an invalid child command") {
         gty_session_options options = {
             .cols = 40u, .rows = 4u, .command_line = vstr_from_cstr("cleartty-nonexistent-child.exe"),
