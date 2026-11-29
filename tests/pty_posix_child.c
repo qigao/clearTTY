@@ -142,6 +142,21 @@ int main(int argc, char **argv) {
         return transfer(STDOUT_FILENO, final, sizeof(final) - 1u, 1) ? 23 : 70;
     }
 
+    if (strcmp(argv[1], "clipboard") == 0) {
+        uint8_t requests[] = "\x1b[2J\x1b[H\x1b[?2004h"
+            "\x1b]52;c;5Lit5paH\x07\x1b]52;s;?\x07CLIP-READY";
+        if (!transfer(STDOUT_FILENO, requests, sizeof(requests) - 1u, 1)) return 80;
+        const char expected[] = "\x1b]52;s;5Lit5paH\x1b\\";
+        uint8_t reply[sizeof(expected) - 1u];
+        if (!transfer(STDIN_FILENO, reply, sizeof(reply), 0) ||
+            memcmp(reply, expected, sizeof(reply)) != 0) return 81;
+        uint8_t ready_reply[] = "\x1b[2;1HCLIP-CHECKED";
+        if (!transfer(STDOUT_FILENO, ready_reply, sizeof(ready_reply) - 1u, 1)) return 82;
+        uint8_t finish;
+        if (!transfer(STDIN_FILENO, &finish, 1u, 0) || finish != '!') return 83;
+        return 23;
+    }
+
     if (strcmp(argv[1], "navigation") == 0) {
         uint8_t content[] = "\x1b[2J\x1b[H"
             "\x1b]133;A\x07$ \x1b]133;B\x07one\r\n"

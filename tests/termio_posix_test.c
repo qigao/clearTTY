@@ -633,7 +633,9 @@ suite("actual POSIX child through shared terminal owner") {
         check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
         options.posix.envp = envp;
         options.clipboard_permissions = GTY_OSC52_READ;
-        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_STATE);
+        check_equal(gty_posix_termio_launch(selected, &options, &io), GTY_INVALID_STATE);
+        options.clipboard_permissions = 4u;
+        check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_ARGUMENT);
         options.clipboard_permissions = 0u;
         options.keyboard_protocol = true;
         check_equal(gty_termio_launch(selected, &options, &managed), GTY_INVALID_STATE);
@@ -1200,6 +1202,31 @@ static gty_status denied_write(void *context, vstr text) {
 }
 CMETA_IMPLEMENTS(gty_clipboard_port, denied_clipboard, 0u, .read = denied_read, .write = denied_write);
 
+/* The port is the only injected boundary. Actual PTY/parser, shared queue,
+ * Session provider and worker ACK run unchanged. */
+typedef struct clipboard_probe {
+    thrd_t controller;
+    unsigned reads, writes;
+    bool wrong_thread, written;
+    gty_status failure;
+} clipboard_probe;
+static gty_status clipboard_read(void *context, stl_allocator allocator, size_t maximum, gty_owned_bytes *out) {
+    clipboard_probe *probe = context;
+    ++probe->reads;
+    if (!thrd_equal(probe->controller, thrd_current())) probe->wrong_thread = true;
+    if (maximum != GTY_OSC52_MAX_TEXT_BYTES || !probe->written) return GTY_INVALID_DATA;
+    return gty_owned_bytes_copy(allocator, vstr_from_cstr("\xe4\xb8\xad\xe6\x96\x87"), maximum, out);
+}
+static gty_status clipboard_write(void *context, vstr text) {
+    clipboard_probe *probe = context;
+    ++probe->writes;
+    if (!thrd_equal(probe->controller, thrd_current())) probe->wrong_thread = true;
+    probe->written = vstr_eq(text, vstr_from_cstr("\xe4\xb8\xad\xe6\x96\x87"));
+    if (!probe->written) return GTY_INVALID_DATA;
+    return probe->failure;
+}
+CMETA_IMPLEMENTS(gty_clipboard_port, clipboard_test_port, 0u, .read = clipboard_read, .write = clipboard_write);
+
 suite("native POSIX Session provider without a graphics host") {
     static gty_count_budget sessions, threads;
     static gty_count_reservation session_group, thread_group;
@@ -1343,4 +1370,53 @@ suite("native POSIX Session provider without a graphics host") {
         check_equal(gty_session_registry_used(registry),(size_t)0u);
         check_equal(sessions.used,UINT64_C(0)); check_equal(threads.used,UINT64_C(0));
     }
+
+    for (unsigned fail_port = 0u; fail_port < 2u; ++fail_port) {
+    it("services actual OSC52 on the controller without paste framing or retry failure=%u", fail_port) {
+        char *argv[] = {"cleartty-posix-child", "clipboard", "/", NULL};
+        char *envp[] = {"CLEARTTY_PTY_MARKER=explicit environment", "TERM=xterm-256color", NULL};
+        const gty_session_options options = {
+            .cols=80u,.rows=24u,.history_rows=32u,.cell_width=8u,.cell_height=16u,
+            .directory=vstr_from_cstr("/"),.cursor_style=GTY_CURSOR_DEFAULT_STYLE,
+            .colors=gty_terminal_colors_defaults(),.launch_kind=GTY_SESSION_LAUNCH_POSIX,
+            .posix={CLEARTTY_POSIX_PTY_CHILD,argv,envp},
+            .clipboard_permissions=GTY_OSC52_READ | GTY_OSC52_WRITE
+        };
+        check_equal(gty_session_create(allocator,registry,&session_group,&thread_group,
+            backend,&options,&session),GTY_OK);
+        gty_termio *borrowed = gty_session_io(session);
+        check_equal(gty_render_state_init(allocator,&state,24u,80u),GTY_OK);
+        check_equal(worker_until_text(borrowed,&state,0u,"CLIP-READY"),GTY_OK);
+        clipboard_probe probe = {.controller=thrd_current(),
+            .failure=fail_port != 0u ? GTY_IO_ERROR : GTY_OK};
+        const gty_clipboard_port port = clipboard_test_port_as_gty_clipboard_port(&probe);
+        check_equal(gty_session_service_clipboard(session,&port),probe.failure);
+        check_equal(probe.writes,1u); check_equal(probe.reads,0u);
+        check_true(probe.written); check_false(probe.wrong_thread);
+        if (fail_port != 0u) {
+            check_equal(gty_session_service_clipboard(session,&port),GTY_IO_ERROR);
+            check_equal(probe.writes,1u); check_equal(probe.reads,0u);
+            check_equal(gty_session_enqueue_input(session,vstr_from_cstr("!")),GTY_IO_ERROR);
+            gty_status execution;
+            check_equal(gty_posix_termio_worker_join(borrowed,&execution),GTY_OK);
+            check_equal(execution,GTY_IO_ERROR);
+        } else {
+            check_equal(gty_session_service_clipboard(session,&port),GTY_OK);
+            check_equal(probe.reads,1u); check_false(probe.wrong_thread);
+            check_equal(worker_until_text(borrowed,&state,1u,"CLIP-CHECKED"),GTY_OK);
+            check_equal(gty_session_service_clipboard(session,&port),GTY_OK);
+            check_equal(probe.reads,1u); check_equal(probe.writes,1u);
+            check_equal(gty_session_enqueue_input(session,vstr_from_cstr("!")),GTY_OK);
+            gty_status execution;
+            uint32_t code;
+            check_equal(gty_posix_termio_worker_join(borrowed,&execution),GTY_OK);
+            check_equal(execution,GTY_OK);
+            check_equal(gty_posix_termio_worker_wait_exit(borrowed,&code),GTY_OK);
+            check_equal(code,23u);
+        }
+        /* Fixture teardown ends all borrows, joins/retires and checks the
+         * selected allocator, including the still-pending query on failure. */
+    }
+    }
+
 }

@@ -6,6 +6,7 @@
 #include "../link_current_internal.h"
 #include "../../term/navigation_owner_internal.h"
 #include "../../term/preedit_owner_internal.h"
+#include "../../term/clipboard_owner_internal.h"
 #include "image_media_win32.h"
 #include "../../common/owned_bytes_internal.h"
 
@@ -32,9 +33,7 @@ enum {
     GTY_TERMIO_STOPPED = 3,
     GTY_TERMIO_READ_CAPACITY = 16384,
     GTY_TERMIO_INPUT_CAPACITY = 65536,
-    GTY_TERMIO_RING_COUNT = 4,
-    GTY_TERMIO_CLIPBOARD_STORAGE = 32 * sizeof(void *),
-    GTY_TERMIO_CLIPBOARD_BYTES = 65536,
+    GTY_TERMIO_RING_COUNT = 3,
     /* Salts byte ring requires a power-of-two capacity. Fixed2048-byte slots
      * preserve record boundaries and leave31 usable entries in64KiB. */
     GTY_TERMIO_NOTIFICATION_SLOT_BYTES = 2048,
@@ -43,13 +42,6 @@ enum {
     GTY_TERMIO_INPUT_MAX_BYTES = GTY_TERMIO_INPUT_CAPACITY - 1
 };
 _Static_assert(sizeof(gty_notification)<=GTY_TERMIO_NOTIFICATION_SLOT_BYTES,"Notification record fits one fixed ring slot");
-typedef struct gty_termio_clipboard_message {
-    size_t bytes, length;
-    char selection;
-    bool query;
-    /* UTF-8 payload immediately follows this fixed header in the same block. */
-} gty_termio_clipboard_message;
-
 struct gty_termio {
     stl_allocator allocator; /* Immutable through reader/writer join and final free. */
     gty_pty *pty;
@@ -64,13 +56,10 @@ struct gty_termio {
     HANDLE input_event;
     ring_spsc_t *input_ring;
     ring_spsc_t *reply_ring;
-    ring_spsc_t *clipboard_ring;
     ring_spsc_t *notification_ring;
     uint8_t *notification_storage; /* One selected-allocator block; enabled policy only. */
     bool notification_ready;
-    uint8_t clipboard_storage[GTY_TERMIO_CLIPBOARD_STORAGE];
-    size_t clipboard_bytes; /* terminal_lock; includes a GUI-owned active message. */
-    bool clipboard_ready;
+    gty_clipboard_owner clipboard; /* terminal_lock; includes controller borrow. */
     vec_alloc_t *ring_controls; /* Frozen after both aligned elements initialize. */
     uint8_t input_storage[GTY_TERMIO_INPUT_CAPACITY];
     uint8_t reply_storage[GTY_TERMIO_INPUT_CAPACITY];
@@ -115,41 +104,13 @@ static gty_status gty_termio_reply(void *context, const uint8_t *bytes, size_t l
     return SetEvent(termio->input_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
 
-/* Parser callback owns terminal_lock; copies one selected bounded record and
- * publishes its pointer to the sole GUI consumer. No native/GUI calls here. */
+/* Parser callback under terminal_lock. Native wake follows shared queue
+ * publication; the GUI controller alone calls the clipboard port. */
 static gty_status gty_termio_clipboard(void *context, const gty_osc52_request *request) {
     gty_termio *io = context;
-    size_t bytes = sizeof(gty_termio_clipboard_message)+request->text.len;
-    if (bytes > GTY_TERMIO_CLIPBOARD_BYTES-io->clipboard_bytes) return GTY_CAPACITY_EXCEEDED;
-    void *storage = NULL; size_t extent;
-    gty_status status = gty_array_allocate(io->allocator,bytes,1u,&storage,&extent);
+    const gty_status status = gty_clipboard_owner_enqueue(&io->clipboard, io->allocator, request);
     if (status != GTY_OK) return status;
-    gty_termio_clipboard_message *message = storage;
-    uint8_t *slot = ring_spsc_write_acquire(io->clipboard_ring,sizeof(message));
-    if (slot == NULL) { io->allocator.deallocate(io->allocator.context,message,extent); return GTY_CAPACITY_EXCEEDED; }
-    message->bytes = extent; message->length = request->text.len;
-    message->query = request->query; message->selection = request->selection;
-    if (request->text.len != 0u) memcpy(message+1,request->text.data,request->text.len);
-    io->clipboard_bytes += extent;
-    memcpy(slot,&message,sizeof(message)); ring_spsc_write_release(io->clipboard_ring,sizeof(message));
     return SetEvent(io->damage_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
-}
-static gty_termio_clipboard_message *gty_termio_clipboard_take(gty_termio *io) {
-    size_t available; uint8_t *slot = ring_spsc_read_acquire(io->clipboard_ring,&available);
-    if (slot == NULL || available == 0u) return NULL;
-    if (available < sizeof(gty_termio_clipboard_message *)) abort(); /* Private queue invariant. */
-    gty_termio_clipboard_message *message;
-    memcpy(&message,slot,sizeof(message)); ring_spsc_read_release(io->clipboard_ring,sizeof(message));
-    return message;
-}
-/* Exclusive cleanup after producer join (or before either thread was started). */
-static void gty_termio_clipboard_discard(gty_termio *io) {
-    if (!io->clipboard_ready) return;
-    gty_termio_clipboard_message *message;
-    while ((message = gty_termio_clipboard_take(io)) != NULL) {
-        io->clipboard_bytes -= message->bytes;
-        io->allocator.deallocate(io->allocator.context,message,message->bytes);
-    }
 }
 
 /* Before child/reader creation, without terminal_lock. No per-message allocation. */
@@ -347,9 +308,8 @@ static gty_status gty_termio_construct(stl_allocator allocator, uint16_t cols, u
     if (ring_status != STL_OK) { status = gty_allocation_status(ring_status); goto cleanup_event; }
     termio->input_ring = vec_alloc_at(termio->ring_controls, 0u);
     termio->reply_ring = vec_alloc_at(termio->ring_controls, 1u);
-    termio->clipboard_ring = vec_alloc_at(termio->ring_controls, 2u);
-    termio->notification_ring = vec_alloc_at(termio->ring_controls, 3u);
-    if (termio->input_ring == NULL || termio->reply_ring == NULL || termio->clipboard_ring == NULL) { status = GTY_INVALID_DATA; goto cleanup_event; }
+    termio->notification_ring = vec_alloc_at(termio->ring_controls, 2u);
+    if (termio->input_ring == NULL || termio->reply_ring == NULL) { status = GTY_INVALID_DATA; goto cleanup_event; }
     if (termio->notification_ring == NULL) { status=GTY_INVALID_DATA; goto cleanup_event; }
     termio->damage_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     termio->input_event = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -359,12 +319,10 @@ static gty_status gty_termio_construct(stl_allocator allocator, uint16_t cols, u
     }
     if (!ring_spsc_init(termio->input_ring, termio->input_storage,
                          sizeof(termio->input_storage)) ||
-        !ring_spsc_init(termio->reply_ring, termio->reply_storage, sizeof(termio->reply_storage)) ||
-        !ring_spsc_init(termio->clipboard_ring,termio->clipboard_storage,sizeof(termio->clipboard_storage))) {
+        !ring_spsc_init(termio->reply_ring, termio->reply_storage, sizeof(termio->reply_storage))) {
         status = GTY_DEPENDENCY_ERROR;
         goto cleanup_event;
     }
-    termio->clipboard_ready = true;
     if (notifications.desktop || notifications.command_finished!=GTY_NOTIFICATION_NEVER) {
         status=gty_termio_notification_initialize(termio); if (status!=GTY_OK) goto cleanup_event;
     }
@@ -407,7 +365,7 @@ static gty_status gty_termio_construct(stl_allocator allocator, uint16_t cols, u
 
 cleanup_event:
     gty_termio_notification_discard(termio);
-    gty_termio_clipboard_discard(termio);
+    gty_clipboard_owner_discard(&termio->clipboard, termio->allocator);
     vec_alloc_destroy(termio->ring_controls);
     if (termio->input_event != NULL) gty_termio_release_handle(termio->input_event);
     if (termio->damage_event != NULL) gty_termio_release_handle(termio->damage_event);
@@ -491,28 +449,23 @@ gty_status gty_termio_service_clipboard(gty_termio *io, const gty_clipboard_port
     if (InterlockedCompareExchange(&io->lifecycle,0,0) != GTY_TERMIO_RUNNING) return GTY_INVALID_STATE;
     EnterCriticalSection(&io->terminal_lock);
     gty_status status = io->reader_status;
-    gty_termio_clipboard_message *message = NULL;
-    if (status == GTY_OK || status == GTY_CLOSED) message = gty_termio_clipboard_take(io);
+    const gty_clipboard_message *message = NULL;
+    if (status == GTY_OK || status == GTY_CLOSED) message = gty_clipboard_owner_take(&io->clipboard);
     LeaveCriticalSection(&io->terminal_lock);
     if (status != GTY_OK && status != GTY_CLOSED) return status;
     if (message == NULL) return GTY_OK;
-    gty_clipboard_port selected = *port; /* Mutable generated view, original stays borrowed/const. */
-    gty_owned_bytes text = {0},reply = {0};
+    gty_owned_bytes reply = {0};
     if (status == GTY_CLOSED) status = GTY_OK; /* Peer EOF cancels native access. */
-    else if (message->query) {
-        /* Bind the GUI queued-input producer before any native read; a caller
-         * that selected synchronous input cannot accept this protocol reply. */
-        if (InterlockedCompareExchange(&io->input_mode,2,0) == 1) status = GTY_INVALID_STATE;
-        else status = gty_clipboard_port_read(&selected,io->allocator,GTY_OSC52_MAX_TEXT_BYTES,&text);
-        if (status == GTY_OK && (text.bytes.data == NULL || !gty_owned_bytes_matches(&text,io->allocator))) status = GTY_INVALID_DATA;
-        if (status == GTY_OK) status = gty_osc52_reply(io->allocator,message->selection,text.bytes,&reply);
-        if (status == GTY_OK) status = gty_termio_enqueue_input(io,(const uint8_t *)reply.bytes.data,reply.bytes.len);
-    } else status = gty_clipboard_port_write(&selected,vstr_from_buf((const char *)(message+1),message->length));
-    gty_owned_bytes_destroy(&text); gty_owned_bytes_destroy(&reply);
-    size_t extent = message->bytes;
-    io->allocator.deallocate(io->allocator.context,message,extent);
+    else if (message->query && InterlockedCompareExchange(&io->input_mode,2,0) == 1)
+        status = GTY_INVALID_STATE; /* Reject incompatible input before native read. */
+    else {
+        status = gty_clipboard_message_exchange(message, io->allocator, port, &reply);
+        if (status == GTY_OK && message->query)
+            status = gty_termio_enqueue_input(io, (const uint8_t *)reply.bytes.data, reply.bytes.len);
+    }
+    gty_owned_bytes_destroy(&reply);
     EnterCriticalSection(&io->terminal_lock);
-    io->clipboard_bytes -= extent;
+    gty_clipboard_owner_finish(&io->clipboard, io->allocator);
     if (status != GTY_OK && io->reader_status == GTY_OK) io->reader_status = status;
     LeaveCriticalSection(&io->terminal_lock);
     return status;
@@ -1083,7 +1036,7 @@ void gty_termio_destroy(gty_termio *termio) {
     if (termio == NULL) return;
     /* A failed join cannot authorize freeing storage still borrowed by IO. */
     if (gty_termio_stop(termio) != GTY_OK) abort();
-    gty_termio_clipboard_discard(termio);
+    gty_clipboard_owner_discard(&termio->clipboard, termio->allocator);
     gty_termio_notification_discard(termio);
     gty_pty_destroy(termio->pty);
     gty_terminal_destroy(&termio->terminal);

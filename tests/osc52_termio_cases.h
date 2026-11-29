@@ -133,7 +133,7 @@ suite("native bounded OSC52 ownership") {
         const char expected[] = "\x1b]52;s;5Lit5paHDQo=\x1b\\";
         check_equal(count,sizeof(expected)-1u); check_equal(bytes,expected,count);
         ring_spsc_read_release(io->input_ring,count);
-        check_equal(memory.used,retained); check_equal(io->clipboard_bytes,(size_t)0u);
+        check_equal(memory.used,retained); check_equal(io->clipboard.bytes,(size_t)0u);
         check_equal(gty_termio_service_clipboard(io,&port),GTY_OK); check_equal(p.reads,1u);
     }
     it("bounds the pointer FIFO to31 requests and reuses slots without coalescing") {
@@ -145,13 +145,13 @@ suite("native bounded OSC52 ownership") {
             if (i == 0u) check_equal(osc52_io_feed(io,"\x1b]52;c;\x07"),GTY_OK);
         }
         check_equal(p.writes,0u); check_equal(gty_termio_service_clipboard(io,&port),GTY_OK);
-        check_equal(p.writes,1u); check_equal(p.written,""); check_equal(io->clipboard_bytes,(size_t)0u);
+        check_equal(p.writes,1u); check_equal(p.written,""); check_equal(io->clipboard.bytes,(size_t)0u);
     }
     it("rejects the queued byte budget after decoding without allocating or publishing a second request") {
         text = tstr_new_len(NULL,GTY_OSC52_MAX_TEXT_BYTES); check_not_null(text); memset(text,'A',tstr_len(text));
         check_equal(gty_osc52_reply(gty_heap_allocator(),'c',tstr_to_v(text),&frame),GTY_OK);
         check_equal(osc52_io_feed(io,frame.bytes.data),GTY_OK); size_t calls = memory.calls,retained = memory.used;
-        check_equal(io->clipboard_bytes,sizeof(gty_termio_clipboard_message)+tstr_len(text));
+        check_equal(io->clipboard.bytes,sizeof(gty_clipboard_message)+tstr_len(text));
         check_equal(osc52_io_feed(io,frame.bytes.data),GTY_CAPACITY_EXCEEDED);
         check_equal(memory.calls,calls+1u); check_equal(memory.used,retained);
         check_equal(gty_termio_service_clipboard(io,&port),GTY_OK); check_equal(tstr_len(p.written),tstr_len(text));
@@ -163,14 +163,14 @@ suite("native bounded OSC52 ownership") {
         size_t retained = memory.used; memory.fail_at = memory.calls+point;
         memory.failure = capacity ? STL_CAPACITY_EXCEEDED : STL_OUT_OF_MEMORY;
         check_equal(osc52_io_feed(io,"\x1b]52;c;QQ==\x07"),capacity ? GTY_CAPACITY_EXCEEDED : GTY_OUT_OF_MEMORY);
-        check_equal(memory.calls,memory.fail_at); check_equal(memory.used,retained); check_equal(io->clipboard_bytes,(size_t)0u);
+        check_equal(memory.calls,memory.fail_at); check_equal(memory.used,retained); check_equal(io->clipboard.bytes,(size_t)0u);
         check_equal(gty_termio_service_clipboard(io,&port),GTY_OK); check_equal(p.writes,0u);
     }
     }
     }
     for (unsigned exact = 0u; exact < 2u; ++exact) {
     it("admits the exact overlapping decode and request peak and refuses peak minus one exact=%u",exact) {
-        size_t retained=memory.used, request_bytes=sizeof(gty_termio_clipboard_message)+1u;
+        size_t retained=memory.used, request_bytes=sizeof(gty_clipboard_message)+1u;
         /* QQ== uses three output-capacity bytes plus the owner terminator,
          * still live while the FIFO copies its one decoded text byte. */
         size_t peak=retained+4u+request_bytes;
@@ -188,7 +188,7 @@ suite("native bounded OSC52 ownership") {
         check_equal(osc52_io_feed(io,"\x1b]52;c;?\x07"),GTY_OK);
         p.partial = true; p.status = failures[i];
         check_equal(gty_termio_service_clipboard(io,&port),failures[i]); check_equal(p.reads,1u);
-        check_equal(io->clipboard_bytes,(size_t)0u); check_equal(ring_spsc_read_available(io->input_ring),(size_t)0u);
+        check_equal(io->clipboard.bytes,(size_t)0u); check_equal(ring_spsc_read_available(io->input_ring),(size_t)0u);
         check_equal(gty_termio_service_clipboard(io,&port),failures[i]); check_equal(p.reads,1u);
     }
     }
@@ -200,7 +200,7 @@ suite("native bounded OSC52 ownership") {
         memory.fail_at=memory.calls+point; memory.failure=capacity!=0u?STL_CAPACITY_EXCEEDED:STL_OUT_OF_MEMORY;
         gty_status expected=capacity!=0u?GTY_CAPACITY_EXCEEDED:GTY_OUT_OF_MEMORY;
         check_equal(gty_termio_service_clipboard(io,&port),expected);
-        check_equal(p.reads,1u); check_equal(memory.used,baseline); check_equal(io->clipboard_bytes,(size_t)0u);
+        check_equal(p.reads,1u); check_equal(memory.used,baseline); check_equal(io->clipboard.bytes,(size_t)0u);
         check_equal(ring_spsc_read_available(io->input_ring),(size_t)0u);
         check_equal(gty_termio_service_clipboard(io,&port),expected); check_equal(p.reads,1u);
     }
@@ -226,7 +226,7 @@ suite("native bounded OSC52 ownership") {
     it("rejects successful NULL native output and never publishes a reply prefix") {
         check_equal(osc52_io_feed(io,"\x1b]52;c;?\x07"),GTY_OK); p.null_success = true;
         check_equal(gty_termio_service_clipboard(io,&port),GTY_INVALID_DATA);
-        check_equal(ring_spsc_read_available(io->input_ring),(size_t)0u); check_equal(io->clipboard_bytes,(size_t)0u);
+        check_equal(ring_spsc_read_available(io->input_ring),(size_t)0u); check_equal(io->clipboard.bytes,(size_t)0u);
     }
     for (unsigned oversized = 0u; oversized < 2u; ++oversized) {
     it("validates native query text before encoding or publishing oversized=%u",oversized) {
@@ -236,7 +236,7 @@ suite("native bounded OSC52 ownership") {
         } else p.value = "\xc0\xaf";
         check_equal(osc52_io_feed(io,"\x1b]52;c;?\x07"),GTY_OK);
         check_equal(gty_termio_service_clipboard(io,&port),oversized ? GTY_CAPACITY_EXCEEDED : GTY_INVALID_DATA);
-        check_equal(p.reads,1u); check_equal(io->clipboard_bytes,(size_t)0u);
+        check_equal(p.reads,1u); check_equal(io->clipboard.bytes,(size_t)0u);
         check_equal(ring_spsc_read_available(io->input_ring),(size_t)0u);
     }
     }
@@ -253,14 +253,14 @@ suite("native bounded OSC52 ownership") {
         io->input_mode = 1;
         check_equal(osc52_io_feed(io,"\x1b]52;c;?\x07"),GTY_OK);
         check_equal(gty_termio_service_clipboard(io,&port),GTY_INVALID_STATE);
-        check_equal(p.reads,0u); check_equal(p.writes,0u); check_equal(io->clipboard_bytes,(size_t)0u);
+        check_equal(p.reads,0u); check_equal(p.writes,0u); check_equal(io->clipboard.bytes,(size_t)0u);
         check_equal(ring_spsc_read_available(io->input_ring),(size_t)0u);
     }
     it("cancels queued native access after EOF and frees pending records after joined shutdown") {
         check_equal(osc52_io_feed(io,"\x1b]52;c;QQ==\x07\x1b]52;c;?\x07"),GTY_OK);
         io->reader_status = GTY_CLOSED;
         check_equal(gty_termio_service_clipboard(io,&port),GTY_OK); check_equal(p.writes,0u); check_equal(p.reads,0u);
-        check_greater(io->clipboard_bytes,(size_t)0u); io->lifecycle = GTY_TERMIO_STOPPED;
+        check_greater(io->clipboard.bytes,(size_t)0u); io->lifecycle = GTY_TERMIO_STOPPED;
         check_equal(gty_termio_service_clipboard(io,&port),GTY_INVALID_STATE);
         gty_termio_destroy(io); io = NULL; check_equal(memory.used,(size_t)0u);
         check_equal(p.reads,0u); check_equal(p.writes,0u);
