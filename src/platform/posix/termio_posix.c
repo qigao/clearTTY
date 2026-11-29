@@ -1,4 +1,4 @@
-#include <cleartty/termio_posix_worker.h>
+#include <cleartty/render_source_posix.h>
 #include <cleartty/terminal.h>
 #include "../../common/allocation_internal.h"
 #include "posix_io_internal.h"
@@ -462,11 +462,27 @@ void gty_posix_termio_destroy(gty_posix_termio *io) {
 }
 
 
+/* One synchronous presentation request, borrowed only through its ACK.
+ * Resize retains its existing exact-token mailbox. No raw Screen escapes. */
+typedef enum worker_render_kind {
+    WORKER_RENDER_DIMENSIONS, WORKER_RENDER_METRICS, WORKER_RENDER_SYNC,
+    WORKER_RENDER_RELEASE, WORKER_RENDER_REBASE
+} worker_render_kind;
+typedef struct worker_render_request {
+    worker_render_kind kind;
+    uint32_t width, height;
+    gty_render_state *snapshot;
+    const gty_terminal_colors *colors;
+    uint32_t rows, cols;
+    size_t copied;
+    gty_status status;
+} worker_render_request;
+
 /* Managed service over the same owner pump. The gate protects published
- * worker completion and one synchronous snapshot borrow. Never hold it
- * across the pump, snapshot execution, child wait or thread join. The only
+ * worker completion and one synchronous presentation borrow. Never hold it
+ * across the pump, request execution, child wait or thread join. The only
  * nested lock order is controller gate -> TermIO admission. */
-struct gty_posix_termio_worker {
+struct gty_termio {
     stl_allocator allocator;
     gty_posix_termio *io;
     mtx_t gate;
@@ -477,9 +493,7 @@ struct gty_posix_termio_worker {
     bool notification_pending;
     uint64_t activity;
     gty_status execution, shutdown_failure;
-    gty_render_state *snapshot;
-    gty_status snapshot_status;
-    size_t snapshot_rows;
+    worker_render_request *render_request;
 };
 
 static void worker_lock(gty_posix_termio_worker *worker) {
@@ -520,24 +534,53 @@ static void worker_activity(gty_posix_termio_worker *worker) {
     worker_notify(worker);
 }
 
+/* Sole terminal owner, also after verified native join. These are actual
+ * shared Screen operations, not cached GUI values or optional stubs. */
+static gty_status execute_render_request(gty_posix_termio *io, worker_render_request *request) {
+    if (io->failure != GTY_OK) return io->failure;
+    gty_screen *screen = &io->terminal.screen;
+    switch (request->kind) {
+    case WORKER_RENDER_DIMENSIONS:
+        request->rows = screen->rows;
+        request->cols = screen->cols;
+        return GTY_OK;
+    case WORKER_RENDER_METRICS:
+        if (request->width == screen->cell_width && request->height == screen->cell_height)
+            return GTY_OK;
+        {
+            const gty_status status = gty_screen_set_synchronized_output(screen, false);
+            if (status != GTY_OK) return status;
+        }
+        screen->cell_width = request->width;
+        screen->cell_height = request->height;
+        gty_screen_mark_all_dirty(screen);
+        return GTY_OK;
+    case WORKER_RENDER_SYNC:
+        return gty_posix_termio_sync(io, request->snapshot, &request->copied);
+    case WORKER_RENDER_RELEASE:
+        return gty_screen_set_synchronized_output(screen, false);
+    case WORKER_RENDER_REBASE:
+        return gty_screen_rebase_colors(screen, request->colors);
+    }
+    abort();
+}
+
 static int worker_main(void *context) {
     gty_posix_termio_worker *worker = context;
     bool terminal = false;
     gty_status execution = GTY_OK;
     for (;;) {
         worker_lock(worker);
-        if (worker->snapshot != NULL) {
-            gty_render_state *state = worker->snapshot;
+        if (worker->render_request != NULL) {
+            worker_render_request *request = worker->render_request;
             worker_unlock(worker);
             const uint64_t generation = worker->io->terminal.screen.generation;
-            size_t rows = 0u;
-            const gty_status status = gty_posix_termio_sync(worker->io, state, &rows);
+            const gty_status status = execute_render_request(worker->io, request);
             worker_lock(worker);
             if (status == GTY_OK && worker->io->terminal.screen.generation != generation)
                 worker_activity(worker);
-            worker->snapshot_status = status;
-            worker->snapshot_rows = rows;
-            worker->snapshot = NULL;
+            request->status = status;
+            worker->render_request = NULL;
             worker_changed(worker);
         }
         if (terminal) {
@@ -738,7 +781,7 @@ static gty_status worker_join(gty_posix_termio_worker *worker) {
         worker->shutdown_failure = GTY_DEPENDENCY_ERROR;
         return worker->shutdown_failure;
     }
-    if (result != 0 || !worker->finished || worker->snapshot != NULL) abort();
+    if (result != 0 || !worker->finished || worker->render_request != NULL) abort();
     worker->joined = true;
     return GTY_OK;
 }
@@ -751,31 +794,90 @@ gty_status gty_posix_termio_worker_join(gty_posix_termio_worker *worker,
     return status;
 }
 
-gty_status gty_posix_termio_worker_sync(gty_posix_termio_worker *worker,
-    gty_render_state *state, size_t *out_rows) {
-    if (worker == NULL || state == NULL || out_rows == NULL) return GTY_INVALID_ARGUMENT;
+/* The existing snapshot handoff generalized to the complete RenderSource
+ * contract. A single serialized controller owns the stack request until
+ * acknowledgement; after join the same operation runs on the transferred
+ * owner. No gate held during parser, Screen or allocator execution. */
+static gty_status worker_render(gty_posix_termio_worker *worker, worker_render_request *request) {
+    if (worker == NULL) return GTY_INVALID_ARGUMENT;
     if (worker->shutdown_failure != GTY_OK) return worker->shutdown_failure;
     worker_lock(worker);
     if (worker->finished) {
         worker_unlock(worker);
         const gty_status status = worker_join(worker);
-        return status == GTY_OK ? gty_posix_termio_sync(worker->io, state, out_rows) : status;
+        return status == GTY_OK ? execute_render_request(worker->io, request) : status;
     }
-    if (worker->snapshot != NULL) abort();
-    worker->snapshot = state;
+    if (worker->render_request != NULL) abort();
+    worker->render_request = request;
     lock_admission(worker->io);
     gty_status status = notify_owner(worker->io);
     unlock_admission(worker->io);
     if (status == GTY_OK) {
-        while (worker->snapshot != NULL) worker_wait_changed(worker);
-        status = worker->snapshot_status;
-        if (status == GTY_OK) *out_rows = worker->snapshot_rows;
+        while (worker->render_request != NULL) worker_wait_changed(worker);
+        status = request->status;
     } else {
         /* Still under gate: the worker cannot have taken this borrow. */
-        worker->snapshot = NULL;
+        worker->render_request = NULL;
     }
     worker_unlock(worker);
     return status;
+}
+
+gty_status gty_posix_termio_worker_sync(gty_posix_termio_worker *worker,
+    gty_render_state *state, size_t *out_rows) {
+    if (state == NULL || out_rows == NULL) return GTY_INVALID_ARGUMENT;
+    worker_render_request request = {.kind = WORKER_RENDER_SYNC, .snapshot = state};
+    const gty_status status = worker_render(worker, &request);
+    if (status == GTY_OK) *out_rows = request.copied;
+    return status;
+}
+
+static gty_status posix_source_dimensions(void *context, gty_termio *io,
+    uint32_t *rows, uint32_t *cols) {
+    (void)context;
+    if (rows == NULL || cols == NULL) return GTY_INVALID_ARGUMENT;
+    worker_render_request request = {.kind = WORKER_RENDER_DIMENSIONS};
+    const gty_status status = worker_render(io, &request);
+    if (status == GTY_OK) { *rows = request.rows; *cols = request.cols; }
+    return status;
+}
+static gty_status posix_source_resize(void *context, gty_termio *io,
+    uint16_t cols, uint16_t rows) {
+    (void)context;
+    return gty_posix_termio_worker_resize(io, cols, rows);
+}
+static gty_status posix_source_metrics(void *context, gty_termio *io,
+    uint32_t width, uint32_t height) {
+    (void)context;
+    if (width == 0u || width > 4096u || height == 0u || height > 4096u)
+        return GTY_INVALID_ARGUMENT;
+    worker_render_request request = {.kind = WORKER_RENDER_METRICS, .width = width, .height = height};
+    return worker_render(io, &request);
+}
+static gty_status posix_source_sync(void *context, gty_termio *io,
+    gty_render_state *state, size_t *copied) {
+    (void)context;
+    return gty_posix_termio_worker_sync(io, state, copied);
+}
+static gty_status posix_source_release(void *context, gty_termio *io) {
+    (void)context;
+    worker_render_request request = {.kind = WORKER_RENDER_RELEASE};
+    return worker_render(io, &request);
+}
+static gty_status posix_source_rebase(void *context, gty_termio *io,
+    const gty_terminal_colors *colors) {
+    (void)context;
+    if (colors == NULL || !gty_terminal_colors_valid(*colors)) return GTY_INVALID_ARGUMENT;
+    worker_render_request request = {.kind = WORKER_RENDER_REBASE, .colors = colors};
+    return worker_render(io, &request);
+}
+CMETA_IMPLEMENTS(gty_render_source_backend, gty_posix_source, 0u,
+    .dimensions = posix_source_dimensions, .resize = posix_source_resize,
+    .cell_metrics = posix_source_metrics, .sync = posix_source_sync,
+    .end_synchronized_output = posix_source_release, .rebase_colors = posix_source_rebase);
+
+gty_render_source_backend gty_posix_render_source_backend(void *context) {
+    return gty_posix_source_as_gty_render_source_backend(context);
 }
 
 gty_status gty_posix_termio_worker_poll_exit(gty_posix_termio_worker *worker,
