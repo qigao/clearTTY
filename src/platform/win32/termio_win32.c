@@ -3,6 +3,7 @@
 #include <cleartty/transcript.h>
 #include <cleartty/termio.h>
 #include <cleartty/hyperlink.h>
+#include "../link_current_internal.h"
 #include "image_media_win32.h"
 #include "../../common/owned_bytes_internal.h"
 
@@ -719,17 +720,9 @@ gty_status gty_termio_link_current(gty_termio *termio, const gty_link_snapshot *
     if (termio == NULL || snapshot == NULL || out_current == NULL ||
         snapshot->count > GTY_LINK_MAX_VISIBLE_TARGETS || index >= snapshot->count) return GTY_INVALID_ARGUMENT;
     if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != GTY_TERMIO_RUNNING) return GTY_INVALID_STATE;
-    char uri[GTY_LINK_MAX_BYTES + 1u]; size_t length;
-    bool current = false;
-    gty_status status = GTY_OK;
     EnterCriticalSection(&termio->terminal_lock);
-    if (termio->terminal.screen.generation == snapshot->generation) {
-        const gty_link_target *target = &snapshot->targets[index];
-        status = gty_screen_copy_hyperlink(&termio->terminal.screen, target->row, target->col, uri, sizeof(uri), &length);
-        if (status == GTY_OK) current = vstr_eq(vstr_from_buf(uri, length), target->uri);
-    }
+    const gty_status status = gty_link_current_owner(&termio->terminal.screen, snapshot, index, out_current);
     LeaveCriticalSection(&termio->terminal_lock);
-    if (status == GTY_OK) *out_current = current;
     return status;
 }
 

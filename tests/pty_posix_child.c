@@ -100,12 +100,15 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "session-state") == 0) {
         uint8_t metadata[] = "\x1b[2J\x1b[H"
             "\x1b]2;POSIX Session\x07\x1b]7;file://localhost/session%20path\x07"
-            "\x1b]9;4;1;42\x07\x1b[?2004h\x1b[?1004hSESSION-READY";
+            "\x1b]9;4;1;42\x07\x1b[?2004h\x1b[?1004h"
+            "\x1b[4;1H\x1b]8;;https://example.org/osc\x07LINK\x1b]8;;\x07"
+            "\x1b[5;1Hhttps://example.org/plain "
+            "\x1b[1;1HSESSION-READY";
         if (!transfer(STDOUT_FILENO, metadata, sizeof(metadata) - 1u, 1)) return 66;
         uint8_t paste[15];
         if (!transfer(STDIN_FILENO, paste, sizeof(paste), 0) ||
             memcmp(paste, "\x1b[200~xyz\x1b[201~", sizeof(paste)) != 0) return 67;
-        uint8_t plain[] = "\x1b[?2004l\x1b[2;1HPLAIN-READY";
+        uint8_t plain[] = "\x1b[?2004l\x1b[4;1H\x1b[2K\x1b[2;1HPLAIN-READY";
         if (!transfer(STDOUT_FILENO, plain, sizeof(plain) - 1u, 1)) return 68;
         uint8_t input[3];
         if (!transfer(STDIN_FILENO, input, sizeof(input), 0) ||
