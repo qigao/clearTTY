@@ -5,6 +5,7 @@
 #include <cstl/vec_alloc.h>
 #include <queue/ring_buffer_spsc.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <time.h>
 
 enum { GTY_POSIX_TERMIO_CHUNK = 16384 };
@@ -247,7 +248,12 @@ gty_status gty_posix_termio_stop(gty_posix_termio *io) {
 }
 void gty_posix_termio_destroy(gty_posix_termio *io) {
     if (io == NULL) return;
-    if (gty_posix_termio_stop(io) != GTY_OK) abort();
+    const gty_status status = gty_posix_termio_stop(io);
+    if (status != GTY_OK) {
+        fprintf(stderr, "ClearTTY POSIX TermIO: destroy cannot retire PTY, status=%d, first_error=%d\n",
+            (int)status, (int)io->failure);
+        abort();
+    }
     gty_posix_pty_destroy(io->pty);
     vec_alloc_destroy(io->ring_controls);
     gty_terminal_destroy(&io->terminal);
