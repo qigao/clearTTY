@@ -31,7 +31,7 @@
         "VCPKG_INSTALLED_DIR": "$env{VCPKG_INSTALLED_DIR}",
         "VCPKG_TARGET_TRIPLET": "$env{VCPKG_TARGET_TRIPLET}",
         "VCPKG_HOST_TRIPLET": "$env{VCPKG_TARGET_TRIPLET}",
-        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports;$env{VCPKG_CACHE_REPOSITORY_ROOT}/ports",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
       },
       "condition": {
@@ -164,7 +164,7 @@
         "VCPKG_INSTALLED_DIR": "$env{VCPKG_INSTALLED_DIR}",
         "VCPKG_TARGET_TRIPLET": "x64-linux",
         "VCPKG_HOST_TRIPLET": "x64-linux",
-        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports;$env{VCPKG_CACHE_REPOSITORY_ROOT}/ports",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
       }
     },
@@ -200,7 +200,7 @@
         "VCPKG_INSTALLED_DIR": "$env{VCPKG_INSTALLED_DIR}",
         "VCPKG_TARGET_TRIPLET": "arm64-linux",
         "VCPKG_HOST_TRIPLET": "arm64-linux",
-        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports;$env{VCPKG_CACHE_REPOSITORY_ROOT}/ports",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
       }
     },
@@ -236,7 +236,7 @@
         "VCPKG_INSTALLED_DIR": "$env{VCPKG_INSTALLED_DIR}",
         "VCPKG_TARGET_TRIPLET": "arm64-osx",
         "VCPKG_HOST_TRIPLET": "arm64-osx",
-        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports;$env{VCPKG_CACHE_REPOSITORY_ROOT}/ports",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
         "CMAKE_OSX_ARCHITECTURES": "arm64"
       }
