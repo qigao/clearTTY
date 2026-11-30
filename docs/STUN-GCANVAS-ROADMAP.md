@@ -493,3 +493,31 @@ Move the existing physical face selection (FreeType, collection/name-table/weigh
 M4l.4b #51 merged at `2d631aa828774f8fd8cd4a135338eba2a030fa8f` after [Portable #75](https://github.com/qigao/clearTTY/actions/runs/46249766145) and [Windows #97](https://github.com/qigao/clearTTY/actions/runs/46249766149) passed on `e93d68d13df1d2326f41cb82b17ab0818783430b`.
 
 Expose the existing family API across supported desktop platforms. Centralize UTF-8/control/UTF16-unit and allocator admission. Retain GDI exact name-table identity; Fontconfig selects a real family and physical index; CoreText selects an upright descriptor of the exact installed family and resolves its file URL/PostScript name. The shared read/decode/FreeType selector verifies actual identity, SFNT/outline shape and physical weight. No default family substitution. CoreText trait distance ranks descriptors only; Linux named-instance FC_INDEX beyond physical bounds rejects. Linux Fontconfig is an explicit native system dependency; existing Linux jobs install libfontconfig-dev and DejaVu Mono. macOS links system frameworks. Extend the existing formal font regression with actual installed regular/bold families, selected allocation ownership and refusal, no new workflow. Fresh native CI pending. GUI input/clipboard/toast adapters and gCanvas pixels remain separate.
+
+## Native key transaction integration (Stun #471)
+
+Stun merged #503 at `6ef208335dc6d452c58905868842dda09addd6a5`:
+[qualified native input transaction contract](https://github.com/qigao/stun/blob/6ef208335dc6d452c58905868842dda09addd6a5/shared/gcanvas/docs/host-and-resource-protocol.md).
+Its Cocoa provider emits physical key, zero or more actual associated
+TextInput commits, and KeyInputComplete under one Window-local ID.
+Do not use timing/last-key heuristics or encode both the key and its associated
+text independently. Completion means all associated bytes have arrived;
+composition_observed is not proof that an IME consumed a key.
+
+Control owns normalized Kitty wire policy and the selected-allocator packet
+batch. The existing Win32 application now delegates enhanced packet ownership
+and repeat expansion to the same encoder used for future completed gCanvas
+transactions. The native adapter still owns translation, key release state
+and the explicitly negotiated legacy route; no parallel Kitty serializer.
+
+Consumer gate: existing application remains Win32/WGL on this baseline.
+M2/M3 must link a real gCanvas/FlexUI target and select one qualified dependency
+graph. Current ClearTTY FreeType 2.13.3#3 and Stun SDK 2.13.3#0 are not an
+interchangeable binary identity. Do not consume draft artifacts, enable
+Kitty negotiation for unqualified providers, or claim a complete shared
+host integration from this encoder refactor. Future terminal owner buffers
+associated commits per native ID, completes once, retires pending state on
+focus/session retirement or error, then uses existing normalized packet and
+TermIO queue contracts. Unassociated IME commits stay separate. Stun #500
+still blocks reliable Windows Shift-only mapping; Linux clipboard/IME and
+non-Cocoa native input association are also open.
