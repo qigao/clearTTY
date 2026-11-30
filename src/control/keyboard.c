@@ -1,4 +1,5 @@
 #include <cleartty/keyboard.h>
+#include "../common/owned_bytes_internal.h"
 #include <core/fmt.h>
 #include <string.h>
 
@@ -180,4 +181,64 @@ gty_status gty_keyboard_encode(uint32_t flags, const gty_keyboard_event *event,
     status = gty_keyboard_write(&plan,event,&writer);
     if (status == GTY_OK) { output[writer.length] = '\0'; *out_result = measured; }
     return status;
+}
+
+gty_status gty_keyboard_encode_batch(stl_allocator allocator,uint32_t flags,
+    const gty_keyboard_event *event,uint32_t count,gty_owned_bytes *out,
+    gty_keyboard_result *out_result) {
+    if (!gty_allocator_valid(allocator) || out == NULL || out_result == NULL ||
+        event == NULL || count == 0u || count > GTY_KBD_PACKET_MAX_BYTES ||
+        (event->type == GTY_KBD_RELEASE && count != 1u)) return GTY_INVALID_ARGUMENT;
+    if (!gty_owned_bytes_empty(out)) return GTY_INVALID_STATE;
+
+    gty_keyboard_plan first;
+    gty_status status = gty_keyboard_plan_event(flags,event,&first);
+    if (status != GTY_OK) return status;
+    if (first.route != GTY_KBD_PACKET) {
+        *out_result = (gty_keyboard_result){first.route,0u};
+        return GTY_OK;
+    }
+
+    /* Measure the actual plans once; the normalized event and associated text
+     * are shared across the complete native repeat batch. */
+    gty_keyboard_writer measured_first = {0};
+    status = gty_keyboard_write(&first,event,&measured_first);
+    if (status != GTY_OK) return status;
+    gty_keyboard_plan following = first;
+    if (event->type == GTY_KBD_PRESS && event->key != 0u &&
+        (flags & GTY_KBD_EVENTS) != 0u) following.event = GTY_KBD_REPEAT;
+    size_t tail_count = (size_t)count-1u;
+    gty_keyboard_writer measured_tail = {0};
+    if (tail_count != 0u) {
+        status = gty_keyboard_write(&following,event,&measured_tail);
+        if (status != GTY_OK) return status;
+        if (measured_tail.length > (GTY_KBD_PACKET_MAX_BYTES-measured_first.length)/tail_count)
+            return GTY_CAPACITY_EXCEEDED;
+    }
+    size_t total = measured_first.length+tail_count*measured_tail.length;
+    gty_owned_bytes packet = {0};
+    status = gty_owned_bytes_allocate(allocator,total,GTY_KBD_PACKET_MAX_BYTES,&packet);
+    if (status != GTY_OK) return status;
+    char *bytes = (char *)packet.bytes.data;
+    gty_keyboard_writer first_writer = {.output = bytes};
+    status = gty_keyboard_write(&first,event,&first_writer);
+    if (status == GTY_OK && tail_count != 0u) {
+        gty_keyboard_writer tail_writer = {.output = bytes+measured_first.length};
+        status = gty_keyboard_write(&following,event,&tail_writer);
+        if (status == GTY_OK) {
+            /* Every following event is identical. Copy its already encoded
+             * bytes rather than repeatedly running validation/formatting. */
+            for (size_t i = 1u; i < tail_count; ++i)
+                memcpy(bytes+measured_first.length+i*measured_tail.length,
+                       bytes+measured_first.length,measured_tail.length);
+        }
+    }
+    if (status != GTY_OK) {
+        gty_owned_bytes_destroy(&packet);
+        return status;
+    }
+    bytes[total] = '\0';
+    *out = packet;
+    *out_result = (gty_keyboard_result){GTY_KBD_PACKET,total};
+    return GTY_OK;
 }

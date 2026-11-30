@@ -1,5 +1,6 @@
 #include <cleartty/keyboard.h>
 #include <tinytest.h>
+#include "allocation_fixture.h"
 #include <string.h>
 
 suite("bounded Kitty keyboard flag stack") {
@@ -239,5 +240,77 @@ suite("Kitty normalized event encoding") {
         check_equal(gty_keyboard_encode(24u,&event,bytes,sizeof(bytes),&result),GTY_CAPACITY_EXCEEDED);
         check_equal(result.route,GTY_KBD_SUPPRESS); check_equal(result.length,(size_t)99u);
         for (size_t i = 0u; i < sizeof(bytes); ++i) check_equal(bytes[i],(char)0x5a);
+    }
+}
+
+suite("owned normalized keyboard packet batch") {
+    static allocation_probe memory;
+    static gty_owned_bytes packet;
+    static gty_keyboard_result result;
+    static gty_keyboard_event event;
+    before_each() {
+        memory = (allocation_probe){.limit = SIZE_MAX,.failure = STL_OUT_OF_MEMORY};
+        packet = (gty_owned_bytes){0};
+        result = (gty_keyboard_result){GTY_KBD_SUPPRESS,99u};
+        event = (gty_keyboard_event){.key = 'a',.shifted_key = 'A',.base_key = 'a',
+            .modifiers = GTY_KBD_SHIFT,.type = GTY_KBD_PRESS,.text_key = true,
+            .text = vstr_from_cstr("A")};
+    }
+    after_each() {
+        gty_owned_bytes_destroy(&packet);
+        check_equal(memory.used,(size_t)0u);
+        check_equal(memory.live,(size_t)0u);
+    }
+    it("owns one exact batch and distinguishes initial press from native repeats") {
+        const char *expected = "\x1b[97:65;2;65u\x1b[97:65;2:2;65u\x1b[97:65;2:2;65u";
+        check_equal(gty_keyboard_encode_batch(allocation_probe_allocator(&memory),31u,&event,3u,
+                                             &packet,&result),GTY_OK);
+        check_equal(result.route,GTY_KBD_PACKET);
+        check_equal(result.length,strlen(expected));
+        check_equal(packet.bytes.len,result.length);
+        check_equal(packet.bytes.data,expected);
+        check_equal(memory.calls,(size_t)1u);
+        check_equal(memory.used,result.length+1u);
+        check_equal(packet.allocator.context,&memory);
+    }
+    it("keeps already repeated keys and standalone commits on their canonical route") {
+        event.type = GTY_KBD_REPEAT;
+        check_equal(gty_keyboard_encode_batch(allocation_probe_allocator(&memory),31u,&event,2u,
+                                             &packet,&result),GTY_OK);
+        check_equal(packet.bytes.data,"\x1b[97:65;2:2;65u\x1b[97:65;2:2;65u");
+        gty_owned_bytes_destroy(&packet);
+        event = (gty_keyboard_event){.type = GTY_KBD_PRESS,.text_key = true,
+            .text = vstr_from_cstr("\xe4\xb8\xad\xf0\x9f\x98\x80")};
+        check_equal(gty_keyboard_encode_batch(allocation_probe_allocator(&memory),31u,&event,2u,
+                                             &packet,&result),GTY_OK);
+        check_equal(packet.bytes.data,"\x1b[0;1;20013:128512u\x1b[0;1;20013:128512u");
+    }
+    it("returns explicit legacy and suppressed routes without allocating or writing text") {
+        check_equal(gty_keyboard_encode_batch(allocation_probe_allocator(&memory),3u,&event,2u,
+                                             &packet,&result),GTY_OK);
+        check_equal(result.route,GTY_KBD_LEGACY);
+        check_equal(result.length,(size_t)0u);
+        event.type = GTY_KBD_RELEASE;
+        event.text = (vstr){0};
+        check_equal(gty_keyboard_encode_batch(allocation_probe_allocator(&memory),3u,&event,1u,
+                                             &packet,&result),GTY_OK);
+        check_equal(result.route,GTY_KBD_SUPPRESS);
+        check_null(packet.bytes.data);
+        check_equal(memory.calls,(size_t)0u);
+    }
+    it("rejects aggregate capacity and allocator failure without publishing a partial packet") {
+        check_equal(gty_keyboard_encode_batch(allocation_probe_allocator(&memory),31u,&event,65535u,
+                                             &packet,&result),GTY_CAPACITY_EXCEEDED);
+        check_equal(memory.calls,(size_t)0u);
+        check_equal(result.length,(size_t)99u);
+        check_null(packet.bytes.data);
+        memory.fail_at = 1u;
+        check_equal(gty_keyboard_encode_batch(allocation_probe_allocator(&memory),31u,&event,2u,
+                                             &packet,&result),GTY_OUT_OF_MEMORY);
+        check_equal(memory.calls,(size_t)1u);
+        check_equal(result.route,GTY_KBD_SUPPRESS);
+        check_equal(result.length,(size_t)99u);
+        check_null(packet.bytes.data);
+        check_equal(memory.live,(size_t)0u);
     }
 }

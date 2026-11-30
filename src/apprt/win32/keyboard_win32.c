@@ -154,35 +154,13 @@ static gty_status key_legacy(stl_allocator allocator,const gty_vt_input_modes *m
         }
         return GTY_OK;
 }
-static gty_status key_packet(stl_allocator allocator,const gty_vt_input_modes *modes, gty_keyboard_event *event,
+static gty_status key_packet(stl_allocator allocator,const gty_vt_input_modes *modes, const gty_keyboard_event *event,
     UINT vk, UINT scan, bool extended, vstr raw, UINT repeats, gty_owned_bytes *out) {
-    gty_keyboard_result first, next;
-    gty_status status = gty_keyboard_measure(modes->keyboard_flags,event,&first);
-    if (status != GTY_OK || first.route == GTY_KBD_SUPPRESS) return status;
-    if (first.route == GTY_KBD_LEGACY) {
-        return event->type == GTY_KBD_RELEASE ? GTY_OK :
-            key_legacy(allocator,modes,event->modifiers,vk,scan,extended,raw,repeats,out);
-    }
-    gty_keyboard_event following = *event;
-    if (following.type == GTY_KBD_PRESS && following.key != 0u) following.type = GTY_KBD_REPEAT;
-    status = gty_keyboard_measure(modes->keyboard_flags,&following,&next);
-    if (status != GTY_OK) return status;
-    size_t tail_count = repeats-1u;
-    if (next.route != GTY_KBD_PACKET || first.length > GTY_KBD_PACKET_MAX_BYTES ||
-        (tail_count != 0u && next.length > (GTY_KBD_PACKET_MAX_BYTES-first.length)/tail_count))
-        return GTY_CAPACITY_EXCEEDED;
-    size_t total = first.length+tail_count*next.length;
-    status=gty_owned_bytes_allocate(allocator,total,GTY_KBD_PACKET_MAX_BYTES,out);
-    if (status!=GTY_OK) return status;
-    size_t offset = 0u;
-    for (UINT i = 0u; i < repeats; ++i) {
-        gty_keyboard_result result;
-        status = gty_keyboard_encode(modes->keyboard_flags,i == 0u ? event : &following,
-            (char *)out->bytes.data+offset,total-offset+1u,&result);
-        if (status != GTY_OK) { gty_owned_bytes_destroy(out); return status; }
-        offset += result.length;
-    }
-    return GTY_OK;
+    gty_keyboard_result result;
+    gty_status status = gty_keyboard_encode_batch(allocator,modes->keyboard_flags,event,repeats,out,&result);
+    if (status != GTY_OK || result.route != GTY_KBD_LEGACY) return status;
+    return event->type == GTY_KBD_RELEASE ? GTY_OK :
+        key_legacy(allocator,modes,event->modifiers,vk,scan,extended,raw,repeats,out);
 }
 static gty_status key_join(stl_allocator allocator,gty_owned_bytes *first,gty_owned_bytes second) {
     size_t head=first->bytes.len,tail=second.bytes.len;
