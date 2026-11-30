@@ -32,7 +32,7 @@
         "VCPKG_TARGET_TRIPLET": "$env{VCPKG_TARGET_TRIPLET}",
         "VCPKG_HOST_TRIPLET": "$env{VCPKG_TARGET_TRIPLET}",
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports",
-        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
+        "VCPKG_OVERLAY_TRIPLETS": "$env{VCPKG_CACHE_REPOSITORY_ROOT}/triplets"
       },
       "condition": {
         "type": "equals",
@@ -47,7 +47,7 @@
       "binaryDir": "${sourceDir}/build/LlvmMingw-Release",
       "environment": {
         "LLVM_MINGW_ROOT": "$penv{LLVM_MINGW_ROOT}",
-        "VCPKG_TARGET_TRIPLET": "x64-mingw-dynamic-release",
+        "VCPKG_TARGET_TRIPLET": "qigao-x64-windows-llvm-mingw",
         "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed/windows-llvm-mingw-release",
         "PATH": "$env{LLVM_MINGW_ROOT}/bin${pathListSep}$env{SALTS_BASE_ROOT}/bin${pathListSep}$env{CMETA_ROOT}/bin${pathListSep}$env{VCPKG_INSTALLED_DIR}/$env{VCPKG_TARGET_TRIPLET}/bin${pathListSep}$penv{PATH}",
         "SALTS_BASE_ROOT": "$penv{SALTS_BASE_ROOT}",
@@ -165,7 +165,7 @@
         "VCPKG_TARGET_TRIPLET": "x64-linux",
         "VCPKG_HOST_TRIPLET": "x64-linux",
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports",
-        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
+        "VCPKG_OVERLAY_TRIPLETS": "$env{VCPKG_CACHE_REPOSITORY_ROOT}/triplets"
       }
     },
     {
@@ -201,7 +201,7 @@
         "VCPKG_TARGET_TRIPLET": "arm64-linux",
         "VCPKG_HOST_TRIPLET": "arm64-linux",
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports",
-        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
+        "VCPKG_OVERLAY_TRIPLETS": "$env{VCPKG_CACHE_REPOSITORY_ROOT}/triplets"
       }
     },
     {
@@ -237,7 +237,7 @@
         "VCPKG_TARGET_TRIPLET": "arm64-osx",
         "VCPKG_HOST_TRIPLET": "arm64-osx",
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports",
-        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
+        "VCPKG_OVERLAY_TRIPLETS": "$env{VCPKG_CACHE_REPOSITORY_ROOT}/triplets",
         "CMAKE_OSX_ARCHITECTURES": "arm64"
       }
     }

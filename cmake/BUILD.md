@@ -70,13 +70,18 @@ Direct MSVC CMake/CTest commands require the already initialized native x64
 VsDevCmd environment. Praktor's MSVC wrapper initializes it explicitly.
 
 Presets select the remaining product-specific `ports/` overlays.
-FreeType 2.13.3#0 resolves from the pinned builtin vcpkg registry, with
+FreeType 2.13.3#0 resolves from the pinned upstream Git registry, with
 no local or shared FreeType overlay. It uses the same port tree as the
-gCanvas SDK. Presets select
-`cmake/triplets/x64-mingw-dynamic-release.cmake`. That triplet retains the SDK's
-x64 MinGW dynamic-CRT/dynamic-library ABI and builds Release dependencies only;
-MSVC uses `x64-windows`. Runtime lookup includes the selected SDK and dependency
-`bin` directories, and LLVM-MinGW includes its compiler `bin` first.
+gCanvas SDK. Use the same explicit Git registry commit
+`5ee006c0f6b08462a0b1fe6005939b4ec57100a5`, upstream libpng 1.6.59#0
+and shared CMake helper versions. The manifest embeds the Git registry with
+both `reference` and `baseline` pinned to that commit, independently of the
+vcpkg-cache v0.1.9 scripts checkout. Windows LLVM-MinGW selects the canonical
+`qigao-x64-windows-llvm-mingw` triplet from the published cache's
+`triplets` directory, with its dynamic CRT/library linkage and
+setup-llvm-mingw toolchain contract. MSVC local profiles use `x64-windows`.
+Runtime lookup includes the selected SDK and dependency `bin` directories,
+and LLVM-MinGW includes its compiler `bin` first.
 
 The read-only shared NuGet feed is configured by
 `cmake/vcpkg-cache.nuget.config`; its `GITHUB_TOKEN` value comes from the parent
@@ -182,9 +187,9 @@ files-only binary-cache provider. They select only the remaining
 product-specific overlay root and clear environment overlay paths.
 The manifest pins the original FreeType 2.13.3#0 recipe; no unpublished
 #3 overlay or cache commit is used.
-The shared action's published-ABI restore is explicitly disabled because this
-historical triplet and allocator overlay graph differs from its published
-`qigao-*` triplet. The normal CMake/vcpkg configure resolves and builds each
+The shared action's published-ABI restore remains explicitly disabled
+because the remaining product allocator overlays have distinct build identities.
+The Windows triplet itself is now the same canonical SDK triplet. The normal CMake/vcpkg configure resolves and builds each
 manifest. Actions restores the ABI files cache using the complete toolchain and
 manifest identity, then saves under a unique run/attempt key, including after
 later build failures. This preserves newly built product ABIs after restoring a

@@ -45,7 +45,14 @@
     },
     "iniparser"
   ],
-  "builtin-baseline": "b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01",
+  "vcpkg-configuration": {
+    "default-registry": {
+      "kind": "git",
+      "repository": "https://github.com/microsoft/vcpkg",
+      "reference": "5ee006c0f6b08462a0b1fe6005939b4ec57100a5",
+      "baseline": "5ee006c0f6b08462a0b1fe6005939b4ec57100a5"
+    }
+  },
   "overrides": [
     {
       "name": "freetype",
@@ -76,6 +83,11 @@
       "name": "harfbuzz",
       "version": "11.3.3",
       "port-version": 23
+    },
+    {
+      "name": "libpng",
+      "version": "1.6.59",
+      "port-version": 0
     }
   ]
 }
