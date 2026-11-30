@@ -60,9 +60,11 @@ recorded by vcpkg; project-specific patches are described below.
 FreeType and HarfBuzz are private implementation dependencies of the font module. glad is a private
 implementation dependency of the Windows renderer. The public interfaces expose none of their
 types. Loader initialization is serialized, and rendering uses per-context dispatch copies.
-FreeType's PNG feature uses libpng/zlib for CBDT/sbix glyphs. libpng source is pinned
-unmodified to v1.6.59 in ports/libpng; its copied vcpkg recipe origin, MIT port
-license and local recipe changes are recorded there. Version1.6.59 incorporates
+FreeType's PNG feature uses libpng/zlib for CBDT/sbix glyphs. libpng is
+pinned to 1.6.59#0 from the upstream vcpkg registry at commit
+`5ee006c0f6b08462a0b1fe6005939b4ec57100a5`. This preserves the original
+source archive SHA512; the former local overlay is no longer selected.
+APNG and tools features are not selected. Version1.6.59 incorporates
 upstream's CVE-2026-46675 fix (https://libpng.org/pub/png/libpng.html). No decoder
 security guarantee is implied. zlib is selected through the manifest override.
 Expat is a private C implementation dependency of the bounded OpenType SVG font

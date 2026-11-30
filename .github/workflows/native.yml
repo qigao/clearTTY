@@ -66,8 +66,8 @@ jobs:
           # Product allocator overlays retain their selected ABI and cache identity.
           restore-packages: "false"
           manifest-root: .
-          triplet: x64-mingw-dynamic-release
-          host-triplet: x64-mingw-dynamic-release
+          triplet: qigao-x64-windows-llvm-mingw
+          host-triplet: qigao-x64-windows-llvm-mingw
 
       - name: Restore the dependency files cache
         id: dependencies
