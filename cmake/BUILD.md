@@ -70,11 +70,13 @@ Direct MSVC CMake/CTest commands require the already initialized native x64
 VsDevCmd environment. Praktor's MSVC wrapper initializes it explicitly.
 
 Presets select the remaining product-specific `ports/` overlays.
-FreeType 2.13.3#0 resolves from the pinned builtin vcpkg registry, with
+FreeType 2.13.3#0 resolves from the pinned upstream Git registry, with
 no local or shared FreeType overlay. It uses the same port tree as the
-gCanvas SDK. Use the same builtin registry commit
+gCanvas SDK. Use the same explicit Git registry commit
 `5ee006c0f6b08462a0b1fe6005939b4ec57100a5`, upstream libpng 1.6.59#0
-and shared CMake helper versions. Windows LLVM-MinGW selects the canonical
+and shared CMake helper versions. The manifest embeds the Git registry with
+both `reference` and `baseline` pinned to that commit, independently of the
+vcpkg-cache v0.1.9 scripts checkout. Windows LLVM-MinGW selects the canonical
 `qigao-x64-windows-llvm-mingw` triplet from the published cache's
 `triplets` directory, with its dynamic CRT/library linkage and
 setup-llvm-mingw toolchain contract. MSVC local profiles use `x64-windows`.

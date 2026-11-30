@@ -536,7 +536,7 @@ while ClearTTY used a local 1.6.59 port; the host vcpkg CMake helper
 versions differ as well. Windows also used distinct dynamic triplets.
 Do not downgrade PNG to obtain a matching hash.
 
-Align both manifests to upstream microsoft/vcpkg commit
+Align both manifests to the explicit upstream microsoft/vcpkg Git registry commit
 `5ee006c0f6b08462a0b1fe6005939b4ec57100a5` (libpng 1.6.59#0 tree
 `49b90a0bb7a74b5d9ff7cf3c494492855c65c375`), retain FreeType
 2.13.3#0 and zlib 1.3.2#2. The official PNG recipe has the same source
@@ -545,6 +545,12 @@ optional APNG/tools paths are not enabled. Use the published cache's
 canonical qigao-x64-windows-llvm-mingw triplet instead of the local
 x64-mingw-dynamic-release profile. Other product-owned dependency
 overlays and exact overrides are retained. No new cache release.
+Native Windows #107, Portable #85 and gCanvas SDK #87 failed because the
+v0.1.9 toolchain checkout at `04a9d8e5212d01ee1dd9478eadd9caade4f8b0d4`
+contains only the old libpng version database. Embed an explicit Git registry
+in each manifest, pin its reference and baseline to the newer registry commit,
+and retain the existing toolchain checkout and exact overrides. The existing
+manifest-based cache keys include this configuration automatically.
 Compare actual FreeType/PNG/zlib/helper package ABI hashes on all four
 new exact-head native jobs against Stun #504 before adding a released
 SDK consumer. Registry and triplet alignment are not by themselves

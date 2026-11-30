@@ -45,7 +45,14 @@
     },
     "iniparser"
   ],
-  "builtin-baseline": "5ee006c0f6b08462a0b1fe6005939b4ec57100a5",
+  "vcpkg-configuration": {
+    "default-registry": {
+      "kind": "git",
+      "repository": "https://github.com/microsoft/vcpkg",
+      "reference": "5ee006c0f6b08462a0b1fe6005939b4ec57100a5",
+      "baseline": "5ee006c0f6b08462a0b1fe6005939b4ec57100a5"
+    }
+  },
   "overrides": [
     {
       "name": "freetype",
