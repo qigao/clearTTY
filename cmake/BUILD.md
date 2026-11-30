@@ -69,7 +69,10 @@ require the other compiler's SDK. Each profile maps its SDK input to `SALTS_ROOT
 Direct MSVC CMake/CTest commands require the already initialized native x64
 VsDevCmd environment. Praktor's MSVC wrapper initializes it explicitly.
 
-Presets select the tracked `ports/` overlays and
+Presets select the remaining product-specific `ports/` overlays.
+FreeType 2.13.3#0 resolves from the pinned builtin vcpkg registry, with
+no local or shared FreeType overlay. It uses the same port tree as the
+gCanvas SDK. Presets select
 `cmake/triplets/x64-mingw-dynamic-release.cmake`. That triplet retains the SDK's
 x64 MinGW dynamic-CRT/dynamic-library ABI and builds Release dependencies only;
 MSVC uses `x64-windows`. Runtime lookup includes the selected SDK and dependency
@@ -174,9 +177,11 @@ added. re2c comes directly from that release's public
 `fe3c64ef3c25a28a9e5143bf2e85e3a7f25691f9bf47bec490f3e6be8e461305` before
 extraction. Its Unicode 17 tables match the pinned SDK's generation contract.
 
-Both CI presets inherit the setup action's files-only binary-cache provider.
-They clear its environment-level overlay paths so the tracked ClearTTY overlay
-cache variables and the SDK's pinned registry versions determine dependencies.
+The CI presets inherit the published vcpkg-cache v0.1.9 setup action's
+files-only binary-cache provider. They select only the remaining
+product-specific overlay root and clear environment overlay paths.
+The manifest pins the original FreeType 2.13.3#0 recipe; no unpublished
+#3 overlay or cache commit is used.
 The shared action's published-ABI restore is explicitly disabled because this
 historical triplet and allocator overlay graph differs from its published
 `qigao-*` triplet. The normal CMake/vcpkg configure resolves and builds each

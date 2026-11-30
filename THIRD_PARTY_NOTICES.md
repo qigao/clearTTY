@@ -11,7 +11,7 @@ version-selection mechanism. Data-only imports are identified separately below.
 | Dependency | Resolved version | Source | License |
 | --- | --- | --- | --- |
 | glad | 0.1.36 | https://github.com/Dav1dde/glad | MIT; generated Khronos material also carries Apache-2.0/Khronos notices |
-| FreeType | 2.13.3, local port revision3 | https://gitlab.freedesktop.org/freetype/freetype | FreeType License (FTL), selected from its dual-license offer |
+| FreeType | 2.13.3, upstream vcpkg port revision0 | https://gitlab.freedesktop.org/freetype/freetype | FreeType License (FTL), selected from its dual-license offer |
 | libpng | 1.6.59 | https://github.com/pnggroup/libpng/tree/v1.6.59 | PNG Reference Library License v2 |
 | libjpeg-turbo | 3.2.0, local port revision1 | https://github.com/libjpeg-turbo/libjpeg-turbo/tree/3.2.0 | IJG License; BSD-3-Clause (see installed notices) |
 | aklomp/base64 | 0.5.2, port revision1; commit9e8ed65048ff0f703fad3deb03bf66ac7f78a4d7 | https://github.com/aklomp/base64 | BSD-2-Clause |
@@ -492,27 +492,15 @@ limitations under the License.
 
 ```
 
-## FreeType allocation rollback patch and vcpkg port recipe
+## FreeType dependency identity
 
-ports/freetype pins upstream VER-2-13-3 with the original archive SHA512. The
-recipe and its original patches come from microsoft/vcpkg's2.13.3 port tree
-8a2c633dcc14eaabdb31cf4637242f4e3c2f3fa2; original files were verified against
-the installed SPDX checksums before editing. Source: https://github.com/microsoft/vcpkg.
-The new hash-allocation-rollback.patch changes src/base/fthash.c: destruction
-skips a hash whose backing table was never allocated, and failed rehash restores
-the old table/size/limit before returning the allocation error. This fixes the
-observed BDF OOM crash through bdf_free_font/ft_hash_str_free and preserves owned
-entries on failed growth. No alternate decoder/allocator or successful recovery
-is introduced. All upstream FreeType notices/licenses remain installed unchanged.
-Patch source context: https://github.com/freetype/freetype/blob/VER-2-13-3/src/base/fthash.c.
-Local revision2 adds bdf-property-allocation-rollback.patch in src/bdf/bdflib.c.
-If registering a newly copied user-property name fails, release that unpublished
-name before returning the original allocation error. It has not yet entered the
-nuser_props cleanup range. The font/hash teardown remains responsible for the
-other storage; there is no decoding retry or alternate allocator. The ordinary
-font allocation fault suite covers the observed BITS_PER_PIXEL failure through
-raw/compressed native font construction. Source context:
-https://github.com/freetype/freetype/blob/VER-2-13-3/src/bdf/bdflib.c.
+ClearTTY selects the original microsoft/vcpkg FreeType 2.13.3#0 port,
+git tree `8a2c633dcc14eaabdb31cf4637242f4e3c2f3fa2`, identical to the
+selected gCanvas SDK recipe. The former product-specific revision3 and its
+three allocation rollback patches are no longer built or distributed.
+The installed original FreeType copyright and upstream license notices
+continue to ship. The selected port source is https://github.com/microsoft/vcpkg.
+
 The copied vcpkg recipe is covered by the following unchanged MIT license:
 
 MIT License
@@ -808,8 +796,3 @@ error and existing non-null mappings, with no retry or replacement language.
 See ports/harfbuzz/language-conversion-failure.md and its patch; the twenty-second
 note ships with original copyright. No current GUI caller selects this reverse API.
 
-ClearTTY FreeType local revision3 rolls back the empty variation blend shell
-when its initial mmvar allocation fails, preventing a destructor NULL dereference
-while preserving the original error. The existing hash/BDF rollback patches and
-original notices remain. See ports/freetype/variation-allocation-rollback.md and
-variation-allocation-rollback.patch; this note ships with original copyright.

@@ -494,6 +494,10 @@ M4l.4b #51 merged at `2d631aa828774f8fd8cd4a135338eba2a030fa8f` after [Portable 
 
 Expose the existing family API across supported desktop platforms. Centralize UTF-8/control/UTF16-unit and allocator admission. Retain GDI exact name-table identity; Fontconfig selects a real family and physical index; CoreText selects an upright descriptor of the exact installed family and resolves its file URL/PostScript name. The shared read/decode/FreeType selector verifies actual identity, SFNT/outline shape and physical weight. No default family substitution. CoreText trait distance ranks descriptors only; Linux named-instance FC_INDEX beyond physical bounds rejects. Linux Fontconfig is an explicit native system dependency; existing Linux jobs install libfontconfig-dev and DejaVu Mono. macOS links system frameworks. Extend the existing formal font regression with actual installed regular/bold families, selected allocation ownership and refusal, no new workflow. Fresh native CI pending. GUI input/clipboard/toast adapters and gCanvas pixels remain separate.
 
+## Shared FreeType dependency (Stun #471 / ClearTTY #53)
+
+Select FreeType 2.13.3#0 in both ClearTTY and the gCanvas SDK. The pinned builtin registries of both projects resolve that version to the same upstream port tree `8a2c633dcc14eaabdb31cf4637242f4e3c2f3fa2`. The former local FreeType revision3 recipe and all three private rollback patches are removed; no shared #3 overlay, unpublished cache commit or new cache release is required. Retain the published vcpkg-cache v0.1.9 action and other product-owned overlays. Retain the existing production and fault regressions pending actual #0 native evidence; previous vendor-specific rollback guarantees must not be claimed for this unpatched version. Recipe equality is not sufficient for binary ABI equality: compare compiler, triplet/linkage, feature closure and released SDK provenance before direct linking. No gCanvas consumer migration is claimed yet.
+
 ## Native key transaction integration (Stun #471)
 
 Stun merged #503 at `6ef208335dc6d452c58905868842dda09addd6a5`:
@@ -512,8 +516,8 @@ and the explicitly negotiated legacy route; no parallel Kitty serializer.
 
 Consumer gate: existing application remains Win32/WGL on this baseline.
 M2/M3 must link a real gCanvas/FlexUI target and select one qualified dependency
-graph. Current ClearTTY FreeType 2.13.3#3 and Stun SDK 2.13.3#0 are not an
-interchangeable binary identity. Do not consume draft artifacts, enable
+graph. Both ClearTTY and Stun select upstream FreeType 2.13.3#0; actual
+triplet, linkage, compiler and feature/ABI provenance still require alignment. Do not consume draft artifacts, enable
 Kitty negotiation for unqualified providers, or claim a complete shared
 host integration from this encoder refactor. Future terminal owner buffers
 associated commits per native ID, completes once, retires pending state on
