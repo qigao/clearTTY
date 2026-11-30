@@ -2,6 +2,7 @@
 #define CLEARTTY_KEYBOARD_H
 
 #include <cleartty/status.h>
+#include <cleartty/owned_bytes.h>
 #include <core/vstr.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -72,5 +73,20 @@ gty_status gty_keyboard_measure(uint32_t flags, const gty_keyboard_event *event,
     gty_keyboard_result *out_result);
 gty_status gty_keyboard_encode(uint32_t flags, const gty_keyboard_event *event,
     char *output, size_t capacity, gty_keyboard_result *out_result);
+
+/* Own one bounded encoded packet batch with the selected allocator. The
+ * completed normalized event borrows its text through return only. Count
+ * 1..65535; release requires count 1. Subsequent physical presses become
+ * repeats, while key-zero text commits remain independent press records.
+ * The same encoder and routing policy are used as measure/encode. LEGACY
+ * and SUPPRESS return an absent byte owner and explicit route; the caller
+ * performs the existing legacy action only for LEGACY.
+ * Output owner must be entirely empty. One allocation of exact batch
+ * length+1 for PACKET, including NUL. Capacity/allocator/encoding errors
+ * preserve both output and result; no partial packet or implicit retry.
+ * Queue admission and legacy input are still caller-owned. */
+gty_status gty_keyboard_encode_batch(stl_allocator allocator,uint32_t flags,
+    const gty_keyboard_event *event,uint32_t count,gty_owned_bytes *out,
+    gty_keyboard_result *out_result);
 
 #endif

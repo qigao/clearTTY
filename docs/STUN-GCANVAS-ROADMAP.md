@@ -497,3 +497,31 @@ Expose the existing family API across supported desktop platforms. Centralize UT
 ## Shared FreeType dependency (Stun #471 / ClearTTY #53)
 
 Select FreeType 2.13.3#0 in both ClearTTY and the gCanvas SDK. The pinned builtin registries of both projects resolve that version to the same upstream port tree `8a2c633dcc14eaabdb31cf4637242f4e3c2f3fa2`. The former local FreeType revision3 recipe and all three private rollback patches are removed; no shared #3 overlay, unpublished cache commit or new cache release is required. Retain the published vcpkg-cache v0.1.9 action and other product-owned overlays. Retain the existing production and fault regressions pending actual #0 native evidence; previous vendor-specific rollback guarantees must not be claimed for this unpatched version. Recipe equality is not sufficient for binary ABI equality: compare compiler, triplet/linkage, feature closure and released SDK provenance before direct linking. No gCanvas consumer migration is claimed yet.
+
+## Native key transaction integration (Stun #471)
+
+Stun merged #503 at `6ef208335dc6d452c58905868842dda09addd6a5`:
+[qualified native input transaction contract](https://github.com/qigao/stun/blob/6ef208335dc6d452c58905868842dda09addd6a5/shared/gcanvas/docs/host-and-resource-protocol.md).
+Its Cocoa provider emits physical key, zero or more actual associated
+TextInput commits, and KeyInputComplete under one Window-local ID.
+Do not use timing/last-key heuristics or encode both the key and its associated
+text independently. Completion means all associated bytes have arrived;
+composition_observed is not proof that an IME consumed a key.
+
+Control owns normalized Kitty wire policy and the selected-allocator packet
+batch. The existing Win32 application now delegates enhanced packet ownership
+and repeat expansion to the same encoder used for future completed gCanvas
+transactions. The native adapter still owns translation, key release state
+and the explicitly negotiated legacy route; no parallel Kitty serializer.
+
+Consumer gate: existing application remains Win32/WGL on this baseline.
+M2/M3 must link a real gCanvas/FlexUI target and select one qualified dependency
+graph. Both ClearTTY and Stun select upstream FreeType 2.13.3#0; actual
+triplet, linkage, compiler and feature/ABI provenance still require alignment. Do not consume draft artifacts, enable
+Kitty negotiation for unqualified providers, or claim a complete shared
+host integration from this encoder refactor. Future terminal owner buffers
+associated commits per native ID, completes once, retires pending state on
+focus/session retirement or error, then uses existing normalized packet and
+TermIO queue contracts. Unassociated IME commits stay separate. Stun #500
+still blocks reliable Windows Shift-only mapping; Linux clipboard/IME and
+non-Cocoa native input association are also open.
