@@ -1,5 +1,31 @@
 # ClearTTY implementation baseline
 
+## gCanvas installed font discovery
+
+ClearTTY uses the released gCanvas 0.0.1 C API for synchronous installed-family
+discovery. The application supplies a borrowed UTF-8 family view and the
+allocator that will own the destination font asset. The adapter records the
+first allocator error so callers can distinguish a capacity refusal from
+exhausted memory.
+
+gCanvas validates the physical face and releases temporary GDI and FreeType
+resources before returning. Its source limit is 64 MiB plus a trailing NUL and
+its FreeType scratch limit is 128 MiB. On success ClearTTY takes ownership of
+the byte allocation, length, face index, and weight. `gty_font_asset_destroy`
+releases the allocation through the original allocator. Failure leaves the
+output empty. The allocator bridge lives for one synchronous call.
+
+When gCanvas reports invalid data for a valid UTF-8 name, the Windows adapter
+can repeat the lookup with the localized name GDI enumerates for that family.
+This preserves existing aliases such as `SimSun` where Windows reports `宋体`.
+The adapter can also try the weight GDI selected for the same family if gCanvas
+rejects the requested weight. A face returned at that weight must be variable.
+The font constructor still validates the final axes, including explicit `wght`
+overrides. Static faces require the exact weight, and allocator errors end
+discovery immediately. Explicit file selection handles ClearTTY's compressed
+and legacy bitmap formats and configured font sizing. Slate pins the release
+commit and links discovery against the selected compiler's FreeType package.
+
 ## Mouse tab detach and same-process merge (2026-11-04)
 
 Protocol before implementation: body dragging reorders in its current strip,

@@ -73,7 +73,11 @@ set(CLEARTTY_INSTALL_TARGETS
   cleartty_common cleartty_vt cleartty_term cleartty_render cleartty_font
   cleartty_control)
 if(WIN32)
-  list(APPEND CLEARTTY_INSTALL_TARGETS cleartty_platform)
+  list(APPEND CLEARTTY_INSTALL_TARGETS cleartty_platform cleartty_gcanvas_fonts)
+  install(FILES
+    "${PROJECT_SOURCE_DIR}/build/dependencies/gcanvas-0.0.1/LICENSE"
+    "${PROJECT_SOURCE_DIR}/build/dependencies/gcanvas-0.0.1/NOTICE"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/cleartty/licenses/gCanvas" COMPONENT Runtime)
 endif()
 install(TARGETS ${CLEARTTY_INSTALL_TARGETS}
   EXPORT ClearTTYTargets

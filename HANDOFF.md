@@ -1,5 +1,36 @@
 # HANDOFF
 
+## Slate release build and gCanvas discovery (2026-12-02)
+
+- `release-msvc` and `release-mingw` use separate installed Salts SDKs and
+  vcpkg trees. The Windows package names differ across compilers, including
+  `salts.dll` and `libsalts.dll`. Check the pinned SDK and port exports before
+  changing an import library or runtime filename.
+- Preserve the imported-header warning boundary. Slate 0.1.21 expands paths
+  in preset `options.cFlags`. Use those flags for the SDK and package system
+  include arguments. Salts Unicode includes its own `include/unicode` folder.
+- Run `slate exec restore-gcanvas` before loading the target graph. It verifies
+  the 0.0.1 source commit and rejects local edits to the restored checkout.
+  The adapter in `src/platform/win32/font_discovery.c` transfers the bytes
+  using ClearTTY's allocator. The allocator bridge ends when discovery returns.
+  The adapter handles localized Windows names such as `SimSun` and `宋体`
+  by querying the exact family through GDI before repeating discovery. For
+  a nondefault weight admitted by this path, the physical face must be variable.
+  Font construction validates the effective coordinates and honors explicit
+  `wght` overrides.
+- On Slate 0.1.21, executable tests use `runtimeDeps` to select their fixture
+  targets and `runtimeBins` to depend on the actual fixture executables. This
+  allows filtered runs to build their child processes from an empty build tree.
+  Golden image and PowerShell tests create their own output directories in
+  `preTasks`. Inside quoted compiler definitions, use `$builddir/` with a path
+  component so Slate expands the variable.
+- The CMake reference profiles each registered 227 tests. Slate registers those
+  names and the gCanvas discovery suite. Each Windows preset passed all 166
+  `regression` tests and both `package` tests. The two native font-window
+  tests passed on each compiler. A clean LLVM-MinGW build also passed the
+  isolated config-checker test, including its child executable build.
+  [Slate build instructions](docs/BUILD.md)
+
 ## Apache-2.0 project licensing (2026-11-04)
 
 - The user selected Apache License 2.0 for ClearTTY's project-owned material.

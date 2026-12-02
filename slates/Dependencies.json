@@ -1,0 +1,566 @@
+{
+  "targets": {
+    "vcpkg_headers": {
+      "kind": "header_only",
+      "public": {
+        "requiredIncludeDirs": [
+          "$vcpkg/include"
+        ]
+      }
+    },
+    "aklomp_base64": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ],
+        "defines": {
+          "BASE64_STATIC_DEFINE": null
+        }
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/base64.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libbase64.a"
+            ]
+          }
+        }
+      ]
+    },
+    "bzip2": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/bz2.lib"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/bz2.dll"
+          ]
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libbz2.dll.a"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libbz2.dll"
+          ]
+        }
+      ]
+    },
+    "charset": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/charset.lib"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/charset-1.dll"
+          ]
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libcharset.dll.a"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libcharset-1.dll"
+          ]
+        }
+      ]
+    },
+    "expat": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libexpat.lib"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libexpat.dll"
+          ]
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libexpat.dll.a"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libexpat-1.dll"
+          ]
+        }
+      ]
+    },
+    "freetype": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/freetype.lib"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/freetype.dll"
+          ]
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libfreetype.dll.a"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libfreetype.dll"
+          ]
+        }
+      ],
+      "private": {
+        "deps": [
+          "png",
+          "bzip2"
+        ]
+      }
+    },
+    "glad": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/glad.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libglad.a"
+            ]
+          }
+        }
+      ]
+    },
+    "harfbuzz": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ],
+        "requiredIncludeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/harfbuzz.lib"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/harfbuzz.dll"
+          ]
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libharfbuzz.dll.a"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libharfbuzz-0.dll"
+          ]
+        }
+      ],
+      "private": {
+        "deps": [
+          "freetype"
+        ]
+      }
+    },
+    "iconv": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/iconv.lib"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/iconv-2.dll"
+          ]
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libiconv.dll.a"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libiconv-2.dll"
+          ]
+        }
+      ],
+      "private": {
+        "deps": [
+          "charset"
+        ]
+      }
+    },
+    "iniparser": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ],
+        "requiredIncludeDirs": [
+          "$vcpkg/include/iniparser"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libiniparser.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libiniparser.a"
+            ]
+          }
+        }
+      ]
+    },
+    "jpeg": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/jpeg.lib"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/jpeg62.dll"
+          ]
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libjpeg.dll.a"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libjpeg-62.dll"
+          ]
+        }
+      ]
+    },
+    "png": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ],
+        "requiredIncludeDirs": [
+          "$vcpkg/include/libpng16"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libpng16.lib"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libpng16.dll"
+          ]
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libpng16.dll.a"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libpng16.dll"
+          ]
+        }
+      ],
+      "private": {
+        "deps": [
+          "zlib"
+        ]
+      }
+    },
+    "tre": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/tre.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libtre.a"
+            ]
+          }
+        }
+      ]
+    },
+    "zlib": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "vcpkg_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/z.lib"
+            ]
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/z.dll"
+          ]
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "$vcpkg/lib/libz.dll.a"
+            ],
+            "defines": {
+              "_LARGEFILE64_SOURCE": "1"
+            }
+          },
+          "runtimeBins": [
+            "$vcpkg/bin/libz.dll"
+          ]
+        }
+      ]
+    },
+    "cleartty_conpty": {
+      "kind": "prebuilt",
+      "public": {
+        "libs": [
+          "$vcpkg/lib/conpty.lib"
+        ],
+        "deps": [
+          "vcpkg_headers"
+        ]
+      },
+      "runtimeBins": [
+        "$vcpkg/bin/conpty.dll",
+        "$vcpkg/bin/OpenConsole.exe"
+      ]
+    },
+    "gcanvas_freetype": {
+      "kind": "header_only",
+      "public": {
+        "deps": [
+          "freetype"
+        ]
+      }
+    },
+    "cleartty_warnings": {
+      "kind": "header_only",
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "flags": [
+              "/W4",
+              "/WX",
+              "/utf-8"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "flags": [
+              "-Wall",
+              "-Wextra",
+              "-Wpedantic",
+              "-Wconversion",
+              "-Werror"
+            ]
+          }
+        }
+      ]
+    },
+    "cleartty_test_warnings": {
+      "kind": "header_only",
+      "public": {
+        "deps": [
+          "cleartty_warnings"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "flags": [
+              "/wd4100"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

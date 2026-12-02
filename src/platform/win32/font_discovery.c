@@ -1,18 +1,18 @@
 #include <cleartty/font_discovery.h>
+#include <gcanvas/font_discovery.h>
 #include "file_win32.h"
 #include "../../font/legacy_internal.h"
 #include "../../font/source_internal.h"
 #include "../../font/ft_memory.h"
-#include <salts_unicode.h>
 #include <windows.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_MODULE_H
-#include FT_TRUETYPE_TABLES_H
 #include <string.h>
 
-enum { GTY_FONT_MAX_BYTES = 64 * 1024 * 1024, GTY_FONT_MAX_NAME_BYTES = 1024 * 1024,
-       GTY_FONT_MAX_FACES = 256, GTY_FONT_MAX_ENUM = 1024, GTY_FONT_MAX_STRIKES = 256 };
+enum { GTY_FONT_MAX_BYTES = 64 * 1024 * 1024,
+       GTY_FONT_MAX_FACES = 256, GTY_FONT_MAX_STRIKES = 256,
+       GTY_FONT_ALIAS_BYTES = 4 * (LF_FACESIZE - 1) + 1, GTY_FONT_MAX_ENUM = 1024 };
 
 static uint32_t gty_weight_distance(uint32_t weight, uint32_t requested) {
     return weight > requested ? weight - requested : requested - weight;
@@ -29,14 +29,13 @@ static gty_status gty_asset_exact_strike(FT_Face face, uint32_t pixels, bool *ma
     if (count > 1u) return GTY_INVALID_DATA;
     *matches = count == 1u; return GTY_OK;
 }
-/* name_table identifies a GDI face. Empty names retain face0's family/style.
- * pixels0 is the explicit legacy weight-only operation, not a default size. */
-static gty_status gty_asset_select(stl_allocator allocator, gty_font_asset *asset, uint32_t requested, vstr name_table, uint32_t pixels) {
+/* A zero pixel height requests weight-only file selection. */
+static gty_status gty_asset_select(stl_allocator allocator, gty_font_asset *asset,
+    uint32_t requested, uint32_t pixels) {
     FT_Library library = NULL;
     FT_Face base = NULL, face = NULL;
     FT_Long index, count;
     uint32_t best_distance = UINT32_MAX, best_weight = UINT32_MAX, best_index = 0u;
-    uint8_t *candidate_name = NULL; size_t candidate_bytes = 0u;
     gty_ft_memory memory; gty_ft_memory_init(&memory, allocator);
     gty_font_decoded bdf_backend = {0};
     FT_Error error;
@@ -59,12 +58,6 @@ static gty_status gty_asset_select(stl_allocator allocator, gty_font_asset *asse
     count = winfonts.count ? (FT_Long)winfonts.count : base->num_faces;
     if (count <= 0) goto cleanup;
     if (count > GTY_FONT_MAX_FACES) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
-    if (name_table.len != 0u) {
-        void *storage = NULL;
-        status = gty_array_allocate(allocator, name_table.len, 1u, &storage, &candidate_bytes);
-        if (status != GTY_OK) goto cleanup;
-        candidate_name = storage; status = GTY_INVALID_DATA;
-    }
     for (index = 0; index < count; ++index) {
         uint32_t weight, distance;
         bool match;
@@ -81,21 +74,9 @@ static gty_status gty_asset_select(stl_allocator allocator, gty_font_asset *asse
         match = FT_IS_SCALABLE(face) != 0 || ((FT_IS_SFNT(face) || gty_font_is_legacy(face)) && FT_HAS_FIXED_SIZES(face));
         weight = gty_font_physical_weight(face);
         if (weight == 0u) goto cleanup;
-        if (name_table.len != 0u) {
-            FT_ULong length = 0u;
-            /* GDI can expose a variable wght instance while its unmodified
-             * OS/2 table still reports the physical default. The exact name
-             * table admits the collection face; the font owner applies axes. */
-            match = match && (weight == requested || FT_HAS_MULTIPLE_MASTERS(face)) &&
-                FT_Load_Sfnt_Table(face, FT_MAKE_TAG('n','a','m','e'), 0, NULL, &length) == 0 && length == name_table.len;
-            if (match) match = FT_Load_Sfnt_Table(face, FT_MAKE_TAG('n','a','m','e'), 0,
-                (FT_Byte *)candidate_name, &length) == 0 && length == name_table.len &&
-                memcmp(candidate_name, name_table.data, length) == 0;
-        } else {
-            match = match && face->family_name != NULL && base->family_name != NULL &&
-                vstr_ieq(vstr_from_cstr(face->family_name), vstr_from_cstr(base->family_name)) &&
-                (face->style_flags & FT_STYLE_FLAG_ITALIC) == (base->style_flags & FT_STYLE_FLAG_ITALIC);
-        }
+        match = match && face->family_name != NULL && base->family_name != NULL &&
+            vstr_ieq(vstr_from_cstr(face->family_name), vstr_from_cstr(base->family_name)) &&
+            (face->style_flags & FT_STYLE_FLAG_ITALIC) == (base->style_flags & FT_STYLE_FLAG_ITALIC);
         if (memory.failure != GTY_OK) goto cleanup;
         if (weight != requested && !FT_HAS_MULTIPLE_MASTERS(face)) match = false;
         bool bitmap = !FT_IS_SCALABLE(face) || FT_HAS_SBIX(face);
@@ -116,7 +97,6 @@ static gty_status gty_asset_select(stl_allocator allocator, gty_font_asset *asse
     asset->face_index = best_index; asset->weight = best_weight;
     status = GTY_OK;
 cleanup:
-    if (candidate_name != NULL) allocator.deallocate(allocator.context, candidate_name, candidate_bytes);
     if (face != NULL) (void)FT_Done_Face(face);
     if (base != NULL) (void)FT_Done_Face(base);
     gty_font_source_close(&bdf_backend);
@@ -136,7 +116,6 @@ static gty_status gty_asset_admit(stl_allocator allocator, uint32_t weight, cons
 static gty_status gty_asset_file(stl_allocator allocator, const char *path, uint32_t weight, uint32_t pixels, gty_font_asset *out) {
     gty_font_asset candidate = {0};
     gty_status status = gty_asset_admit(allocator, weight, out);
-    const vstr empty = {0};
     if (status != GTY_OK) return status;
     if (path == NULL || path[0] == '\0') return GTY_INVALID_ARGUMENT;
     gty_win32_file file = {0};
@@ -153,7 +132,7 @@ static gty_status gty_asset_file(stl_allocator allocator, const char *path, uint
         }
         gty_font_source_close(&decoded);
     }
-    if (status == GTY_OK) status = gty_asset_select(allocator, &candidate, weight, empty,pixels);
+    if (status == GTY_OK) status = gty_asset_select(allocator, &candidate, weight,pixels);
     if (status == GTY_OK) *out = candidate;
     else gty_font_asset_destroy(&candidate);
     return status;
@@ -166,98 +145,163 @@ gty_status gty_font_asset_file_sized(stl_allocator allocator, const char *path, 
     return gty_asset_file(allocator, path,weight,pixel_height,out);
 }
 
-typedef struct gty_family_search {
-    LOGFONTW selected;
-    uint32_t weight, distance, callbacks;
-    bool found, exhausted;
-} gty_family_search;
+typedef struct gty_font_allocator_bridge {
+    stl_allocator allocator;
+    gty_status failure;
+} gty_font_allocator_bridge;
 
-static int CALLBACK gty_family_candidate(const LOGFONTW *font, const TEXTMETRICW *metrics,
+static void *gty_font_discovery_allocate(void *context, size_t size) {
+    gty_font_allocator_bridge *bridge = context;
+    void *storage = NULL;
+    size_t allocated = 0u;
+    if (bridge->failure == GTY_OK)
+        bridge->failure = gty_array_allocate(bridge->allocator, size, 1u, &storage, &allocated);
+    return storage;
+}
+
+static void gty_font_discovery_deallocate(void *context, void *data, size_t size) {
+    gty_font_allocator_bridge *bridge = context;
+    bridge->allocator.deallocate(bridge->allocator.context, data, size);
+}
+
+static gty_status gty_font_discovery_status(gcanvas_font_status status) {
+    switch (status) {
+    case GCANVAS_FONT_OK: return GTY_OK;
+    case GCANVAS_FONT_INVALID_ARGUMENT: return GTY_INVALID_ARGUMENT;
+    case GCANVAS_FONT_INVALID_STATE: return GTY_INVALID_STATE;
+    case GCANVAS_FONT_INVALID_DATA: return GTY_INVALID_DATA;
+    case GCANVAS_FONT_CAPACITY_EXCEEDED: return GTY_CAPACITY_EXCEEDED;
+    case GCANVAS_FONT_OUT_OF_MEMORY: return GTY_OUT_OF_MEMORY;
+    case GCANVAS_FONT_IO_ERROR: return GTY_IO_ERROR;
+    case GCANVAS_FONT_DEPENDENCY_ERROR: return GTY_DEPENDENCY_ERROR;
+    }
+    return GTY_DEPENDENCY_ERROR;
+}
+
+typedef struct gty_font_family_search {
+    wchar_t family[LF_FACESIZE];
+    uint32_t requested, selected;
+    unsigned callbacks;
+} gty_font_family_search;
+
+static int CALLBACK gty_font_family_candidate(const LOGFONTW *font, const TEXTMETRICW *metrics,
     DWORD type, LPARAM parameter) {
-    gty_family_search *search = (gty_family_search *)parameter;
-    uint32_t weight, distance;
+    gty_font_family_search *search = (gty_font_family_search *)parameter;
     (void)metrics;
-    if (++search->callbacks > GTY_FONT_MAX_ENUM) { search->exhausted = true; return 0; }
+    if (++search->callbacks > GTY_FONT_MAX_ENUM) return 0;
     if ((type & TRUETYPE_FONTTYPE) == 0u || font->lfItalic || font->lfFaceName[0] == L'@' ||
         font->lfWeight < 100 || font->lfWeight > 1000) return 1;
-    weight = (uint32_t)font->lfWeight;
-    distance = gty_weight_distance(weight, search->weight);
-    if (!search->found || distance < search->distance ||
-        (distance == search->distance && font->lfWeight < search->selected.lfWeight)) {
-        search->selected = *font; search->found = true; search->distance = distance;
+    uint32_t weight = (uint32_t)font->lfWeight;
+    uint32_t distance = gty_weight_distance(weight, search->requested);
+    uint32_t best = gty_weight_distance(search->selected, search->requested);
+    if (search->selected == 0u || distance < best || (distance == best && weight < search->selected)) {
+        memcpy(search->family, font->lfFaceName, sizeof(search->family));
+        search->family[LF_FACESIZE - 1] = L'\0';
+        search->selected = weight;
     }
     return 1;
 }
 
-gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t weight, gty_font_asset *out) {
+/* GDI may report a localized family name or a different weight for a variable
+ * face. Enumerate the exact family using ClearTTY's established weight order. */
+static size_t gty_font_native_family(vstr family, uint32_t weight, char native[GTY_FONT_ALIAS_BYTES],
+    bool *alias, uint32_t *native_weight) {
+    if (family.len >= GTY_FONT_ALIAS_BYTES) return 0u;
     LOGFONTW query = {0};
-    gty_family_search search = {0};
-    HDC dc = NULL;
-    HFONT font = NULL;
-    HGDIOBJ previous = NULL;
-    wchar_t actual[LF_FACESIZE];
-    gty_font_asset candidate = {0};
-    uint8_t *names = NULL; size_t names_bytes = 0u;
-    size_t cursor = 0u;
-    DWORD tag, length, names_length;
-    int units;
+    int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, family.data,
+        (int)family.len, query.lfFaceName, LF_FACESIZE - 1);
+    if (units <= 0 || query.lfFaceName[0] == L'@') return 0u;
+    for (int i = 0; i < units; ++i) {
+        wchar_t unit = query.lfFaceName[i];
+        if (unit < 32 || (unit >= 0x7f && unit <= 0x9f)) return 0u;
+    }
+    query.lfCharSet = DEFAULT_CHARSET;
+    HDC dc = CreateCompatibleDC(NULL);
+    if (dc == NULL) return 0u;
+    gty_font_family_search search = {.requested = weight};
+    (void)EnumFontFamiliesExW(dc, &query, gty_font_family_candidate, (LPARAM)&search, 0u);
+    (void)DeleteDC(dc);
+    if (search.callbacks > GTY_FONT_MAX_ENUM || search.family[0] == L'\0') return 0u;
+    int comparison = CompareStringOrdinal(search.family, -1, query.lfFaceName, -1, TRUE);
+    if (comparison == 0) return 0u;
+    int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, search.family, -1,
+        native, GTY_FONT_ALIAS_BYTES, NULL, NULL);
+    *alias = comparison != CSTR_EQUAL;
+    *native_weight = search.selected;
+    return bytes > 1 ? (size_t)(bytes - 1) : 0u;
+}
+
+static gty_status gty_font_require_variable(stl_allocator allocator, const gcanvas_font_asset *asset) {
+    gty_ft_memory memory;
+    gty_ft_memory_init(&memory, allocator);
+    FT_Library library = NULL;
+    FT_Face face = NULL;
+    gty_status status = GTY_DEPENDENCY_ERROR;
+    FT_Error error = FT_New_Library(&memory.memory, &library);
+    if (error != 0) goto cleanup;
+    FT_Add_Default_Modules(library);
+    if (memory.failure != GTY_OK) goto cleanup;
+    FT_Set_Default_Properties(library);
+    if (memory.failure != GTY_OK) goto cleanup;
+    error = FT_New_Memory_Face(library, asset->data, (FT_Long)asset->size, (FT_Long)asset->face_index, &face);
+    status = error == 0 && FT_HAS_MULTIPLE_MASTERS(face) ? GTY_OK : GTY_INVALID_DATA;
+cleanup:
+    if (face != NULL) (void)FT_Done_Face(face);
+    if (library != NULL) (void)FT_Done_Library(library);
+    if (memory.bytes != 0u) abort();
+    if (memory.failure != GTY_OK) return memory.failure;
+    return error == FT_Err_Out_Of_Memory ? GTY_OUT_OF_MEMORY : status;
+}
+
+gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t weight,
+    gty_font_asset *out) {
     gty_status status = gty_asset_admit(allocator, weight, out);
     if (status != GTY_OK) return status;
     if (!vstr_is_valid(family) || family.len == 0u) return GTY_INVALID_ARGUMENT;
-    if (family.len > 4u * (LF_FACESIZE - 1u)) return GTY_CAPACITY_EXCEEDED;
-    while (cursor < family.len) {
-        salts_unicode_scalar scalar;
-        if (salts_unicode_utf8_next(family, &cursor, &scalar) != SALTS_UNICODE_OK ||
-            scalar.value < 32u || (scalar.value >= 0x7fu && scalar.value <= 0x9fu)) return GTY_INVALID_DATA;
+
+    gty_font_allocator_bridge bridge = {allocator, GTY_OK};
+    gcanvas_font_allocator discovery_allocator = {
+        &bridge, gty_font_discovery_allocate, gty_font_discovery_deallocate
+    };
+    gcanvas_font_asset asset = {0};
+    gcanvas_font_status discovered = gcanvas_font_discover(
+        discovery_allocator, family.data, family.len, weight, &asset);
+    bool variable_only = false;
+    if (discovered == GCANVAS_FONT_INVALID_DATA && bridge.failure == GTY_OK) {
+        char native[GTY_FONT_ALIAS_BYTES];
+        bool alias = false;
+        uint32_t native_weight = 0u;
+        size_t bytes = gty_font_native_family(family, weight, native, &alias, &native_weight);
+        if (bytes != 0u && alias) discovered = gcanvas_font_discover(
+            discovery_allocator, native, bytes, weight, &asset);
+        /* The constructor checks the final coordinates, including a wght
+         * override. Keep static faces subject to exact weight selection. */
+        if (bytes != 0u && native_weight != weight &&
+            discovered == GCANVAS_FONT_INVALID_DATA && bridge.failure == GTY_OK) {
+            discovered = gcanvas_font_discover(discovery_allocator, native, bytes, native_weight, &asset);
+            variable_only = true;
+        }
     }
-    units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, family.data, (int)family.len,
-        query.lfFaceName, LF_FACESIZE - 1);
-    if (units == 0) return GetLastError() == ERROR_INSUFFICIENT_BUFFER ? GTY_CAPACITY_EXCEEDED : GTY_INVALID_DATA;
-    query.lfFaceName[units] = L'\0'; query.lfCharSet = DEFAULT_CHARSET;
-    dc = CreateCompatibleDC(NULL);
-    if (dc == NULL) return GTY_DEPENDENCY_ERROR;
-    search.weight = weight;
-    (void)EnumFontFamiliesExW(dc, &query, gty_family_candidate, (LPARAM)&search, 0u);
-    status = GTY_INVALID_DATA;
-    if (search.exhausted) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
-    if (!search.found) goto cleanup;
-    search.selected.lfHeight = -16;
-    search.selected.lfOutPrecision = OUT_TT_ONLY_PRECIS;
-    font = CreateFontIndirectW(&search.selected);
-    if (font == NULL) { status = GTY_DEPENDENCY_ERROR; goto cleanup; }
-    previous = SelectObject(dc, font);
-    if (previous == NULL || previous == HGDI_ERROR) { status = GTY_DEPENDENCY_ERROR; goto cleanup; }
-    if (GetTextFaceW(dc, LF_FACESIZE, actual) <= 0 ||
-        CompareStringOrdinal(actual, -1, search.selected.lfFaceName, -1, TRUE) != CSTR_EQUAL) goto cleanup;
-    /* Probe TTC storage explicitly; a plain SFNT has no ttcf table. GetFontData0
-     * on a TTC starts at the selected face, whose offsets still reference TTC. */
-    tag = 0x66637474u;
-    length = GetFontData(dc, tag, 0u, NULL, 0u);
-    if (length == GDI_ERROR) { tag = 0u; length = GetFontData(dc, tag, 0u, NULL, 0u); }
-    if (length == GDI_ERROR || length == 0u) goto cleanup;
-    if (length > GTY_FONT_MAX_BYTES) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
-    names_length = GetFontData(dc, 0x656d616eu, 0u, NULL, 0u);
-    if (names_length == GDI_ERROR || names_length == 0u) goto cleanup;
-    if (names_length > GTY_FONT_MAX_NAME_BYTES) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
-    void *face_storage = NULL; size_t face_bytes = 0u;
-    status = gty_array_allocate(allocator,(size_t)length+1u,1u,&face_storage,&face_bytes);
-    if (status != GTY_OK) goto cleanup;
-    candidate.bytes = vstr_from_buf(face_storage,length); candidate.allocator = allocator;
-    void *storage = NULL;
-    status = gty_array_allocate(allocator, names_length, 1u, &storage, &names_bytes);
-    if (status != GTY_OK) goto cleanup;
-    names = storage; status = GTY_INVALID_DATA;
-    if (GetFontData(dc, tag, 0u, face_storage, length) != length ||
-        GetFontData(dc, 0x656d616eu, 0u, names, names_length) != names_length) goto cleanup;
-    status = gty_asset_select(allocator, &candidate, weight, vstr_from_buf((const char *)names,names_length),0u);
-cleanup:
-    if (previous != NULL && previous != HGDI_ERROR) (void)SelectObject(dc, previous);
-    if (font != NULL) (void)DeleteObject(font);
-    (void)DeleteDC(dc);
-    if (names != NULL) allocator.deallocate(allocator.context, names, names_bytes);
-    if (status == GTY_OK) *out = candidate;
-    else gty_font_asset_destroy(&candidate);
-    return status;
+    if (bridge.failure != GTY_OK) {
+        gcanvas_font_asset_destroy(&asset);
+        return bridge.failure;
+    }
+    if (discovered != GCANVAS_FONT_OK) return gty_font_discovery_status(discovered);
+    if (variable_only) {
+        status = gty_font_require_variable(allocator, &asset);
+        if (status != GTY_OK) {
+            gcanvas_font_asset_destroy(&asset);
+            return status;
+        }
+    }
+
+    /* Transfer the bytes to the original allocator descriptor. The gCanvas
+     * callback context only lives through this call. */
+    *out = (gty_font_asset){
+        vstr_from_buf((const char *)asset.data, asset.size),
+        allocator, asset.face_index, asset.weight
+    };
+    return GTY_OK;
 }
 
 void gty_font_asset_destroy(gty_font_asset *asset) {

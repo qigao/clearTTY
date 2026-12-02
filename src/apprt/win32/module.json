@@ -1,0 +1,88 @@
+{
+  "include": ["Runtime.json"],
+  "targets": {
+    "cleartty_app_settings": {
+      "kind": "static",
+      "sources": { "files": ["settings.c", "keyboard_win32.c", "clipboard_win32.c"] },
+      "public": { "deps": ["cleartty_platform", "cleartty_control"] },
+      "private": {
+        "deps": ["cleartty_warnings"],
+        "libs": ["user32"],
+        "defines": { "WIN32_LEAN_AND_MEAN": null, "NOMINMAX": null }
+      }
+    },
+    "cleartty_app_resources": {
+      "kind": "header_only",
+      "variants": [
+        {
+          "when": { "driver": "msvc" },
+          "public": { "libs": ["$builddir/generated/cleartty.res"] },
+          "preTasks": [
+            {
+              "name": "cleartty_msvc_resources",
+              "tool": "rc-msvc",
+              "args": ["/nologo", "/I$moduledir", "/fo", "$builddir/generated/cleartty.res", "$moduledir/resources.rc"],
+              "inputs": ["resources.rc", "resource.h"],
+              "outputs": ["$builddir/generated/cleartty.res"]
+            }
+          ]
+        },
+        {
+          "when": { "driver": "llvm-mingw" },
+          "public": { "libs": ["$builddir/generated/cleartty_res.o"] },
+          "preTasks": [
+            {
+              "name": "cleartty_mingw_resources",
+              "tool": "rc-mingw",
+              "args": ["-O", "coff", "-I", "$moduledir", "-i", "$moduledir/resources.rc", "-o", "$builddir/generated/cleartty_res.o"],
+              "inputs": ["resources.rc", "resource.h"],
+              "outputs": ["$builddir/generated/cleartty_res.o"]
+            }
+          ]
+        }
+      ]
+    },
+    "cleartty": {
+      "kind": "executable",
+      "sources": { "files": ["app.c", "app_components.c", "hyperlink_open.c"] },
+      "private": {
+        "deps": ["cleartty_app_settings", "cleartty_app_resources", "cleartty_warnings"],
+        "libs": ["shell32", "ole32", "user32", "gdi32", "imm32", "comdlg32", "comctl32"],
+        "defines": {
+          "WIN32_LEAN_AND_MEAN": null, "NOMINMAX": null,
+          "_WIN32_WINNT": "0x0A00", "WINVER": "0x0A00"
+        }
+      },
+      "runtimeDeps": ["cleartty_runtime_assets"],
+      "variants": [
+        { "when": { "driver": "msvc" }, "private": { "linkFlags": ["/SUBSYSTEM:WINDOWS"] } },
+        { "when": { "driver": "llvm-mingw" }, "private": { "linkFlags": ["-mwindows", "-municode"] } }
+      ]
+    },
+    "cleartty-icat": {
+      "kind": "executable",
+      "sources": { "files": ["icat.c"] },
+      "private": {
+        "deps": ["cleartty_platform", "cleartty_warnings"],
+        "defines": {
+          "WIN32_LEAN_AND_MEAN": null, "NOMINMAX": null,
+          "_WIN32_WINNT": "0x0A00", "WINVER": "0x0A00"
+        }
+      },
+      "variants": [
+        { "when": { "driver": "llvm-mingw" }, "private": { "linkFlags": ["-municode"] } }
+      ]
+    },
+    "cleartty-config": {
+      "kind": "executable",
+      "sources": { "files": ["config_check.c"] },
+      "private": {
+        "deps": ["cleartty_app_settings", "salts_unicode", "cleartty_warnings"],
+        "defines": { "WIN32_LEAN_AND_MEAN": null, "NOMINMAX": null }
+      },
+      "variants": [
+        { "when": { "driver": "llvm-mingw" }, "private": { "linkFlags": ["-municode"] } }
+      ]
+    }
+  }
+}

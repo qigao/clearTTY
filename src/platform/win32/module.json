@@ -1,0 +1,67 @@
+{
+  "targets": {
+    "cleartty_platform": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "pty_win32.c",
+          "termio_win32.c",
+          "render_thread_win32.c",
+          "gl_renderer_win32.c",
+          "font_discovery.c",
+          "file_win32.c",
+          "file_watch_win32.c",
+          "system_theme_win32.c",
+          "backdrop_win32.c",
+          "hotkeys_win32.c",
+          "progress_win32.c",
+          "notification_win32.c",
+          "drop_win32.c",
+          "image_media_win32.c",
+          "hint_command_win32.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_common",
+          "cleartty_term",
+          "cleartty_render",
+          "cleartty_font",
+          "salts_core"
+        ]
+      },
+      "private": {
+        "deps": [
+          "glad",
+          "freetype",
+          "salts_unicode",
+          "cleartty_conpty",
+          "gcanvas_font_discovery",
+          "cleartty_warnings"
+        ],
+        "libs": [
+          "kernel32",
+          "advapi32",
+          "ktmw32",
+          "user32",
+          "gdi32",
+          "dwmapi",
+          "shell32",
+          "ole32",
+          "uuid",
+          "opengl32"
+        ],
+        "defines": {
+          "WIN32_LEAN_AND_MEAN": null,
+          "NOMINMAX": null,
+          "_WIN32_WINNT": "0x0A00",
+          "WINVER": "0x0A00",
+          "NTDDI_VERSION": "NTDDI_WIN10_RS5"
+        }
+      }
+    }
+  }
+}

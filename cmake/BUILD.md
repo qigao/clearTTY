@@ -1,4 +1,9 @@
-# ClearTTY native Windows builds
+# ClearTTY CMake compatibility builds
+
+Use Slate for the current ClearTTY release builds, test graph, and portable
+packages. The instructions below describe the CMake SDK and instrumented
+profiles. Restore the pinned gCanvas source before configuring a CMake build.
+[Slate build instructions](../docs/BUILD.md)
 
 ## VT mutation regression
 

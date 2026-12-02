@@ -1,0 +1,29 @@
+{
+  "targets": {
+    "cleartty_term": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "terminal.c",
+          "render_state.c",
+          "preedit.c",
+          "transcript.c",
+          "session_options.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_vt"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_warnings"
+        ]
+      }
+    }
+  }
+}

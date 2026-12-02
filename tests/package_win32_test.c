@@ -160,7 +160,12 @@ suite("standalone Windows release archive") {
         size_t prefix = wcslen(parent);
         check_equal(_wcsnicmp(resolved, parent, prefix), 0); check_equal(resolved[prefix], L'\\');
         check_true(CreateDirectoryW(package_wide, NULL) != 0); package_created = true;
-        package_command = tstr_format("\"{}\" -E tar xf \"{}\"", CLEARTTY_CMAKE_PATH, CLEARTTY_PACKAGE_ARCHIVE); check_not_null(package_command);
+#ifdef CLEARTTY_SLATE_PACKAGE
+        package_command = tstr_format("slate fs unpack \"{}\" .", CLEARTTY_PACKAGE_ARCHIVE);
+#else
+        package_command = tstr_format("\"{}\" -E tar xf \"{}\"", CLEARTTY_CMAKE_PATH, CLEARTTY_PACKAGE_ARCHIVE);
+#endif
+        check_not_null(package_command);
         DWORD code;
         check_true(package_run(package_command, package_wide, NULL, &code, NULL)); check_equal(code, (DWORD)0u);
         tstr_free(package_command); package_command = NULL;
@@ -174,7 +179,12 @@ suite("standalone Windows release archive") {
         gty_win32_file_destroy(&package_image_bytes);
         free(package_image); package_image = NULL; package_image_size = 0u;
         if (package_created) {
-            package_command = tstr_format("\"{}\" -E rm -r -- \"{}\"", CLEARTTY_CMAKE_PATH, package_directory); check_not_null(package_command);
+#ifdef CLEARTTY_SLATE_PACKAGE
+            package_command = tstr_format("slate fs rm -r \"{}\"", package_directory);
+#else
+            package_command = tstr_format("\"{}\" -E rm -r -- \"{}\"", CLEARTTY_CMAKE_PATH, package_directory);
+#endif
+            check_not_null(package_command);
             DWORD code;
             check_true(package_run(package_command, parent, NULL, &code, NULL)); check_equal(code, (DWORD)0u);
             package_created = false; tstr_free(package_command); package_command = NULL;

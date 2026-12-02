@@ -1,0 +1,109 @@
+{
+  "version": "0.1.0",
+  "include": ["slates/Windows.json"],
+  "env": [
+    "VSDEVCMD_BAT",
+    "LLVM_MINGW_ROOT",
+    "SALTS_MSVC_ROOT",
+    "SALTS_LLVM_MINGW_ROOT",
+    "VCPKG_ROOT",
+    "VCPKG_CACHE_REPOSITORY_ROOT"
+  ],
+  "libraries": ["build/dependencies/gcanvas-0.0.1/gcanvas/font_discovery/module.json"],
+  "modules": [
+    "slates",
+    "src/common",
+    "src/vt",
+    "src/term",
+    "src/render",
+    "src/font",
+    "src/control",
+    "src/platform/win32",
+    "src/apprt/win32",
+    "tests"
+  ],
+  "defaultPreset": "release-msvc",
+  "presets": {
+    "release": {
+      "config": "release",
+      "targetPlatform": "windows-x64",
+      "cStd": "c11",
+      "compilePoolDepth": 4,
+      "defines": { "NDEBUG": null },
+      "options": { "optimization": "speed", "runtimeLib": "dynamic" }
+    },
+    "release-msvc": {
+      "inherits": "release",
+      "toolchain": "msvc-x64",
+      "vsDevCmd": "${envPath:VSDEVCMD_BAT}",
+      "options": {
+        "cFlags": [
+          "/external:I${envPath:SALTS_MSVC_ROOT}/include",
+          "/external:I$vcpkg/include", "/external:I$vcpkg/include/harfbuzz",
+          "/external:I$vcpkg/include/libpng16", "/external:I$vcpkg/include/iniparser",
+          "/external:W0"
+        ]
+      },
+      "testEnvironment": ["CLEARTTY_BUILD_PRESET=release-msvc", "VSDEVCMD_BAT=${envPath:VSDEVCMD_BAT}"]
+    },
+    "release-mingw": {
+      "inherits": "release",
+      "toolchain": "llvm-mingw-x64",
+      "options": {
+        "cFlags": [
+          "-isystem", "${envPath:SALTS_LLVM_MINGW_ROOT}/include",
+          "-isystem", "$vcpkg/include",
+          "-isystem", "$vcpkg/include/harfbuzz",
+          "-isystem", "$vcpkg/include/libpng16",
+          "-isystem", "$vcpkg/include/iniparser"
+        ]
+      },
+      "testEnvironment": ["CLEARTTY_BUILD_PRESET=release-mingw"]
+    }
+  },
+  "tools": {
+    "restore-gcanvas": {
+      "program": "python",
+      "args": ["$root/tools/restore_gcanvas.py", "$root/build/dependencies/gcanvas-0.0.1"],
+      "description": "Restore the pinned gCanvas source release"
+    },
+    "restore-dependencies-msvc": {
+      "program": "${envPath:VCPKG_ROOT}/vcpkg.exe",
+      "args": [
+        "install", "--x-manifest-root=$root",
+        "--x-install-root=$root/vcpkg_installed/windows-msvc-release",
+        "--triplet=x64-windows", "--host-triplet=x64-windows",
+        "--overlay-ports=$root/ports",
+        "--overlay-ports=${envPath:VCPKG_CACHE_REPOSITORY_ROOT}/ports"
+      ],
+      "description": "Restore the MSVC port graph for ClearTTY"
+    },
+    "restore-dependencies-mingw": {
+      "program": "${envPath:VCPKG_ROOT}/vcpkg.exe",
+      "args": [
+        "install", "--x-manifest-root=$root",
+        "--x-install-root=$root/vcpkg_installed/windows-llvm-mingw-release",
+        "--triplet=x64-mingw-dynamic-release", "--host-triplet=x64-mingw-dynamic-release",
+        "--overlay-ports=$root/ports",
+        "--overlay-ports=${envPath:VCPKG_CACHE_REPOSITORY_ROOT}/ports"
+      ],
+      "envPrepend": { "PATH": ["${envPath:LLVM_MINGW_ROOT}/bin"] },
+      "description": "Restore the LLVM-MinGW port graph for ClearTTY"
+    },
+    "rc-msvc": { "program": "rc.exe" },
+    "rc-mingw": {
+      "program": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-windres.exe"
+    },
+    "package-windows": {
+      "program": "python",
+      "args": ["$root/tools/package_windows.py"],
+      "description": "Stage and archive the selected Windows runtime"
+    },
+    "package-msvc": {
+      "tool": "package-windows",
+      "args": ["--preset", "release-msvc"],
+      "env": { "VSDEVCMD_BAT": "${envPath:VSDEVCMD_BAT}" },
+      "description": "Create the MSVC release ZIP with the selected Visual Studio CRT"
+    }
+  }
+}

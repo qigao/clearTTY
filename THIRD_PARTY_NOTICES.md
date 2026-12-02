@@ -11,6 +11,7 @@ version-selection mechanism. Data-only imports are identified separately below.
 | Dependency | Resolved version | Source | License |
 | --- | --- | --- | --- |
 | glad | 0.1.36 | https://github.com/Dav1dde/glad | MIT; generated Khronos material also carries Apache-2.0/Khronos notices |
+| gCanvas installed-font discovery | 0.0.1, commit da7a94e57d4b117c72caac3089dc375fff14b98d | https://github.com/qigao/gCanvas/releases/tag/v0.0.1 | Apache-2.0 |
 | FreeType | 2.13.3, local port revision3 | https://gitlab.freedesktop.org/freetype/freetype | FreeType License (FTL), selected from its dual-license offer |
 | libpng | 1.6.59 | https://github.com/pnggroup/libpng/tree/v1.6.59 | PNG Reference Library License v2 |
 | libjpeg-turbo | 3.2.0, local port revision1 | https://github.com/libjpeg-turbo/libjpeg-turbo/tree/3.2.0 | IJG License; BSD-3-Clause (see installed notices) |

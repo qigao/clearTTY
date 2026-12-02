@@ -1,0 +1,44 @@
+{
+  "platforms": {
+    "windows-x64": {
+      "os": "windows",
+      "arch": "x64",
+      "toolchains": [
+        {
+          "id": "msvc-x64",
+          "vcpkgTriplet": "x64-windows",
+          "vcpkgRoot": "vcpkg_installed/windows-msvc-release"
+        },
+        {
+          "id": "llvm-mingw-x64",
+          "vcpkgTriplet": "x64-mingw-dynamic-release",
+          "vcpkgRoot": "vcpkg_installed/windows-llvm-mingw-release"
+        }
+      ]
+    }
+  },
+  "toolchains": {
+    "msvc-x64": {
+      "driver": "msvc",
+      "hostOs": "windows",
+      "cc": "cl.exe",
+      "cxx": "cl.exe",
+      "ar": "lib.exe",
+      "ld": "link.exe"
+    },
+    "llvm-mingw-x64": {
+      "driver": "llvm-mingw",
+      "hostOs": "windows",
+      "triple": "x86_64-w64-mingw32",
+      "cc": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang.exe",
+      "cxx": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang++.exe",
+      "ar": "${envPath:LLVM_MINGW_ROOT}/bin/llvm-ar.exe",
+      "ld": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang.exe",
+      "runtimeBins": [
+        "${envPath:LLVM_MINGW_ROOT}/bin/libc++.dll",
+        "${envPath:LLVM_MINGW_ROOT}/bin/libunwind.dll",
+        "${envPath:LLVM_MINGW_ROOT}/bin/libwinpthread-1.dll"
+      ]
+    }
+  }
+}

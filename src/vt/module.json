@@ -1,0 +1,48 @@
+{
+  "targets": {
+    "cleartty_vt": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "screen.c",
+          "reflow.c",
+          "parser.c",
+          "progress.c",
+          "notification.c",
+          "keyboard.c",
+          "colors.c",
+          "osc52.c",
+          "shell_directory.c",
+          "shell_semantics.c",
+          "text_navigation.c",
+          "search.c",
+          "regex_search.c",
+          "regex_snapshot.c",
+          "hyperlink.c",
+          "plain_hyperlink.c",
+          "link_snapshot.c",
+          "grapheme.c",
+          "image.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_common",
+          "salts_core",
+          "salts_cmeta"
+        ]
+      },
+      "private": {
+        "deps": [
+          "salts_unicode",
+          "salts_uri_parser",
+          "tre",
+          "cleartty_warnings"
+        ]
+      }
+    }
+  }
+}

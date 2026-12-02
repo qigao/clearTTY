@@ -1,0 +1,41 @@
+{
+  "targets": {
+    "cleartty_common": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "status.c",
+          "drop.c",
+          "font_axes.c",
+          "font_families.c",
+          "image_codec.c",
+          "image_sender.c",
+          "allocation.c",
+          "owned_bytes.c",
+          "base64.c",
+          "gpu_budget.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "salts_core",
+          "salts_cstl",
+          "salts_concurrency"
+        ]
+      },
+      "private": {
+        "deps": [
+          "salts_platform",
+          "aklomp_base64",
+          "jpeg",
+          "png",
+          "zlib",
+          "cleartty_warnings"
+        ]
+      }
+    }
+  }
+}

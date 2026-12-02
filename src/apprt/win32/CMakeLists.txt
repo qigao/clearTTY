@@ -4,10 +4,9 @@ target_link_libraries(cleartty_app_settings PUBLIC ClearTTY::Platform ClearTTY::
 target_compile_features(cleartty_app_settings PUBLIC c_std_11)
 target_compile_definitions(cleartty_app_settings PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 set_target_properties(cleartty_app_settings PROPERTIES FOLDER "ClearTTY")
-configure_file(resources.rc.in "${CMAKE_CURRENT_BINARY_DIR}/resources.rc" @ONLY)
-set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/resources.rc" PROPERTIES
+set_source_files_properties(resources.rc PROPERTIES
   OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resource.h")
-add_executable(cleartty WIN32 app.c app_components.c hyperlink_open.c "${CMAKE_CURRENT_BINARY_DIR}/resources.rc")
+add_executable(cleartty WIN32 app.c app_components.c hyperlink_open.c resources.rc)
 if(MINGW)
   target_link_options(cleartty PRIVATE -municode)
 endif()

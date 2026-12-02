@@ -128,9 +128,11 @@ suite("Windows physical font discovery") {
         
         gty_font_axes variations = {0};
         check_equal(gty_font_asset_family(gty_heap_allocator(), vstr_from_cstr("Bahnschrift"), 700u, &regular), GTY_OK);
+        gty_font_asset_destroy(&regular);
+        check_equal(gty_font_asset_family(gty_heap_allocator(), vstr_from_cstr("Bahnschrift"), 100u, &regular), GTY_OK);
         check_equal(gty_font_axes_parse(vstr_from_cstr("wght:650,wdth:85"), &variations), GTY_OK);
         const gty_font_source source = {regular.bytes, regular.face_index};
-        check_equal(gty_font_create_configured(gty_heap_allocator(), source, &options, 1.0f, &variations, 0u, &font), GTY_OK);
+        check_equal(gty_font_create_configured(gty_heap_allocator(), source, &options, 1.0f, &variations, 100u, &font), GTY_OK);
         check_not_null(font);
     }
     it("rejects replacing a live asset and releases it idempotently") {

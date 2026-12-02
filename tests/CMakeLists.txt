@@ -579,7 +579,7 @@ if(WIN32)
     cleartty_add_test(cleartty_app_startup_test NATIVE FILTER "startup cases:" app_startup_test.c
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
-      "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
+      "${PROJECT_SOURCE_DIR}/src/apprt/win32/resources.rc")
     target_link_libraries(cleartty_app_startup_test PRIVATE cleartty_app_settings
       shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32 harfbuzz::harfbuzz)
     target_compile_definitions(cleartty_app_startup_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
@@ -652,7 +652,7 @@ if(WIN32)
     cleartty_add_test(cleartty_app_session_test NATIVE FILTER "Session owner cases:" app_session_test.c
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
-      "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
+      "${PROJECT_SOURCE_DIR}/src/apprt/win32/resources.rc")
     target_link_libraries(cleartty_app_session_test PRIVATE cleartty_app_settings
       shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_session_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
@@ -667,7 +667,7 @@ if(WIN32)
     cleartty_add_test(cleartty_app_detach_test NATIVE FILTER "detach cases:" app_detach_test.c
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
-      "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
+      "${PROJECT_SOURCE_DIR}/src/apprt/win32/resources.rc")
     target_link_libraries(cleartty_app_detach_test PRIVATE cleartty_app_settings
       shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_detach_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
@@ -686,7 +686,7 @@ if(WIN32)
     cleartty_add_test(cleartty_app_profile_test NATIVE app_profile_test.c
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
-      "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
+      "${PROJECT_SOURCE_DIR}/src/apprt/win32/resources.rc")
     target_link_libraries(cleartty_app_profile_test PRIVATE cleartty_app_settings
       shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_profile_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
@@ -702,7 +702,7 @@ if(WIN32)
     cleartty_add_test(cleartty_app_workspace_test NATIVE app_workspace_test.c
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/hyperlink_open.c"
-      "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
+      "${PROJECT_SOURCE_DIR}/src/apprt/win32/resources.rc")
     target_link_libraries(cleartty_app_workspace_test PRIVATE cleartty_app_settings
       shell32 ole32 user32 gdi32 imm32 comdlg32 comctl32)
     target_compile_definitions(cleartty_app_workspace_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
@@ -746,7 +746,7 @@ if(WIN32)
     add_executable(cleartty_link_app_fixture WIN32
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app.c"
       "${PROJECT_SOURCE_DIR}/src/apprt/win32/app_components.c" hyperlink_open_probe.c
-      "${PROJECT_BINARY_DIR}/src/apprt/win32/resources.rc")
+      "${PROJECT_SOURCE_DIR}/src/apprt/win32/resources.rc")
     if(MINGW)
       target_link_options(cleartty_link_app_fixture PRIVATE -municode)
     endif()

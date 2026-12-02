@@ -1,0 +1,361 @@
+{
+  "targets": {
+    "salts_headers": {
+      "kind": "header_only",
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "requiredIncludeDirs": [
+              "${envPath:SALTS_MSVC_ROOT}/include"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "requiredIncludeDirs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/include"
+            ]
+          }
+        }
+      ]
+    },
+    "salts_core": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "salts_cmeta",
+          "salts_platform",
+          "salts_concurrency",
+          "salts_coroutine",
+          "salts_headers"
+        ],
+        "defines": {
+          "SALTS_API": "__declspec(dllimport)",
+          "SALTS_LOG_CAPTURE_SOURCE": "0"
+        }
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_MSVC_ROOT}/lib/salts.lib"
+            ]
+          },
+          "runtimeBins": [
+            "${envPath:SALTS_MSVC_ROOT}/bin/salts.dll"
+          ]
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/lib/libsalts.dll.a"
+            ]
+          },
+          "runtimeBins": [
+            "${envPath:SALTS_LLVM_MINGW_ROOT}/bin/libsalts.dll"
+          ]
+        }
+      ]
+    },
+    "salts_cmeta": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "salts_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_MSVC_ROOT}/lib/cmeta_cmeta.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/lib/libcmeta_cmeta.a"
+            ]
+          }
+        }
+      ]
+    },
+    "salts_component": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "salts_cmeta",
+          "salts_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_MSVC_ROOT}/lib/salts_component.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/lib/libsalts_component.a"
+            ]
+          }
+        }
+      ]
+    },
+    "salts_concurrency": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "salts_platform",
+          "salts_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_MSVC_ROOT}/lib/cmeta_concurrency.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/lib/libcmeta_concurrency.a"
+            ]
+          }
+        }
+      ]
+    },
+    "salts_coroutine": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "salts_concurrency",
+          "salts_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_MSVC_ROOT}/lib/cmeta_coroutine.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/lib/libcmeta_coroutine.a"
+            ]
+          }
+        }
+      ]
+    },
+    "salts_cstl": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "salts_cmeta",
+          "salts_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_MSVC_ROOT}/lib/cmeta_cstl.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/lib/libcmeta_cstl.a"
+            ]
+          }
+        }
+      ]
+    },
+    "salts_platform": {
+      "kind": "prebuilt",
+      "public": {
+        "libs": [
+          "bcrypt"
+        ],
+        "deps": [
+          "salts_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_MSVC_ROOT}/lib/cmeta_platform.lib"
+            ],
+            "flags": [
+              "/experimental:c11atomics"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/lib/libcmeta_platform.a",
+              "pthread"
+            ]
+          }
+        }
+      ]
+    },
+    "salts_tinytest": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "salts_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_MSVC_ROOT}/lib/tinytest.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/lib/libtinytest.a"
+            ]
+          }
+        }
+      ]
+    },
+    "salts_unicode": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "salts_core",
+          "salts_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_MSVC_ROOT}/lib/salts_unicode.lib"
+            ],
+            "requiredIncludeDirs": [
+              "${envPath:SALTS_MSVC_ROOT}/include/unicode"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/lib/libsalts_unicode.a"
+            ],
+            "requiredIncludeDirs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/include/unicode"
+            ]
+          }
+        }
+      ]
+    },
+    "salts_uri_parser": {
+      "kind": "prebuilt",
+      "public": {
+        "deps": [
+          "salts_headers"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_MSVC_ROOT}/lib/uri_parser.lib"
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "public": {
+            "libs": [
+              "${envPath:SALTS_LLVM_MINGW_ROOT}/lib/liburi_parser.a"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

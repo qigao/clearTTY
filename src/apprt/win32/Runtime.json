@@ -1,0 +1,251 @@
+{
+  "targets": {
+    "cleartty_runtime_assets": {
+      "kind": "header_only",
+      "install": {
+        "assets": [
+          {
+            "from": "$root/LICENSE",
+            "to": "share/cleartty"
+          },
+          {
+            "from": "$root/NOTICE",
+            "to": "share/cleartty"
+          },
+          {
+            "from": "$root/THIRD_PARTY_NOTICES.md",
+            "to": "share/cleartty"
+          },
+          {
+            "from": "$root/themes",
+            "to": "share/cleartty/themes"
+          },
+          {
+            "from": "$root/keybindings",
+            "to": "share/cleartty/keybindings"
+          },
+          {
+            "from": "$root/shell-integration",
+            "to": "share/cleartty/shell-integration"
+          },
+          {
+            "from": "$root/examples",
+            "to": "share/cleartty/examples"
+          },
+          {
+            "from": "$root/docs/PORTABLE.md",
+            "to": "."
+          },
+          {
+            "from": "$root/docs/CONFIGURATION.md",
+            "to": "."
+          },
+          {
+            "from": "$vcpkg/share/glad/copyright",
+            "to": "share/cleartty/licenses/glad"
+          },
+          {
+            "from": "$vcpkg/share/freetype/copyright",
+            "to": "share/cleartty/licenses/freetype"
+          },
+          {
+            "from": "$vcpkg/share/harfbuzz/copyright",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$vcpkg/share/tre/copyright",
+            "to": "share/cleartty/licenses/tre"
+          },
+          {
+            "from": "$vcpkg/share/cleartty-conpty/copyright",
+            "to": "share/cleartty/licenses/cleartty-conpty"
+          },
+          {
+            "from": "$vcpkg/share/libpng/copyright",
+            "to": "share/cleartty/licenses/libpng"
+          },
+          {
+            "from": "$vcpkg/share/zlib/copyright",
+            "to": "share/cleartty/licenses/zlib"
+          },
+          {
+            "from": "$vcpkg/share/bzip2/copyright",
+            "to": "share/cleartty/licenses/bzip2"
+          },
+          {
+            "from": "$vcpkg/share/expat/copyright",
+            "to": "share/cleartty/licenses/expat"
+          },
+          {
+            "from": "$vcpkg/share/libjpeg-turbo/copyright",
+            "to": "share/cleartty/licenses/libjpeg-turbo"
+          },
+          {
+            "from": "$vcpkg/share/libiconv/copyright",
+            "to": "share/cleartty/licenses/libiconv"
+          },
+          {
+            "from": "$vcpkg/share/iniparser/copyright",
+            "to": "share/cleartty/licenses/iniparser"
+          },
+          {
+            "from": "$vcpkg/share/aklomp-base64/copyright",
+            "to": "share/cleartty/licenses/aklomp-base64"
+          },
+          {
+            "from": "$root/ports/libjpeg-turbo/instance-allocator.md",
+            "to": "share/cleartty/licenses/libjpeg-turbo"
+          },
+          {
+            "from": "$root/ports/tre/instance-allocator.md",
+            "to": "share/cleartty/licenses/tre"
+          },
+          {
+            "from": "$root/ports/harfbuzz/buffer-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/blob-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/face-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/font-plan-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/ot-cache-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/glyf-storage-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/shaping-storage-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/unicode-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/set-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/lookup-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/plan-storage-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/script-plan-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/aat-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/arabic-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/kern-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/cff-dict-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/cff-blend-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/cmap-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/gdef-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/context-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/language-owner-allocator.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/harfbuzz/language-conversion-failure.md",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$root/ports/freetype/variation-allocation-rollback.md",
+            "to": "share/cleartty/licenses/freetype"
+          },
+          {
+            "from": "$root/assets/fonts/OFL.txt",
+            "to": "share/cleartty/licenses/JetBrainsMonoNerdFont"
+          },
+          {
+            "from": "$root/build/dependencies/gcanvas-0.0.1/LICENSE",
+            "to": "share/cleartty/licenses/gCanvas"
+          },
+          {
+            "from": "$root/build/dependencies/gcanvas-0.0.1/NOTICE",
+            "to": "share/cleartty/licenses/gCanvas"
+          }
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "msvc"
+          },
+          "install": {
+            "assets": [
+              {
+                "from": "${envPath:SALTS_MSVC_ROOT}/share/licenses",
+                "to": "share/cleartty/licenses/SaltsSDK"
+              }
+            ]
+          }
+        },
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "install": {
+            "assets": [
+              {
+                "from": "${envPath:SALTS_LLVM_MINGW_ROOT}/share/licenses",
+                "to": "share/cleartty/licenses/SaltsSDK"
+              },
+              {
+                "from": "${envPath:LLVM_MINGW_ROOT}/LICENSE.TXT",
+                "to": "share/cleartty/licenses/llvm-mingw"
+              },
+              {
+                "from": "${envPath:LLVM_MINGW_ROOT}/x86_64-w64-mingw32/share/mingw32/COPYING.winpthreads.txt",
+                "to": "share/cleartty/licenses/llvm-mingw"
+              },
+              {
+                "from": "${envPath:LLVM_MINGW_ROOT}/x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt",
+                "to": "share/cleartty/licenses/llvm-mingw"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

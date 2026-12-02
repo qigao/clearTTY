@@ -1,4 +1,4 @@
-name: ClearTTY local build
+name: ClearTTY legacy CMake build
 dotEnv: [.env]
 input_policy: strict
 inputs:
