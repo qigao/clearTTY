@@ -2972,6 +2972,12 @@ acceptance or the unresolved clipboard/stability/platform/qualification gates.
 
 ## Selected Base64 payload storage (resource slice58; 2026-11-03)
 
+The current Salts Core SDK supplies `tn_base64_decode_buf_ex`. ClearTTY now
+passes the same selected destination directly to that decoder. The adapter
+retains the terminal fields' contiguous-input rule and preserves decoding of
+nonzero unused Base64 tail bits by normalizing the final padded quartet.
+The earlier direct codec dependency described below is historical.
+
 Protocol before implementation: Kitty direct payloads, file/shared-memory source
 names and OSC52 writes decode through Salts' malloc-returning Base64 wrapper;
 their buffers bypass the selected ledger. The installed Salts API has no caller
@@ -9089,10 +9095,13 @@ three-step pass again. Presentation waits use a monotonically increasing frame s
 to an auto-reset event, so a stale event cannot satisfy a newer GUI request. Shutdown sets the stop
 state before waking the worker, joins it, and only then releases its borrowed terminal/backend.
 
-ConPTY shutdown also calls `CancelSynchronousIo` on the sole reader after closing the session. This
-covers the Windows 11 24H2 race where `ClosePseudoConsole` returns immediately but a synchronous
-output read can remain blocked; the [ClosePseudoConsole contract](https://learn.microsoft.com/windows/console/closepseudoconsole)
-still requires the output direction to be drained while close is in progress.
+During TermIO shutdown, the sole reader drains the output pipe without feeding
+the VT parser while the lifecycle owner closes the system ConPTY. The owner
+cancels outstanding reads after close returns and joins the reader before
+releasing its pipe and storage. Quiescent PTY destruction and partial launch
+failure close the output pipe before closing the ConPTY. This ordering follows
+the [ClosePseudoConsole contract](https://learn.microsoft.com/windows/console/closepseudoconsole)
+on Windows versions where close can wait for the console host to exit.
 
 The root process is created suspended, assigned to a kill-on-close Job Object, then resumed. Session
 close terminates that owned process tree before releasing ConPTY. This also reclaims children if the
@@ -17671,18 +17680,33 @@ existing maximum8 sessions bounds retained CPU pixel versions at512MiB; four
 visible pane stores bound their retained pixel data at256MiB before other buffers.
 These are capacity calculations, not measurements or promises against GPU OOM.
 
-Windows transport decision: the host's system ConPTY answered DA itself instead
-of completing a Kitty query roundtrip. A formal real-ConPTY test retained that
-failure. The manifest now uses a local overlay for unchanged Microsoft ConPTY
-1.25.260930003 and its matching OpenConsole host, with pinned package SHA512.
-The Windows adapter calls ConptyCreate/Resize/ClosePseudoConsole consistently;
-it requires conpty.dll and OpenConsole.exe beside the executable and pins the
-host file during console creation. It rejects another loaded DLL directory or
-missing host; no system-runtime retry/search is selected by ClearTTY. CMake copies
-both beside build binaries, installs both and ships their MIT notice. This changes
-deployment and requires consumers to rebuild matching interfaces and deploy both
-files. Existing INI/font selection remains unchanged. Rollback requires the
-previous matching build/dependencies; there is no persistent data migration.
+This implementation originally selected the Microsoft ConPTY 1.25.260930003
+redistributable after a system ConPTY replied to DA without completing the
+Kitty query roundtrip. The Windows adapter now links the system
+`CreatePseudoConsole`, `ResizePseudoConsole` and `ClosePseudoConsole` APIs.
+Slate therefore requires only the Windows SDK for these entry
+points, and packages omit the redistributable DLL and host executable. The
+Windows build determines how the host forwards Kitty sequences. Rollback uses
+the previous release with its matching DLL and host. The switch requires no
+data migration.
+
+The Windows desktop advertises `CLEARTTY_KITTY_OSC=1` to its children.
+`cleartty-icat` selects the carrier for console output in these sessions and
+retains standard APC for redirected output. A packet is `ESC ] 5555 ; G`, the
+usual Kitty control fields and payload, and BEL. The parser also accepts ST.
+Each write borrows one complete packet with up to 4096 Base64 bytes. The
+existing image store owns pending chunks and applies the same decoding and
+retention bounds as APC. The OSC carrier sends no replies, and the sender
+uses quiet mode. Before the first packet, the sender reapplies the current
+native cursor position so the host emits its initial clear before the image.
+Both the sender and receiver ship in the same portable archive.
+
+Direct APC through system ConPTY was tested first and discarded on the
+reviewed Windows build. A separate console runtime would change deployment.
+Testing confirmed that the OSC carrier forwards complete chunks using the
+existing synchronous output pipe. It requires a participating sender.
+Standard APC stays available to producers using transports that forward it.
+Rollback installs the preceding application and sender together.
 
 Formal tests cover bytewise parsing, exact chunk/count limits, quiet continuation,
 query/reply ordering, PNG/zlib pixels, immutable replacement/deletion, history,

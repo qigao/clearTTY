@@ -4,14 +4,14 @@
 #include <string.h>
 #include <assert.h>
 
-typedef struct gty_grapheme_entry {
+typedef struct grapheme_entry {
     uint32_t scalars[GTY_GRAPHEME_MAX_SCALARS];
     gty_grapheme_metadata metadata;
     uint8_t length;
-} gty_grapheme_entry;
+} grapheme_entry;
 struct gty_grapheme_store {
     stl_allocator allocator;
-    gty_grapheme_entry entries[GTY_GRAPHEME_MAX_ENTRIES];
+    grapheme_entry entries[GTY_GRAPHEME_MAX_ENTRIES];
     size_t slots;
 };
 static const struct { uint32_t first, last; } gty_grapheme_wide_ranges[] = {
@@ -88,7 +88,7 @@ gty_status gty_grapheme_get_metadata(const gty_grapheme_store *store,
         store->entries[*codepoint - GTY_GRAPHEME_HANDLE_BASE].metadata;
     return GTY_OK;
 }
-static void gty_grapheme_mark(const gty_cell *cells, size_t count, bool *used) {
+static void grapheme_mark(const gty_cell *cells, size_t count, bool *used) {
     size_t index;
     for (index = 0u; index < count; ++index) {
         uint32_t slot = cells[index].codepoint - GTY_GRAPHEME_HANDLE_BASE;
@@ -100,7 +100,7 @@ bool gty_grapheme_is_plain_space(const gty_grapheme_store *store, const uint32_t
     if (*codepoint == ' ' || *codepoint == 0u) return true;
     return gty_grapheme_decode(store, codepoint, &text) == GTY_OK && text.length == 1u && text.scalars[0] == ' ';
 }
-static gty_status gty_grapheme_insert(gty_grapheme_store *store, const uint32_t *scalars,
+static gty_status grapheme_insert(gty_grapheme_store *store, const uint32_t *scalars,
     size_t length, const gty_grapheme_metadata *metadata, uint32_t *out_handle) {
     size_t index, free_slot = GTY_GRAPHEME_MAX_ENTRIES;
     if (store == NULL || scalars == NULL || out_handle == NULL || metadata == NULL || length == 0u)
@@ -130,7 +130,7 @@ static gty_status gty_grapheme_insert(gty_grapheme_store *store, const uint32_t 
     *out_handle = GTY_GRAPHEME_HANDLE_BASE + (uint32_t)free_slot;
     return GTY_OK;
 }
-static void gty_grapheme_sweep(gty_grapheme_store *store, const bool *used) {
+static void grapheme_sweep(gty_grapheme_store *store, const bool *used) {
     size_t index;
     for (index = 0u; index < store->slots; ++index)
         if (!used[index]) store->entries[index].length = 0u;
@@ -143,21 +143,21 @@ gty_status gty_grapheme_intern(gty_screen *screen, const uint32_t *scalars,
 gty_status gty_grapheme_intern_metadata(gty_screen *screen, const uint32_t *scalars,
     size_t length, const gty_grapheme_metadata *metadata, uint32_t *out_handle) {
     gty_grapheme_store *store = screen->graphemes;
-    gty_status status = gty_grapheme_insert(store, scalars, length, metadata, out_handle);
+    gty_status status = grapheme_insert(store, scalars, length, metadata, out_handle);
     if (status == GTY_CAPACITY_EXCEEDED && length <= GTY_GRAPHEME_MAX_SCALARS) {
         size_t index;
         bool used[GTY_GRAPHEME_MAX_ENTRIES] = {false};
-        gty_grapheme_mark(screen->cells, (size_t)screen->rows * screen->cols, used);
-        gty_grapheme_mark(screen->other_cells, (size_t)screen->rows * screen->cols, used);
-        gty_grapheme_mark(&screen->current, 1u, used);
-        gty_grapheme_mark(&screen->saved_cursor[0].rendition, 1u, used);
-        gty_grapheme_mark(&screen->saved_cursor[1].rendition, 1u, used);
+        grapheme_mark(screen->cells, (size_t)screen->rows * screen->cols, used);
+        grapheme_mark(screen->other_cells, (size_t)screen->rows * screen->cols, used);
+        grapheme_mark(&screen->current, 1u, used);
+        grapheme_mark(&screen->saved_cursor[0].rendition, 1u, used);
+        grapheme_mark(&screen->saved_cursor[1].rendition, 1u, used);
         for (index = 0u; index < screen->history_count; ++index) {
             uint32_t slot = (screen->history_start + (uint32_t)index) % screen->history_capacity;
-            gty_grapheme_mark(screen->history_cells + (size_t)slot * screen->cols, screen->cols, used);
+            grapheme_mark(screen->history_cells + (size_t)slot * screen->cols, screen->cols, used);
         }
-        gty_grapheme_sweep(store, used);
-        status = gty_grapheme_insert(store, scalars, length, metadata, out_handle);
+        grapheme_sweep(store, used);
+        status = grapheme_insert(store, scalars, length, metadata, out_handle);
     }
     return status;
 }
@@ -174,12 +174,12 @@ gty_status gty_grapheme_store_import(gty_grapheme_store *destination,
     if (destination == NULL || destination == source) return GTY_INVALID_ARGUMENT;
     status = gty_grapheme_get_metadata(source, &codepoint, &metadata);
     if (status != GTY_OK) return status;
-    status = gty_grapheme_insert(destination, text.scalars, text.length, &metadata, out);
+    status = grapheme_insert(destination, text.scalars, text.length, &metadata, out);
     if (status == GTY_CAPACITY_EXCEEDED) {
         bool used[GTY_GRAPHEME_MAX_ENTRIES] = {false};
-        gty_grapheme_mark(live_cells, count, used);
-        gty_grapheme_sweep(destination, used);
-        status = gty_grapheme_insert(destination, text.scalars, text.length, &metadata, out);
+        grapheme_mark(live_cells, count, used);
+        grapheme_sweep(destination, used);
+        status = grapheme_insert(destination, text.scalars, text.length, &metadata, out);
     }
     return status;
 }

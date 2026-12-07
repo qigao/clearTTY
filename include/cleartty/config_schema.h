@@ -18,14 +18,14 @@
     (INT, font, int, weight, 400, 100.0, 1000.0, LIVE), \
     (FLOAT, font, float, icon_height_scale, 1.0f, GTY_NF_ICON_HEIGHT_MIN_SCALE, GTY_NF_ICON_HEIGHT_MAX_SCALE, LIVE), \
     (AXES, font, gty_font_axes, axes, 0, 0, 0, LIVE), \
-    (TEXT, font, vstr, file, 0, 1, 4096, LIVE), \
-    (TEXT, font, vstr, family, 0, 1, 4096, LIVE), \
+    (TEXT, font, vstr, file, 0, 0, 4096, LIVE), \
+    (TEXT, font, vstr, family, 0, 0, 4096, LIVE), \
     (TEXT, font, vstr, fallback_families, 0, 1, 4096, LIVE), \
-    (TEXT, font, vstr, bold_file, 0, 1, 4096, LIVE), \
+    (TEXT, font, vstr, bold_file, 0, 0, 4096, LIVE), \
     (INT, font, int, bold_weight, 700, 100, 1000, LIVE), \
-    (TEXT, font, vstr, italic_file, 0, 1, 4096, LIVE), \
+    (TEXT, font, vstr, italic_file, 0, 0, 4096, LIVE), \
     (INT, font, int, italic_weight, 400, 100, 1000, LIVE), \
-    (TEXT, font, vstr, bold_italic_file, 0, 1, 4096, LIVE), \
+    (TEXT, font, vstr, bold_italic_file, 0, 0, 4096, LIVE), \
     (INT, font, int, bold_italic_weight, 700, 100, 1000, LIVE))
 #define GTY_RENDERER_CONFIG_SCHEMA(M) Schema(M, \
     (BOOL, renderer, bool, damage_driven, true, 0, 1, LIVE), \
@@ -42,7 +42,8 @@
     (FLOAT, window, float, opacity, 1.0f, 0.0, 1.0, LIVE), \
     (BOOL, window, bool, blur, false, 0, 1, LIVE), \
     (BOOL, window, bool, decorations, true, 0, 1, LIVE), \
-    (BOOL, window, bool, taskbar_progress, true, 0, 1, LIVE))
+    (BOOL, window, bool, taskbar_progress, true, 0, 1, LIVE), \
+    (TEXT, window, vstr, tab_bar_position, 0, 1, 6, STARTUP))
 #define GTY_APP_CONFIG_SCHEMA(M) Schema(M, \
     (TEXT, app, vstr, command, 0, 1, 4096, STARTUP), \
     (TEXT, app, vstr, default_profile, 0, 1, 32, STARTUP), \

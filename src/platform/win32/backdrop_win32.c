@@ -2,12 +2,12 @@
 #include <dwmapi.h>
 #include <stdbool.h>
 
-static bool gty_win32_backdrop_valid(gty_win32_backdrop mode) {
+static bool win32_backdrop_valid(gty_win32_backdrop mode) {
     return mode == GTY_WIN32_BACKDROP_OPAQUE || mode == GTY_WIN32_BACKDROP_TRANSPARENT ||
         mode == GTY_WIN32_BACKDROP_ACRYLIC;
 }
 gty_status gty_win32_backdrop_check(HWND window, gty_win32_backdrop mode) {
-    if (!gty_win32_backdrop_valid(mode) || !IsWindow(window) || GetAncestor(window,GA_ROOT) != window)
+    if (!win32_backdrop_valid(mode) || !IsWindow(window) || GetAncestor(window,GA_ROOT) != window)
         return GTY_INVALID_ARGUMENT;
     if (GetWindowThreadProcessId(window,NULL) != GetCurrentThreadId() ||
         (GetWindowLongPtrW(window,GWL_EXSTYLE) & WS_EX_LAYERED) != 0) return GTY_INVALID_STATE;

@@ -22,9 +22,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      CMAKE_BUILD_PARALLEL_LEVEL: "2"
       VCPKG_MAX_CONCURRENCY: "2"
-      CLEARTTY_PORTS_ROOT: ${{ github.workspace }}/ports
       CLEARTTY_NATIVE_LOG_DIR: ${{ github.workspace }}/build/native-logs
 
     steps:
@@ -51,13 +49,6 @@ jobs:
           target: x64
           build-type: toolchain-only
 
-      - name: Normalize the compiler root for CMake
-        run: |
-          # CMake serializes the preset's RC path into CMakeRCCompiler.cmake;
-          # native backslashes would become escapes such as \a in that file.
-          $root = $env:LLVM_MINGW_ROOT.Replace('\', '/')
-          Add-Content $env:GITHUB_ENV "LLVM_MINGW_ROOT=$root"
-
       - name: Set up vcpkg with the curl and files cache
         id: vcpkg
         uses: qigao/vcpkg-cache/.github/actions/setup-vcpkg-curl-cache@ec58174a83d92c8423feeb9d4aac05219bb03424 # v0.1.9
@@ -74,25 +65,54 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/vcpkg-binary-cache
-          key: native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**', 'cmake/triplets/**', '.github/scripts/restore-split-sdk.py') }}
+            native-windows-x64-llvm-mingw-20261020-${{ steps.vcpkg.outputs.cache_revision }}-${{ hashFiles('vcpkg.json', 'ports/**') }}
 
-      - name: Configure the complete ClearTTY graph
+      - name: Install pinned Slate
         run: |
-          cmake --preset win-llvm-mingw-ci 2>&1 | Tee-Object "$env:CLEARTTY_NATIVE_LOG_DIR/configure.log"
-          if ($LASTEXITCODE -ne 0) { throw 'ClearTTY configuration failed' }
+          $bundle = 'slate-0.1.26-windows-x64'
+          $zip = "$env:RUNNER_TEMP/$bundle.zip"
+          Invoke-WebRequest "https://github.com/qigao/slates-build/releases/download/v0.1.26/$bundle.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'd61732a1d8441aadb64c5cdd0e2f0230c6803f7a9caf2ec772dcbfbc2c9311ce') {
+            throw 'Slate release digest mismatch'
+          }
+          Expand-Archive $zip "$env:RUNNER_TEMP/slate"
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP/slate/$bundle/bin"
 
-      - name: Build the complete ClearTTY graph
+      - name: Restore ClearTTY dependencies
         run: |
-          cmake --build --preset win-llvm-mingw-ci 2>&1 | Tee-Object "$env:CLEARTTY_NATIVE_LOG_DIR/build.log"
+          slate exec restore-gcanvas
+          if ($LASTEXITCODE -ne 0) { throw 'gCanvas restore failed' }
+          slate exec restore-dependencies-mingw 2>&1 | Tee-Object "$env:CLEARTTY_NATIVE_LOG_DIR/dependencies.log"
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg restore failed' }
+          if (-not (Get-Command pkgconf.exe -ErrorAction SilentlyContinue)) {
+            if (-not $env:PKG_CONFIG -or -not (Test-Path -LiteralPath $env:PKG_CONFIG -PathType Leaf)) {
+              throw 'The vcpkg setup action did not provide pkgconf'
+            }
+            $pkgDir = Split-Path -Parent $env:PKG_CONFIG
+            if ((Split-Path -Leaf $env:PKG_CONFIG) -ne 'pkgconf.exe') {
+              Copy-Item -LiteralPath $env:PKG_CONFIG -Destination (Join-Path $pkgDir 'pkgconf.exe')
+            }
+            Add-Content $env:GITHUB_PATH $pkgDir
+          }
+
+      - name: Build the complete Windows graph with Slate
+        run: |
+          slate build --preset release-mingw --tests --build-dir build/SlateWindows-CI 2>&1 | Tee-Object "$env:CLEARTTY_NATIVE_LOG_DIR/build.log"
           if ($LASTEXITCODE -ne 0) { throw 'ClearTTY build failed' }
 
       - name: Run the formal core and ConPTY regressions
         run: |
-          ctest --preset win-llvm-mingw-ci --output-junit "$env:CLEARTTY_NATIVE_LOG_DIR/ctest.xml" 2>&1 |
-            Tee-Object "$env:CLEARTTY_NATIVE_LOG_DIR/ctest.log"
+          slate test --preset release-mingw --build-dir build/SlateWindows-CI --label native-ci 2>&1 | Tee-Object "$env:CLEARTTY_NATIVE_LOG_DIR/tests.log"
           if ($LASTEXITCODE -ne 0) { throw 'ClearTTY native regressions failed' }
+
+      - name: Build the gCanvas desktop application
+        run: |
+          slate exec restore-gcanvas-sdk-windows-llvm-mingw-x64
+          if ($LASTEXITCODE -ne 0) { throw 'gCanvas desktop SDK restore failed' }
+          slate build --preset gcanvas-mingw --build-dir build/SlateDesktop
+          if ($LASTEXITCODE -ne 0) { throw 'gCanvas desktop build failed' }
 
       - name: Save the dependency files cache
         if: always() && steps.dependencies.outcome == 'success' && steps.dependencies.outputs.cache-hit != 'true'
@@ -101,7 +121,7 @@ jobs:
           path: build/vcpkg-binary-cache
           key: ${{ steps.dependencies.outputs.cache-primary-key }}
 
-      - name: Preserve build and CTest evidence
+      - name: Preserve Slate build and test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -109,8 +129,6 @@ jobs:
           if-no-files-found: warn
           path: |
             build/native-logs/
-            build/LlvmMingw-CI/Testing/
-            build/LlvmMingw-CI/CMakeCache.txt
-            build/LlvmMingw-CI/CMakeFiles/CMakeConfigureLog.yaml
-            build/LlvmMingw-CI/vcpkg-manifest-install.log
+            build/SlateWindows-CI/*.xml
+            build/SlateWindows-CI/compile_commands.json
             ${{ env.VCPKG_ROOT }}/buildtrees/**/*.log

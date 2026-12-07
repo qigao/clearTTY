@@ -1,6 +1,6 @@
 #include <cleartty/render_request.h>
 
-static gty_status gty_render_request_run(gty_render_requests *state,
+static gty_status render_request_run(gty_render_requests *state,
     gty_render_request_backend *backend, const gty_render_change *change,
     uint64_t *out_after_frame) {
     gty_status status = gty_render_request_backend_publish(backend, change);
@@ -36,7 +36,7 @@ gty_status gty_render_request_execute(gty_render_requests *state,
     gty_status status = gty_render_change_validate(active, state->layout, state->source, &request);
     if (status != GTY_OK) return status;
     state->active = true;
-    status = gty_render_request_run(state, &backend, &request, out_after_frame);
+    status = render_request_run(state, &backend, &request, out_after_frame);
     state->active = false;
     return status;
 }

@@ -23,20 +23,20 @@ gty_status gty_render_frame(const gty_render_backend *backend, const gty_pass *p
     return GTY_OK;
 }
 
-static bool gty_record_begin(void *context) {
+static bool record_begin(void *context) {
     gty_recording_backend *recording = (gty_recording_backend *)context;
     ++recording->frames_started;
     recording->pass_count = 0u;
     return recording->healthy;
 }
 
-static void gty_record_submit(void *context, const gty_pass *pass) {
+static void record_submit(void *context, const gty_pass *pass) {
     gty_recording_backend *recording = (gty_recording_backend *)context;
     if (recording->pass_count < sizeof(recording->passes) / sizeof(recording->passes[0]))
         recording->passes[recording->pass_count++] = *pass;
 }
 
-static void gty_record_present(void *context) {
+static void record_present(void *context) {
     gty_recording_backend *recording = (gty_recording_backend *)context;
     ++recording->frames_presented;
 }
@@ -48,5 +48,5 @@ void gty_recording_backend_init(gty_recording_backend *recording) {
 }
 
 gty_render_backend gty_recording_backend_view(gty_recording_backend *recording) {
-    return (gty_render_backend){recording, gty_record_begin, gty_record_submit, gty_record_present};
+    return (gty_render_backend){recording, record_begin, record_submit, record_present};
 }

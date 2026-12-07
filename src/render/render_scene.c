@@ -21,7 +21,7 @@ gty_status gty_render_layout_validate(const gty_render_layout *layout) {
     return GTY_OK;
 }
 
-static void gty_render_scene_clear_layout(gty_render_scene *scene) {
+static void render_scene_clear_layout(gty_render_scene *scene) {
     for (size_t i = 0u; i < scene->_pane_state_count; ++i)
         gty_render_state_destroy(&scene->pane_states[i]);
     if (scene->pane_states != NULL)
@@ -30,11 +30,11 @@ static void gty_render_scene_clear_layout(gty_render_scene *scene) {
     scene->layout = (gty_render_layout){0};
 }
 
-static bool gty_render_scene_ready(const gty_render_scene *scene) {
+static bool render_scene_ready(const gty_render_scene *scene) {
     return scene != NULL && scene->source != NULL && !scene->failed;
 }
 
-static gty_status gty_render_scene_size(uint16_t cols, uint16_t rows) {
+static gty_status render_scene_size(uint16_t cols, uint16_t rows) {
     if (cols == 0u || rows == 0u || cols > 4096u || rows > 4096u) return GTY_INVALID_ARGUMENT;
     return GTY_OK;
 }
@@ -52,18 +52,18 @@ gty_status gty_render_scene_init(stl_allocator allocator, gty_render_scene *scen
 
 void gty_render_scene_destroy(gty_render_scene *scene) {
     if (scene == NULL) return;
-    gty_render_scene_clear_layout(scene);
+    render_scene_clear_layout(scene);
     *scene = (gty_render_scene){0};
 }
 
 gty_status gty_render_scene_set_layout(gty_render_scene *scene, const gty_render_layout *layout) {
-    if (!gty_render_scene_ready(scene)) return GTY_INVALID_STATE;
+    if (!render_scene_ready(scene)) return GTY_INVALID_STATE;
     gty_status status = gty_render_layout_validate(layout);
     if (status != GTY_OK) return status;
     /* Input may be the current scene layout; retire snapshots only after copying. */
     const gty_render_layout candidate = *layout;
     scene->failed = true;
-    gty_render_scene_clear_layout(scene);
+    render_scene_clear_layout(scene);
     void *storage = NULL;
     status = gty_array_allocate(scene->_allocator, candidate.count, sizeof(*scene->pane_states),
         &storage, &scene->_pane_state_bytes);
@@ -86,12 +86,12 @@ gty_status gty_render_scene_set_layout(gty_render_scene *scene, const gty_render
 
 gty_status gty_render_scene_select(gty_render_scene *scene, gty_termio *source,
                                    uint16_t cols, uint16_t rows) {
-    if (!gty_render_scene_ready(scene)) return GTY_INVALID_STATE;
+    if (!render_scene_ready(scene)) return GTY_INVALID_STATE;
     if (source == NULL) return GTY_INVALID_ARGUMENT;
-    gty_status status = gty_render_scene_size(cols, rows);
+    gty_status status = render_scene_size(cols, rows);
     if (status != GTY_OK) return status;
     scene->failed = true;
-    gty_render_scene_clear_layout(scene);
+    render_scene_clear_layout(scene);
     scene->source = source;
     uint32_t actual_rows, actual_cols;
     status = gty_render_source_backend_dimensions(&scene->backend, source, &actual_rows, &actual_cols);
@@ -102,8 +102,8 @@ gty_status gty_render_scene_select(gty_render_scene *scene, gty_termio *source,
 }
 
 gty_status gty_render_scene_resize(gty_render_scene *scene, uint16_t cols, uint16_t rows) {
-    if (!gty_render_scene_ready(scene) || scene->layout.count != 0u) return GTY_INVALID_STATE;
-    gty_status status = gty_render_scene_size(cols, rows);
+    if (!render_scene_ready(scene) || scene->layout.count != 0u) return GTY_INVALID_STATE;
+    gty_status status = render_scene_size(cols, rows);
     if (status != GTY_OK) return status;
     scene->failed = true;
     status = gty_render_source_backend_resize(&scene->backend, scene->source, cols, rows);
@@ -111,7 +111,7 @@ gty_status gty_render_scene_resize(gty_render_scene *scene, uint16_t cols, uint1
     return status;
 }
 
-static gty_status gty_render_scene_copy(gty_render_scene *t, gty_render_state *output,
+static gty_status render_scene_copy(gty_render_scene *t, gty_render_state *output,
                                          uint32_t width, uint32_t height, size_t *out_copied) {
     uint32_t i, row;
     size_t copied = 0u;
@@ -184,14 +184,14 @@ static gty_status gty_render_scene_copy(gty_render_scene *t, gty_render_state *o
 
 gty_status gty_render_scene_sync(gty_render_scene *scene, gty_render_state *output,
                                  uint32_t cell_width, uint32_t cell_height, size_t *out_copied) {
-    if (!gty_render_scene_ready(scene)) return GTY_INVALID_STATE;
+    if (!render_scene_ready(scene)) return GTY_INVALID_STATE;
     if (output == NULL || out_copied == NULL || output->cells == NULL ||
         output->dirty_words == NULL || output->graphemes == NULL ||
         (cell_width == 0u) != (cell_height == 0u) || cell_width > 4096u || cell_height > 4096u ||
         (scene->layout.count != 0u && (output->rows != scene->layout.rows || output->cols != scene->layout.cols)))
         return GTY_INVALID_ARGUMENT;
     size_t copied = 0u;
-    gty_status status = gty_render_scene_copy(scene, output, cell_width, cell_height, &copied);
+    gty_status status = render_scene_copy(scene, output, cell_width, cell_height, &copied);
     if (status != GTY_OK) { scene->failed = true; return status; }
     *out_copied = copied;
     return GTY_OK;

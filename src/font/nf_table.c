@@ -6,7 +6,7 @@ typedef struct gty_nf_range { uint32_t lo, hi; uint16_t constraint; } gty_nf_ran
 
 #include "nf_generated.inc"
 
-static const gty_nf_range *gty_nf_find(uint32_t codepoint) {
+static const gty_nf_range *nf_find(uint32_t codepoint) {
     size_t left = 0u, right = sizeof(ranges) / sizeof(ranges[0]);
     while (left < right) {
         const size_t middle = left + (right - left) / 2u;
@@ -18,11 +18,11 @@ static const gty_nf_range *gty_nf_find(uint32_t codepoint) {
 }
 
 const gty_nf_constraint *gty_nf_lookup(uint32_t codepoint) {
-    const gty_nf_range *range = gty_nf_find(codepoint);
+    const gty_nf_range *range = nf_find(codepoint);
     return range == NULL ? NULL : &constraints[range->constraint];
 }
 
-bool gty_nf_is_symbol(uint32_t codepoint) { return gty_nf_find(codepoint) != NULL; }
+bool gty_nf_is_symbol(uint32_t codepoint) { return nf_find(codepoint) != NULL; }
 
 bool gty_nf_no_min_contrast(uint32_t codepoint) {
     return codepoint == UINT32_C(0x0009) ||

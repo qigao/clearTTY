@@ -1,0 +1,213 @@
+{
+  "targets": {
+    "cleartty_transport": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "pty_win32.c",
+          "termio_win32.c",
+          "image_media_win32.c",
+          "../session_native.c",
+          "../render_source_native.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_common",
+          "cleartty_term",
+          "salts_core",
+          "salts_cmeta"
+        ]
+      },
+      "private": {
+        "libs": [
+          "kernel32"
+        ],
+        "deps": [
+          "salts_unicode",
+          "cleartty_warnings"
+        ],
+        "defines": {
+          "WIN32_LEAN_AND_MEAN": null,
+          "NOMINMAX": null,
+          "_WIN32_WINNT": "0x0A00",
+          "WINVER": "0x0A00",
+          "NTDDI_VERSION": "NTDDI_WIN10_RS5"
+        }
+      },
+      "install": {
+        "headers": [
+          {
+            "from": "$root/include",
+            "to": "include"
+          }
+        ]
+      },
+      "when": {
+        "os": "windows"
+      }
+    },
+    "cleartty_win32_render": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "render_thread_win32.c",
+          "gl_renderer_win32.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_transport",
+          "cleartty_render",
+          "cleartty_font",
+          "salts_core"
+        ]
+      },
+      "private": {
+        "libs": [
+          "kernel32",
+          "user32",
+          "gdi32",
+          "opengl32"
+        ],
+        "deps": [
+          "glad",
+          "cleartty_warnings"
+        ],
+        "defines": {
+          "WIN32_LEAN_AND_MEAN": null,
+          "NOMINMAX": null,
+          "_WIN32_WINNT": "0x0A00",
+          "WINVER": "0x0A00",
+          "NTDDI_VERSION": "NTDDI_WIN10_RS5"
+        }
+      },
+      "install": {
+        "headers": [
+          {
+            "from": "$root/include",
+            "to": "include"
+          }
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_platform": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "font_discovery.c",
+          "../font_file.c",
+          "file_watch_win32.c",
+          "system_theme_win32.c",
+          "backdrop_win32.c",
+          "hotkeys_win32.c",
+          "progress_win32.c",
+          "notification_win32.c",
+          "drop_win32.c",
+          "hint_command_win32.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_common",
+          "cleartty_term",
+          "cleartty_font",
+          "salts_core"
+        ]
+      },
+      "private": {
+        "libs": [
+          "kernel32",
+          "advapi32",
+          "ktmw32",
+          "user32",
+          "gdi32",
+          "dwmapi",
+          "shell32",
+          "ole32",
+          "uuid"
+        ],
+        "deps": [
+          "salts_unicode",
+          "cleartty_warnings",
+          "cleartty_native_font_file"
+        ],
+        "defines": {
+          "WIN32_LEAN_AND_MEAN": null,
+          "NOMINMAX": null,
+          "_WIN32_WINNT": "0x0A00",
+          "WINVER": "0x0A00",
+          "NTDDI_VERSION": "NTDDI_WIN10_RS5"
+        }
+      },
+      "install": {
+        "headers": [
+          {
+            "from": "$root/include",
+            "to": "include"
+          }
+        ]
+      },
+      "when": {
+        "os": "windows"
+      },
+      "variants": [
+        {
+          "when": {"config": "release"},
+          "private": {
+            "deps": ["freetype", "gcanvas_font_discovery"],
+            "defines": {"CLEARTTY_GCANVAS_FONT_DISCOVERY": null}
+          }
+        }
+      ]
+    },
+    "gcanvas_font_discovery": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "$root/build/dependencies/gcanvas-0.0.9/gcanvas/font_discovery/discovery.c",
+          "$root/build/dependencies/gcanvas-0.0.9/gcanvas/font_discovery/win32.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/build/dependencies/gcanvas-0.0.9/gcanvas/include"
+        ]
+      },
+      "private": {
+        "deps": [
+          "freetype"
+        ],
+        "libs": [
+          "gdi32"
+        ]
+      },
+      "install": {
+        "version": "0.0.9",
+        "headers": [
+          {
+            "from": "$root/build/dependencies/gcanvas-0.0.9/gcanvas/include",
+            "to": "include/gcanvas-sdk"
+          }
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    }
+  }
+}

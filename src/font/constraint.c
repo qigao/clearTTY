@@ -2,7 +2,7 @@
 #include "constraint_internal.h"
 #include <stddef.h>
 
-static double gty_min(double left, double right) { return left < right ? left : right; }
+static double lesser_scale(double left, double right) { return left < right ? left : right; }
 
 gty_nf_transform gty_nf_transform_for_height(const gty_nf_constraint *constraint,
     double glyph_width, double glyph_height, double cell_width, double cell_height,
@@ -40,14 +40,14 @@ gty_nf_transform gty_nf_transform_for_height(const gty_nf_constraint *constraint
     if (align_height < 0.0) align_height = 0.0;
     sx = target_width / group_width;
     sy = target_height / group_height;
-    if (constraint->size == GTY_NF_SIZE_FIT) sx = sy = gty_min(1.0, gty_min(sx, sy));
-    else if (constraint->size == GTY_NF_SIZE_COVER) sx = sy = gty_min(sx, sy);
+    if (constraint->size == GTY_NF_SIZE_FIT) sx = sy = lesser_scale(1.0, lesser_scale(sx, sy));
+    else if (constraint->size == GTY_NF_SIZE_COVER) sx = sy = lesser_scale(sx, sy);
     else if (constraint->size == GTY_NF_SIZE_FIT_COVER1) {
-        sy = gty_min(sx, sy);
+        sy = lesser_scale(sx, sy);
         if (constraint_width > 1u && sy > 1.0) {
             double single_width = cell_width *
                 (1.0 - pad[0] - pad[1]);
-            double single_scale = gty_min(single_width / group_width,
+            double single_scale = lesser_scale(single_width / group_width,
                                            target_height / group_height);
             sy = single_scale > 1.0 ? single_scale : 1.0;
         }
@@ -64,7 +64,7 @@ gty_nf_transform gty_nf_transform_for_height(const gty_nf_constraint *constraint
     if (constraint->align_h == GTY_NF_ALIGN_CENTER)
         transform.translate_x = left + (target_width - group_width * sx) * 0.5;
     else if (constraint->align_h == GTY_NF_ALIGN_CENTER1)
-        transform.translate_x = gty_min(cell_width, cell_width * (double)constraint_width) * 0.5 -
+        transform.translate_x = lesser_scale(cell_width, cell_width * (double)constraint_width) * 0.5 -
             group_width * sx * 0.5;
     else if (constraint->align_h == GTY_NF_ALIGN_END)
         transform.translate_x = left + target_width - group_width * sx;

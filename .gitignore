@@ -65,6 +65,7 @@ $RECYCLE.BIN/
 .TemporaryItems
 ehthumbs.db
 Thumbs.db
+__pycache__
 
 # User specific settings
 .env

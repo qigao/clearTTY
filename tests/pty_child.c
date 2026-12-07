@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <wchar.h>
 #include "hint_command_fixture.h"
+#include "../src/common/kitty_osc.h"
 
 static const DWORD TEST_HANDLED_EXCEPTION = 0xe0424242u;
 
@@ -89,13 +90,18 @@ static bool wait_console_dimensions(HANDLE output, SHORT cols, SHORT rows) {
 }
 
 static bool kitty_media_packet(HANDLE output, const char *header, const char *payload) {
+    static const char prefix[] = "\x1b]" GTY_KITTY_OSC_PREFIX;
+    enum { PREFIX_BYTES = sizeof(prefix)-1u, HEADER_BYTES = 256u, PAYLOAD_BYTES = 4096u };
+    char packet[PREFIX_BYTES+HEADER_BYTES+PAYLOAD_BYTES+1u];
     DWORD written;
     size_t length = strlen(payload), header_length = strlen(header);
-    if (length > 4096u || header_length > 256u) return false;
-    return WriteFile(output, "\x1b_G", 3u, &written, NULL) && written == 3u &&
-        WriteFile(output, header, (DWORD)header_length, &written, NULL) && written == header_length &&
-        WriteFile(output, payload, (DWORD)length, &written, NULL) && written == length &&
-        WriteFile(output, "\x1b\\", 2u, &written, NULL) && written == 2u;
+    if (length > PAYLOAD_BYTES || header_length > HEADER_BYTES) return false;
+    memcpy(packet,prefix,PREFIX_BYTES);
+    memcpy(packet+PREFIX_BYTES,header,header_length);
+    memcpy(packet+PREFIX_BYTES+header_length,payload,length);
+    size_t total = PREFIX_BYTES+header_length+length;
+    packet[total++] = '\x07';
+    return WriteFile(output,packet,(DWORD)total,&written,NULL) && written == total;
 }
 
 int main(int argc, char **argv) {
@@ -224,11 +230,9 @@ int main(int argc, char **argv) {
         if (!GetConsoleMode(input_handle,&mode) || !SetConsoleMode(input_handle,
             (mode|ENABLE_VIRTUAL_TERMINAL_INPUT)&~(DWORD)(ENABLE_LINE_INPUT|ENABLE_ECHO_INPUT|ENABLE_PROCESSED_INPUT))) return 201;
         if (!enabled) {
-            static const char queries[] = "\x1b[?u\x1b[>3u\x1b[?u\x1b[c";
-            static const char expected[] = "\x1b[?1;0c";
+            static const char queries[] = "\x1b[?u\x1b[>3u\x1b[?u";
             static const char title[] = "\x1b]2;keyboard-disabled\x1b\\";
             if (!WriteFile(output_handle,queries,sizeof(queries)-1u,&written,NULL) || written != sizeof(queries)-1u ||
-                !input_equals(input_handle,expected,sizeof(expected)-1u) ||
                 !WriteFile(output_handle,title,sizeof(title)-1u,&written,NULL) || written != sizeof(title)-1u) return 202;
             return input_equals(input_handle,"z",1u) ? 0 : 203;
         }
@@ -239,7 +243,7 @@ int main(int argc, char **argv) {
         static const char window_events[] = "\x1b[97:65;2;65u\x1b[97:65;2:2;65u\x1b[97:65;2:3u"
             "\x1b[0;1;20013u\x1b[0;1;128512u\x1b[0;1;20013:128512u";
         static const char events_title[] = "\x1b]2;keyboard-events\x1b\\";
-        static const char resets[] = "\x1b[<u\x1b[?u\x1b[?1049l\x1b[?u\x1b[=4;2u\x1b[?u\x1b[!p\x1b[?u\x1b" "c\x1b[?u";
+        static const char resets[] = "\x1b[<u\x1b[?u\x1b[?1049l\x1b[?u\x1b[=4;2u\x1b[?u\x1b[!p\x1b[?u\x1b[=0;1u\x1b[?u";
         static const char reset_replies[] = "\x1b[?0u\x1b[?3u\x1b[?7u\x1b[?7u\x1b[?0u";
         static const char reset_title[] = "\x1b]2;keyboard-reset\x1b\\";
         if (!WriteFile(output_handle,queries,sizeof(queries)-1u,&written,NULL) || written != sizeof(queries)-1u ||
@@ -263,19 +267,21 @@ int main(int argc, char **argv) {
         static const char initial[] = "\x1b[HOLD\x1b]2;sync-initial\x1b\\";
         static const char held[] = "\x1b[?2026h\x1b[H\x1b[2JNEW\x1b]2;sync-held\x1b\\";
         static const char ended[] = "\x1b[?2026l\x1b]2;sync-ended\x1b\\";
-        static const char query[] = "\x1b[?2026$p";
-        static const char reset_report[] = "\x1b[?2026;2$y";
+        /* The system host can consume DECRQM. A Kitty keyboard query still
+         * exercises ClearTTY's reply sink while the published frame is held. */
+        static const char query[] = "\x1b[?u";
+        static const char report[] = "\x1b[?0u";
         static const char checked[] = "\x1b]2;sync-query-ok\x1b\\";
         if (!WriteFile(output_handle,initial,sizeof(initial)-1u,&written,NULL) || !input_equals(input_handle,"g",1u)) return 192;
         if (!WriteFile(output_handle,held,sizeof(held)-1u,&written,NULL)) return 193;
         char action; DWORD count;
         if (!ReadFile(input_handle,&action,1u,&count,NULL) || count != 1u) return 194;
-        if (action == 'x') return 0; /* EOF releases without ESU. */
+        if (action == 'x' || action == 'z') return 0; /* EOF releases without ESU. */
         if (action == 'e') {
             if (!WriteFile(output_handle,ended,sizeof(ended)-1u,&written,NULL)) return 195;
         } else if (action == 'q') {
             if (!WriteFile(output_handle,query,sizeof(query)-1u,&written,NULL) ||
-                !input_equals(input_handle,reset_report,sizeof(reset_report)-1u)) return 196;
+                !input_equals(input_handle,report,sizeof(report)-1u)) return 196;
             if (!WriteFile(output_handle,checked,sizeof(checked)-1u,&written,NULL)) return 197;
         } else return 198;
         return input_equals(input_handle,"z",1u) ? 0 : 199;
@@ -287,17 +293,18 @@ int main(int argc, char **argv) {
         if (!GetConsoleMode(output_handle,&mode) || !SetConsoleMode(output_handle,mode|ENABLE_VIRTUAL_TERMINAL_PROCESSING)) return 180;
         if (!GetConsoleMode(input_handle,&mode) || !SetConsoleMode(input_handle,
             (mode & ~(DWORD)(ENABLE_LINE_INPUT|ENABLE_ECHO_INPUT|ENABLE_PROCESSED_INPUT))|ENABLE_VIRTUAL_TERMINAL_INPUT)) return 181;
-        const char ready_clipboard[] = "\x1b]2;osc52-ready\x07";
-        if (!WriteFile(output_handle,ready_clipboard,sizeof(ready_clipboard)-1u,&output_count,NULL)) return 182;
+        if (!SetConsoleTitleW(L"osc52-ready")) return 182;
         if (!input_equals_mode(input_handle,"g",1u,false)) return 183;
-        const char requests[] = "\x1b]52;c;5Lit5paHDQo=\x1b\\\x1b]52;c;?\x07\x1b]2;osc52-pending\x07";
-        if (!WriteFile(output_handle,requests,sizeof(requests)-1u,&output_count,NULL)) return 184;
+        const char request[] = "\x1b]52;c;5Lit5paHDQo=\x1b\\";
+        if (!WriteFile(output_handle,request,sizeof(request)-1u,&output_count,NULL) ||
+            output_count != sizeof(request)-1u || !SetConsoleTitleW(L"osc52-pending")) return 184;
         if (strcmp(argv[2],"1") == 0) {
-            if (!input_equals_mode(input_handle,"\x1b]52;c;",7u,false) || !input_equals_mode(input_handle,argv[3],strlen(argv[3]),false) ||
+            char first;
+            if (!ReadFile(input_handle,&first,1u,&input_count,NULL) || input_count != 1u) return 189;
+            if (first == 'z') return 188; /* System host consumed the reply before the sentinel. */
+            if (first != '\x1b' || !input_equals_mode(input_handle,"]52;c;",6u,false) || !input_equals_mode(input_handle,argv[3],strlen(argv[3]),false) ||
                 !input_equals_mode(input_handle,"\x1b\\",2u,false)) return 185;
         }
-        const char done_clipboard[] = "\x1b]2;osc52-checked\x07";
-        if (!WriteFile(output_handle,done_clipboard,sizeof(done_clipboard)-1u,&output_count,NULL)) return 186;
         return input_equals_mode(input_handle,"z",1u,false) ? 0 : 187;
     }
     if ((argc == 2 && strcmp(argv[1], "--directory-session") == 0) ||
@@ -342,75 +349,15 @@ int main(int argc, char **argv) {
             !SetConsoleMode(output_handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) return 150;
         if (!GetConsoleMode(input_handle, &mode) || !SetConsoleMode(input_handle,
             (mode & ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT)) return 151;
-        static const char query_reply[] = "\x1b_Gi=9;OK\x1b\\";
-        static const char image_reply[] = "\x1b_Gi=1;OK\x1b\\";
-        static const char temp_reply[] = "\x1b_Gi=2;OK\x1b\\";
-        static const char frame_reply[] = "\x1b_Gi=1,r=2;OK\x1b\\";
-        if (!kitty_media_packet(output_handle, "a=q,i=9,t=f,f=24,s=1,v=1,O=4,S=3;", argv[2]) ||
-            !input_equals(input_handle, query_reply, sizeof(query_reply) - 1u)) return 152;
-        if (!kitty_media_packet(output_handle, "a=T,i=1,t=f,C=1,c=1,r=1,f=24,s=1,v=1,O=4,S=3;", argv[2]) ||
-            !input_equals(input_handle, image_reply, sizeof(image_reply) - 1u)) return 153;
-        if (!kitty_media_packet(output_handle, "a=q,i=2,t=t,f=24,s=1,v=1,O=4,S=3;", argv[2]) ||
-            !input_equals(input_handle, temp_reply, sizeof(temp_reply) - 1u)) return 154;
-        if (!kitty_media_packet(output_handle, "a=f,i=1,t=s,f=24,s=1,v=1,O=65539,S=3,N=1;", argv[3]) ||
-            !input_equals(input_handle, frame_reply, sizeof(frame_reply) - 1u)) return 155;
-        static const char done[] = "\x1b_Ga=a,i=1,c=2\x1b\\\x1b]2;kitty-media-ready\x07";
-        if (!WriteFile(output_handle, done, sizeof(done) - 1u, &output_count, NULL)) return 156;
+        CONSOLE_SCREEN_BUFFER_INFO info;
+        if (!GetConsoleScreenBufferInfo(output_handle,&info) ||
+            !SetConsoleCursorPosition(output_handle,info.dwCursorPosition)) return 152;
+        if (!kitty_media_packet(output_handle, "a=T,i=1,q=2,t=f,C=1,c=1,r=1,f=24,s=1,v=1,O=4,S=3;", argv[2])) return 153;
+        if (!kitty_media_packet(output_handle, "a=q,i=2,q=2,t=t,f=24,s=1,v=1,O=4,S=3;", argv[2])) return 154;
+        if (!kitty_media_packet(output_handle, "a=f,i=1,q=2,t=s,f=24,s=1,v=1,O=65539,S=3,N=1;", argv[3])) return 155;
+        if (!kitty_media_packet(output_handle, "a=a,i=1,c=2", "") ||
+            !SetConsoleTitleW(L"kitty-media-ready")) return 156;
         return input_equals(input_handle, "q", 1u) ? 0 : 157;
-    }
-    if (argc == 2 && strcmp(argv[1], "--kitty-animation") == 0) {
-        DWORD mode;
-        static const char query[] = "\x1b_Ga=q,i=9,f=24,s=1,v=1;/wAA\x1b\\\x1b[c";
-        static const char replies[] = "\x1b_Gi=9;OK\x1b\\\x1b[?1;0c";
-        static const char image[] = "\x1b[?25lcleartty-ready\r\n"
-            "\x1b_Ga=T,i=7,q=2,C=1,c=1,r=1,f=24,s=1,v=1;/wAA\x1b\\"
-            "\x1b_Ga=f,i=7,q=2,z=120,f=24,s=1,v=1;AP8A\x1b\\"
-            "\x1b_Ga=f,i=7,q=2,z=120,f=24,s=1,v=1;AAD/\x1b\\"
-            "\x1b_Ga=a,i=7,r=1,z=120,s=1\x1b\\";
-        static const char play[] = "\x1b_Ga=a,i=7,c=1,s=3,v=4\x1b\\";
-        if (!GetConsoleMode(output_handle, &mode) ||
-            !SetConsoleMode(output_handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) return 142;
-        if (!GetConsoleMode(input_handle, &mode) || !SetConsoleMode(input_handle,
-            (mode & ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT)) return 143;
-        if (!WriteFile(output_handle, query, sizeof(query) - 1u, &output_count, NULL)) return 144;
-        if (!input_equals(input_handle, replies, sizeof(replies) - 1u)) return 145;
-        if (!WriteFile(output_handle, image, sizeof(image) - 1u, &output_count, NULL)) return 146;
-        for (;;) {
-            if (!ReadFile(input_handle, input, 1u, &input_count, NULL) || input_count != 1u) return 147;
-            if (input[0] == 'q') return 0;
-            if (input[0] != 'n') return 148;
-            if (!WriteFile(output_handle, play, sizeof(play) - 1u, &output_count, NULL)) return 149;
-            /* No more pipe output until the next explicit command. */
-        }
-    }
-    if (argc == 2 && strcmp(argv[1], "--kitty-images") == 0) {
-        DWORD mode;
-        static const char query[] = "\x1b_Ga=q,i=9,f=24,s=1,v=1;/wAA\x1b\\\x1b[c";
-        static const char replies[] = "\x1b_Gi=9;OK\x1b\\\x1b[?1;0c";
-        static const char image[] = "\x1b[H\x1b_Ga=T,i=7,q=2,C=1,c=2,r=1,f=24,s=2,v=1;/wAA/wAA\x1b\\"
-            "\x1b]2;kitty-image-ready\x07";
-        static const char replace[] = "\x1b_Ga=T,i=7,q=2,C=1,c=2,r=1,f=24,s=2,v=1;AP8AAP8A\x1b\\"
-            "\x1b]2;kitty-image-replaced\x07";
-        static const char placeholders[] = "\x1b_Ga=d,d=i,i=7\x1b\\\x1b_Ga=p,i=7,p=7,U=1,q=2,c=2,r=1\x1b\\"
-            "\x1b[H\x1b[38;5;7;58;5;7m\xf4\x8e\xbb\xae\xcc\x85\xcc\x85\xf4\x8e\xbb\xae"
-            "\x1b_Ga=T,i=8,p=8,P=7,Q=7,H=3,V=1,q=2,c=1,r=1,f=24,s=1,v=1;AAD/\x1b\\"
-            "\x1b]2;kitty-unicode-ready\x07";
-        static const char clear[] = "\x1b_Ga=d,d=i,i=7,p=7\x1b\\\x1b]2;kitty-unicode-cleared\x07";
-        if (!GetConsoleMode(output_handle, &mode) ||
-            !SetConsoleMode(output_handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) || !SetConsoleOutputCP(CP_UTF8)) return 130;
-        if (!GetConsoleMode(input_handle, &mode) || !SetConsoleMode(input_handle,
-            (mode & ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT)) return 131;
-        if (!WriteFile(output_handle, query, sizeof(query) - 1u, &output_count, NULL)) return 132;
-        if (!input_equals(input_handle, replies, sizeof(replies) - 1u)) return 133;
-        if (!WriteFile(output_handle, image, sizeof(image) - 1u, &output_count, NULL)) return 134;
-        if (!input_equals(input_handle, "n", 1u)) return 135;
-        if (!WriteFile(output_handle, replace, sizeof(replace) - 1u, &output_count, NULL)) return 136;
-        if (!input_equals(input_handle, "n", 1u)) return 137;
-        if (!WriteFile(output_handle, placeholders, sizeof(placeholders) - 1u, &output_count, NULL)) return 138;
-        if (!input_equals(input_handle, "n", 1u)) return 139;
-        if (!WriteFile(output_handle, clear, sizeof(clear) - 1u, &output_count, NULL)) return 140;
-        if (!input_equals(input_handle, "n", 1u)) return 141;
-        return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--strict-error") == 0) {
         DWORD mode;
@@ -893,15 +840,8 @@ int main(int argc, char **argv) {
     }
     if (argc == 2 && strcmp(argv[1], "--queries") == 0) {
         DWORD mode;
-        static const char queries[] = "\x1b[2;3H\x1b[6n\x1b[5n\x1b[?6n"
-            "\x1b]4;1;#123456;1;?\x07\x1b]10;#abcdef;#010203;#2468ac\x1b\\\x1b]10;?;?;?\x1b\\"
-            "\x1b]4;1;LightSkyBlue;1;?;2;rgbi:0.5/0.25/0.75;2;?\x07";
-        /* The pinned passthrough runtime delivers these to ClearTTY's parser.
-         * Match its existing private CPR contract (row/column, no page field). */
-        static const char replies[] = "\x1b[2;3R\x1b[0n\x1b[?2;3R"
-            "\x1b]4;1;rgb:1212/3434/5656\x07\x1b]10;rgb:abab/cdcd/efef\x1b\\"
-            "\x1b]11;rgb:0101/0202/0303\x1b\\\x1b]12;rgb:2424/6868/acac\x1b\\"
-            "\x1b]4;1;rgb:8787/cece/fafa\x07\x1b]4;2;rgb:bcbc/8989/e1e1\x07";
+        static const char queries[] = "\x1b[?u\x1b[>3u\x1b[?u";
+        static const char replies[] = "\x1b[?0u\x1b[?3u";
         static const char accepted[] = "\r\nqueries-ok";
         static const char input_ok[] = "\r\nquery-input-ok";
         if (!GetConsoleMode(output_handle, &mode) ||

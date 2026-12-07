@@ -8,10 +8,10 @@ int gty_process_exit_status(const gty_process_state *state) { return state->fail
 bool gty_process_stopping(const gty_process_state *state) {
     return state->phase != GTY_PROCESS_NEW && state->phase != GTY_PROCESS_ACTIVE;
 }
-static bool gty_process_admitted(gty_process_state *state, const gty_process_backend *backend, size_t capacity) {
+static bool process_admitted(gty_process_state *state, const gty_process_backend *backend, size_t capacity) {
     return state != NULL && capacity != 0u && gty_process_backend_valid(backend);
 }
-static gty_status gty_process_inspect(gty_process_state *state, gty_process_backend *backend,
+static gty_status process_inspect(gty_process_state *state, gty_process_backend *backend,
     size_t index, gty_process_window_state *out) {
     gty_process_window_state window = gty_process_backend_inspect(backend, index);
     if (window < GTY_PROCESS_WINDOW_ABSENT || window > GTY_PROCESS_WINDOW_RETIRED) {
@@ -21,26 +21,26 @@ static gty_status gty_process_inspect(gty_process_state *state, gty_process_back
     *out = window; return GTY_OK;
 }
 gty_status gty_process_collect(gty_process_state *state, gty_process_backend backend, size_t capacity) {
-    if (!gty_process_admitted(state, &backend, capacity)) return GTY_INVALID_ARGUMENT;
+    if (!process_admitted(state, &backend, capacity)) return GTY_INVALID_ARGUMENT;
     if (state->phase == GTY_PROCESS_CLOSED) return GTY_OK;
     if (state->phase != GTY_PROCESS_ACTIVE || state->in_backend) return GTY_INVALID_STATE;
     for (size_t i = 0u; i < capacity; ++i) {
         gty_process_window_state window;
-        gty_status status = gty_process_inspect(state, &backend, i, &window);
+        gty_status status = process_inspect(state, &backend, i, &window);
         if (status != GTY_OK) return status;
         if (window == GTY_PROCESS_WINDOW_RETIRED) gty_process_backend_release(&backend, i);
     }
     return GTY_OK;
 }
 gty_status gty_process_shutdown(gty_process_state *state, gty_process_backend backend, size_t capacity) {
-    if (!gty_process_admitted(state, &backend, capacity)) return GTY_INVALID_ARGUMENT;
+    if (!process_admitted(state, &backend, capacity)) return GTY_INVALID_ARGUMENT;
     if (state->phase == GTY_PROCESS_CLOSED) return state->failure;
     if (state->phase == GTY_PROCESS_CLOSING || state->phase == GTY_PROCESS_BROKEN) return GTY_INVALID_STATE;
     if (state->phase != GTY_PROCESS_FENCED) {
         state->phase = GTY_PROCESS_FENCED;
         for (size_t i = 0u; i < capacity; ++i) {
             gty_process_window_state window;
-            gty_status status = gty_process_inspect(state, &backend, i, &window);
+            gty_status status = process_inspect(state, &backend, i, &window);
             if (status != GTY_OK) return status;
             if (window != GTY_PROCESS_WINDOW_ABSENT) gty_process_backend_fence(&backend, i);
         }
@@ -49,7 +49,7 @@ gty_status gty_process_shutdown(gty_process_state *state, gty_process_backend ba
     state->phase = GTY_PROCESS_CLOSING;
     for (size_t i = 0u; i < capacity; ++i) {
         gty_process_window_state window;
-        gty_status status = gty_process_inspect(state, &backend, i, &window);
+        gty_status status = process_inspect(state, &backend, i, &window);
         if (status != GTY_OK) return status;
         if (window == GTY_PROCESS_WINDOW_ABSENT) continue;
         gty_process_backend_close(&backend, i);
@@ -60,7 +60,7 @@ gty_status gty_process_shutdown(gty_process_state *state, gty_process_backend ba
     return state->failure;
 }
 gty_status gty_process_open(gty_process_state *state, gty_process_backend backend, size_t capacity) {
-    if (!gty_process_admitted(state, &backend, capacity)) return GTY_INVALID_ARGUMENT;
+    if (!process_admitted(state, &backend, capacity)) return GTY_INVALID_ARGUMENT;
     if (state->phase != GTY_PROCESS_NEW || state->in_backend || state->running) return GTY_INVALID_STATE;
     state->phase = GTY_PROCESS_ACTIVE; state->in_backend = true;
     gty_status status = gty_process_backend_open(&backend);
@@ -73,7 +73,7 @@ gty_status gty_process_open(gty_process_state *state, gty_process_backend backen
     return state->failure;
 }
 int gty_process_run(gty_process_state *state, gty_process_backend backend, size_t capacity) {
-    if (!gty_process_admitted(state, &backend, capacity)) {
+    if (!process_admitted(state, &backend, capacity)) {
         if (state != NULL) gty_process_record_error(state, GTY_INVALID_ARGUMENT);
         return 1;
     }

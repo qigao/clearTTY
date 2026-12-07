@@ -1,6 +1,6 @@
 #include <cleartty/render_barrier.h>
 
-static gty_status gty_render_observation_admit(const gty_render_observation *observation,
+static gty_status render_observation_admit(const gty_render_observation *observation,
     bool redraw) {
     if (observation->failure != GTY_OK) return observation->failure;
     switch (observation->phase) {
@@ -26,7 +26,7 @@ gty_status gty_render_barrier_wait(gty_render_barrier_backend backend,
         gty_status status = gty_render_barrier_backend_observe(&backend, &observation);
         if (status != GTY_OK) return status;
         if (observation.frames > after_frame) return GTY_OK;
-        status = gty_render_observation_admit(&observation, false);
+        status = render_observation_admit(&observation, false);
         if (status != GTY_OK) return status;
         uint32_t wait_ms = UINT32_MAX;
         if (timeout_ms != UINT32_MAX) {
@@ -50,7 +50,7 @@ gty_status gty_render_redraw_request(gty_render_redraw_backend backend,
     gty_render_observation observation;
     gty_status status = gty_render_redraw_backend_observe(&backend, &observation);
     if (status != GTY_OK) return status;
-    status = gty_render_observation_admit(&observation, true);
+    status = render_observation_admit(&observation, true);
     if (status != GTY_OK) return status;
     gty_render_redraw_backend_publish(&backend);
     status = gty_render_redraw_backend_wake(&backend);

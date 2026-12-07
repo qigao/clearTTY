@@ -143,7 +143,14 @@ bool gty_selection_owner_clear(gty_selection_owner *owner, gty_screen *screen, b
 }
 
 gty_status gty_selection_owner_copy(const gty_selection_owner *owner, const gty_screen *screen,
-    char *destination, size_t capacity, size_t *out_length) {
+    bool selection_only, char *destination, size_t capacity, size_t *out_length) {
+    if (selection_only && !owner->selection.active) {
+        if (out_length == NULL || (capacity != 0u && destination == NULL)) return GTY_INVALID_ARGUMENT;
+        *out_length = 0;
+        if (capacity == 0u) return GTY_CAPACITY_EXCEEDED;
+        destination[0] = '\0';
+        return GTY_OK;
+    }
     return gty_screen_copy_logical_lines(screen,
         owner->selection.active ? &owner->selection : NULL, destination, capacity, out_length);
 }

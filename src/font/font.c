@@ -33,7 +33,7 @@
 #include "font_refs_internal.h"
 
 
-typedef struct gty_font_data {
+typedef struct font_data {
     stl_allocator allocator;
     size_t atlas_bytes, glyph_bytes, paint_bytes;
     gty_font_options options;
@@ -60,12 +60,12 @@ typedef struct gty_font_data {
     gty_paint_instruction *paints;
     uint32_t paint_count;
     gty_font_refs references;
-} gty_font_data;
+} font_data;
 
 struct gty_font {
     stl_allocator allocator;
     gty_ft_memory *construction_memory; /* Borrowed only until publication. */
-    gty_font_data *data; /* Retained immutable payload; callback context lives here. */
+    font_data *data; /* Retained immutable payload; callback context lives here. */
     hb_buffer_t *buffer; /* Exclusive shaping workspace of this handle. */
     gty_hb_buffer_memory buffer_memory;
     gty_font *additional[GTY_FONT_ATLAS_MAX-1];
@@ -77,10 +77,10 @@ struct gty_font {
     uint8_t atlas_index;
 };
 
-static gty_status gty_font_shared_status(const gty_font *font);
-static gty_status gty_font_data_status(const gty_font_data *data);
+static gty_status font_shared_status(const gty_font *font);
+static gty_status font_data_status(const font_data *data);
 
-static gty_status gty_font_storage(gty_font *font, size_t count, size_t size,
+static gty_status font_storage(gty_font *font, size_t count, size_t size,
     void **out, size_t *out_bytes) {
     gty_ft_memory *memory = font->construction_memory;
     if (memory->failure != GTY_OK) return memory->failure;
@@ -91,7 +91,7 @@ static gty_status gty_font_storage(gty_font *font, size_t count, size_t size,
 
 /* Constructor-only scratch shares FreeType's first failure. The constructor
  * returns that precise gty_status even when CSTL cannot represent its code. */
-static stl_status gty_font_scratch_allocate(void *context, size_t bytes, void **out) {
+static stl_status font_scratch_allocate(void *context, size_t bytes, void **out) {
     gty_font *font = context; gty_ft_memory *memory = font->construction_memory;
     *out = NULL;
     if (memory->failure == GTY_OUT_OF_MEMORY) return STL_OUT_OF_MEMORY;
@@ -102,12 +102,12 @@ static stl_status gty_font_scratch_allocate(void *context, size_t bytes, void **
     else if (*out == NULL) { memory->failure = GTY_INVALID_DATA; return STL_INVALID_ARGUMENT; }
     return status;
 }
-static void gty_font_scratch_deallocate(void *context, void *storage, size_t bytes) {
+static void font_scratch_deallocate(void *context, void *storage, size_t bytes) {
     gty_font *font = context;
     font->allocator.deallocate(font->allocator.context, storage, bytes);
 }
 
-static gty_status gty_font_data_retain(gty_font_data *data) {
+static gty_status font_data_retain(font_data *data) {
     uint32_t count;
     if (gty_font_refs_load(&data->references, memory_order_relaxed, &count) != SALTS_OK)
         return GTY_INVALID_STATE;
@@ -121,7 +121,7 @@ static gty_status gty_font_data_retain(gty_font_data *data) {
     }
 }
 
-static bool gty_font_data_release(gty_font_data *data) {
+static bool font_data_release(font_data *data) {
     uint32_t count;
     if (gty_font_refs_load(&data->references, memory_order_relaxed, &count) != SALTS_OK) abort();
     for (;;) {
@@ -136,7 +136,7 @@ static bool gty_font_data_release(gty_font_data *data) {
 enum { GTY_FONT_MAX_STRIKES = 256 };
 
 /* Startup-only shelf packing; unpublished font owns every reserved tile. */
-static gty_status gty_font_reserve(gty_font *font, uint32_t width, uint32_t height, gty_glyph *entry) {
+static gty_status font_reserve(gty_font *font, uint32_t width, uint32_t height, gty_glyph *entry) {
     uint32_t x = font->data->pack_x, y = font->data->pack_y, shelf_height = font->data->pack_height;
     if (font->data->options.atlas_width <= 2u || font->data->options.atlas_height <= 2u ||
         width > font->data->options.atlas_width - 2u || height > font->data->options.atlas_height - 2u)
@@ -160,7 +160,7 @@ static gty_status gty_font_reserve(gty_font *font, uint32_t width, uint32_t heig
     return GTY_OK;
 }
 
-static gty_status gty_font_pack(gty_font *font, FT_GlyphSlot slot, gty_glyph *entry) {
+static gty_status font_pack(gty_font *font, FT_GlyphSlot slot, gty_glyph *entry) {
     FT_Bitmap *bitmap = &slot->bitmap;
     FT_Bitmap converted;
     FT_Bitmap_Init(&converted);
@@ -184,7 +184,7 @@ static gty_status gty_font_pack(gty_font *font, FT_GlyphSlot slot, gty_glyph *en
     if ((!colored && (bitmap->pixel_mode != FT_PIXEL_MODE_GRAY || bitmap->num_grays < 2u || bitmap->num_grays > 256u)) ||
         (colored && channels != 4u) || bitmap->buffer == NULL || bitmap->pitch < 0 ||
         (uint32_t)bitmap->pitch < bitmap->width * (colored ? 4u : 1u)) goto cleanup;
-    status = gty_font_reserve(font, bitmap->width, bitmap->rows, entry);
+    status = font_reserve(font, bitmap->width, bitmap->rows, entry);
     if (status != GTY_OK) goto cleanup;
     entry->left = (int16_t)slot->bitmap_left;
     entry->top = (int16_t)slot->bitmap_top;
@@ -210,7 +210,7 @@ cleanup:
     (void)FT_Bitmap_Done(slot->library, &converted); return status;
 }
 
-static gty_status gty_font_load_layer(FT_Face face, FT_UInt glyph) {
+static gty_status font_load_layer(FT_Face face, FT_UInt glyph) {
     if (glyph >= (FT_UInt)face->num_glyphs ||
         FT_Load_Glyph(face, glyph, FT_LOAD_DEFAULT | FT_LOAD_NO_BITMAP) != 0 ||
         face->glyph->format != FT_GLYPH_FORMAT_OUTLINE ||
@@ -225,7 +225,7 @@ static gty_status gty_font_load_layer(FT_Face face, FT_UInt glyph) {
 
 /* One immutable vertical tile stack keeps each shaped glyph a single instance.
  * First pass finds the shared bounds; second pass copies independent layer ink. */
-static gty_status gty_font_pack_layers(gty_font *owner, FT_Face face, FT_UInt glyph,
+static gty_status font_pack_layers(gty_font *owner, FT_Face face, FT_UInt glyph,
                                        unsigned count, gty_glyph *entry) {
     struct { FT_UInt glyph, color; } sources[GTY_CELL_MAX_COLOR_LAYERS];
     FT_Palette_Data data = {0}; FT_Color *palette = NULL;
@@ -238,7 +238,7 @@ static gty_status gty_font_pack_layers(gty_font *owner, FT_Face face, FT_UInt gl
     for (unsigned i = 0u; i < count; ++i) {
         if (!FT_Get_Color_Glyph_Layer(face, glyph, &sources[i].glyph, &sources[i].color, &iterator) ||
             (sources[i].color != 0xffffu && sources[i].color >= data.num_palette_entries)) return GTY_INVALID_DATA;
-        gty_status status = gty_font_load_layer(face, sources[i].glyph);
+        gty_status status = font_load_layer(face, sources[i].glyph);
         if (status != GTY_OK) return status;
         const FT_Bitmap *bitmap = &face->glyph->bitmap;
         if (bitmap->width == 0u || bitmap->rows == 0u) continue;
@@ -255,7 +255,7 @@ static gty_status gty_font_pack_layers(gty_font *owner, FT_Face face, FT_UInt gl
     if (left < INT16_MIN || left > INT16_MAX || top < INT16_MIN || top > INT16_MAX ||
         width <= 0 || width > UINT32_MAX || height <= 0 || height > UINT32_MAX / count)
         return GTY_CAPACITY_EXCEEDED;
-    gty_status status = gty_font_reserve(owner, (uint32_t)width, (uint32_t)height * count, entry);
+    gty_status status = font_reserve(owner, (uint32_t)width, (uint32_t)height * count, entry);
     if (status != GTY_OK) return status;
     entry->height = (uint32_t)height;
     entry->left = (int16_t)left; entry->top = (int16_t)top;
@@ -263,7 +263,7 @@ static gty_status gty_font_pack_layers(gty_font *owner, FT_Face face, FT_UInt gl
     for (unsigned i = 0u; i < count; ++i) {
         bool foreground = sources[i].color == 0xffffu;
         if (foreground) entry->foreground_layers |= (uint16_t)(1u << i);
-        status = gty_font_load_layer(face, sources[i].glyph);
+        status = font_load_layer(face, sources[i].glyph);
         if (status != GTY_OK) return status;
         const FT_Bitmap *bitmap = &face->glyph->bitmap;
         if (bitmap->width == 0u || bitmap->rows == 0u) continue;
@@ -292,43 +292,43 @@ static gty_status gty_font_pack_layers(gty_font *owner, FT_Face face, FT_UInt gl
     return GTY_OK;
 }
 
-typedef struct gty_bitmap_coverage {
+typedef struct bitmap_coverage {
     hb_blob_t *blob;
     const uint8_t *bytes;
     unsigned length, data_length;
     uint32_t array, end, count;
-} gty_bitmap_coverage;
-static uint32_t gty_bitmap_u16(const uint8_t *p) { return ((uint32_t)p[0] << 8u) | p[1]; }
-static uint32_t gty_bitmap_u32(const uint8_t *p) { return (gty_bitmap_u16(p) << 16u) | gty_bitmap_u16(p + 2u); }
-static bool gty_bitmap_range(unsigned length, uint64_t offset, uint64_t count) {
+} bitmap_coverage;
+static uint32_t bitmap_u16(const uint8_t *p) { return ((uint32_t)p[0] << 8u) | p[1]; }
+static uint32_t bitmap_u32(const uint8_t *p) { return (bitmap_u16(p) << 16u) | bitmap_u16(p + 2u); }
+static bool bitmap_range(unsigned length, uint64_t offset, uint64_t count) {
     return offset <= length && count <= length - offset;
 }
-static gty_status gty_font_admit_sbix(hb_face_t *face, FT_Face primary, FT_Face outline) {
+static gty_status font_admit_sbix(hb_face_t *face, FT_Face primary, FT_Face outline) {
     hb_blob_t *blob = hb_face_reference_table(face,HB_TAG('s','b','i','x')); unsigned length;
     const uint8_t *bytes = (const uint8_t *)hb_blob_get_data(blob,&length);
     gty_status status = GTY_INVALID_DATA;
     if (length == 0u) { status = outline == NULL ? GTY_OK : GTY_INVALID_DATA; goto cleanup; }
-    if (length < 8u || gty_bitmap_u16(bytes) != 1u || (gty_bitmap_u16(bytes+2u) != 1u && gty_bitmap_u16(bytes+2u) != 3u) ||
-        !FT_HAS_SBIX(primary) || !FT_HAS_COLOR(primary) || ((gty_bitmap_u16(bytes+2u)&2u) != 0u) != (outline != NULL)) goto cleanup;
-    uint32_t strikes = gty_bitmap_u32(bytes+4u);
+    if (length < 8u || bitmap_u16(bytes) != 1u || (bitmap_u16(bytes+2u) != 1u && bitmap_u16(bytes+2u) != 3u) ||
+        !FT_HAS_SBIX(primary) || !FT_HAS_COLOR(primary) || ((bitmap_u16(bytes+2u)&2u) != 0u) != (outline != NULL)) goto cleanup;
+    uint32_t strikes = bitmap_u32(bytes+4u);
     if (strikes > GTY_FONT_MAX_STRIKES) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
-    if (strikes == 0u || !gty_bitmap_range(length,8u,(uint64_t)strikes*4u)) goto cleanup;
+    if (strikes == 0u || !bitmap_range(length,8u,(uint64_t)strikes*4u)) goto cleanup;
     for (uint32_t i = 0u; i < strikes; ++i) {
-        uint32_t offset = gty_bitmap_u32(bytes+8u+i*4u);
-        if (offset < 8u+strikes*4u || !gty_bitmap_range(length,offset,4u+((uint64_t)primary->num_glyphs+1u)*4u)) goto cleanup;
+        uint32_t offset = bitmap_u32(bytes+8u+i*4u);
+        if (offset < 8u+strikes*4u || !bitmap_range(length,offset,4u+((uint64_t)primary->num_glyphs+1u)*4u)) goto cleanup;
     }
     status = GTY_OK;
 cleanup:
     hb_blob_destroy(blob); return status;
 }
-static gty_status gty_font_pack_sbix(gty_font *owner, FT_Face primary, FT_Face outline, FT_UInt glyph, gty_glyph *entry) {
+static gty_status font_pack_sbix(gty_font *owner, FT_Face primary, FT_Face outline, FT_UInt glyph, gty_glyph *entry) {
     FT_Error error = FT_Load_Glyph(primary,glyph,FT_LOAD_SBITS_ONLY|FT_LOAD_COLOR);
     if (error != 0) return error == FT_Err_Out_Of_Memory ? GTY_OUT_OF_MEMORY : GTY_INVALID_DATA;
     const FT_Bitmap *image = &primary->glyph->bitmap;
     if (primary->glyph->format != FT_GLYPH_FORMAT_BITMAP || image->pixel_mode != FT_PIXEL_MODE_BGRA ||
         image->width == 0u || image->rows == 0u || image->buffer == NULL || image->pitch < 0 ||
         (uint64_t)image->pitch < (uint64_t)image->width*4u) return GTY_INVALID_DATA;
-    gty_status status = gty_font_load_layer(outline,glyph); if (status != GTY_OK) return status;
+    gty_status status = font_load_layer(outline,glyph); if (status != GTY_OK) return status;
     const FT_Bitmap *mask = &outline->glyph->bitmap;
     int64_t left = primary->glyph->bitmap_left, top = primary->glyph->bitmap_top;
     int64_t right = left+image->width, bottom = top-image->rows;
@@ -341,7 +341,7 @@ static gty_status gty_font_pack_sbix(gty_font *owner, FT_Face primary, FT_Face o
     }
     if (left < INT16_MIN || top > INT16_MAX || right > INT16_MAX || bottom < INT16_MIN) return GTY_CAPACITY_EXCEEDED;
     uint32_t width = (uint32_t)(right-left), height = (uint32_t)(top-bottom);
-    status = gty_font_reserve(owner,width,height*2u,entry); if (status != GTY_OK) return status;
+    status = font_reserve(owner,width,height*2u,entry); if (status != GTY_OK) return status;
     entry->height = height; entry->left = (int16_t)left; entry->top = (int16_t)top;
     entry->colored = true; entry->linear_color = true; entry->layer_count = 2u; entry->foreground_layers = 2u;
     for (uint32_t row = 0u; row < image->rows; ++row) for (uint32_t col = 0u; col < image->width; ++col) {
@@ -368,38 +368,38 @@ static gty_status gty_font_pack_sbix(gty_font *owner, FT_Face primary, FT_Face o
 /* FreeType intentionally converts Missing_Bitmap to an empty glyph. Its public
  * API does not distinguish that from encoded whitespace. This read-only EBLC
  * index admission checks presence only; FreeType still decodes every bitmap. */
-static gty_status gty_bitmap_coverage_init(hb_face_t *face, unsigned x_ppem, unsigned y_ppem, gty_bitmap_coverage *out) {
+static gty_status bitmap_coverage_init(hb_face_t *face, unsigned x_ppem, unsigned y_ppem, bitmap_coverage *out) {
     out->blob = hb_face_reference_table(face, HB_TAG('E','B','L','C'));
     out->bytes = (const uint8_t *)hb_blob_get_data(out->blob, &out->length);
     hb_blob_t *data = hb_face_reference_table(face, HB_TAG('E','B','D','T'));
     out->data_length = hb_blob_get_length(data); hb_blob_destroy(data);
     const uint8_t *bytes = out->bytes;
-    if (out->length < 8u || out->data_length < 4u || gty_bitmap_u32(bytes) != 0x00020000u) return GTY_INVALID_DATA;
-    uint32_t sizes = gty_bitmap_u32(bytes + 4u), found = 0u;
+    if (out->length < 8u || out->data_length < 4u || bitmap_u32(bytes) != 0x00020000u) return GTY_INVALID_DATA;
+    uint32_t sizes = bitmap_u32(bytes + 4u), found = 0u;
     if (sizes > GTY_FONT_MAX_STRIKES) return GTY_CAPACITY_EXCEEDED;
-    if (!gty_bitmap_range(out->length, 8u, (uint64_t)sizes * 48u)) return GTY_INVALID_DATA;
+    if (!bitmap_range(out->length, 8u, (uint64_t)sizes * 48u)) return GTY_INVALID_DATA;
     for (uint32_t i = 0u; i < sizes; ++i) {
         const uint8_t *size = bytes + 8u + (size_t)i * 48u;
         if (size[44] != x_ppem || size[45] != y_ppem) continue;
         if (++found != 1u) return GTY_INVALID_DATA;
-        out->array = gty_bitmap_u32(size); out->count = gty_bitmap_u32(size + 8u);
-        uint32_t table_bytes = gty_bitmap_u32(size + 4u);
+        out->array = bitmap_u32(size); out->count = bitmap_u32(size + 8u);
+        uint32_t table_bytes = bitmap_u32(size + 4u);
         if (out->count == 0u || out->count > 65536u || (uint64_t)out->count * 8u > table_bytes ||
-            !gty_bitmap_range(out->length, out->array, table_bytes)) return GTY_INVALID_DATA;
+            !bitmap_range(out->length, out->array, table_bytes)) return GTY_INVALID_DATA;
         out->end = out->array + table_bytes;
         uint32_t previous = 0u;
         for (uint32_t j = 0u; j < out->count; ++j) {
             const uint8_t *range = bytes + out->array + (size_t)j * 8u;
-            uint32_t first = gty_bitmap_u16(range), last = gty_bitmap_u16(range + 2u);
-            uint32_t offset = gty_bitmap_u32(range + 4u);
+            uint32_t first = bitmap_u16(range), last = bitmap_u16(range + 2u);
+            uint32_t offset = bitmap_u32(range + 4u);
             if (first > last || (j != 0u && first <= previous) || offset < (uint64_t)out->count * 8u ||
-                !gty_bitmap_range(out->end, (uint64_t)out->array + offset, 8u)) return GTY_INVALID_DATA;
+                !bitmap_range(out->end, (uint64_t)out->array + offset, 8u)) return GTY_INVALID_DATA;
             previous = last;
         }
     }
     return found == 1u ? GTY_OK : GTY_INVALID_DATA;
 }
-static gty_status gty_bitmap_coverage_require(const gty_bitmap_coverage *table, uint32_t glyph) {
+static gty_status bitmap_coverage_require(const bitmap_coverage *table, uint32_t glyph) {
     const uint8_t *bytes = table->bytes;
     uint32_t left = 0u, right = table->count;
     uint64_t sub = 0u;
@@ -407,58 +407,58 @@ static gty_status gty_bitmap_coverage_require(const gty_bitmap_coverage *table, 
     while (left < right) {
         uint32_t mid = left + (right - left) / 2u;
         const uint8_t *range = bytes + table->array + (size_t)mid * 8u;
-        first = gty_bitmap_u16(range); last = gty_bitmap_u16(range + 2u);
+        first = bitmap_u16(range); last = bitmap_u16(range + 2u);
         if (first > last) return GTY_INVALID_DATA;
         if (glyph < first) right = mid;
         else if (glyph > last) left = mid + 1u;
-        else { sub = (uint64_t)table->array + gty_bitmap_u32(range + 4u); break; }
+        else { sub = (uint64_t)table->array + bitmap_u32(range + 4u); break; }
     }
-    if (left == right || !gty_bitmap_range(table->end, sub, 8u)) return GTY_INVALID_DATA;
+    if (left == right || !bitmap_range(table->end, sub, 8u)) return GTY_INVALID_DATA;
     const uint8_t *index = bytes + (size_t)sub;
-    uint32_t format = gty_bitmap_u16(index), base = gty_bitmap_u32(index + 4u);
+    uint32_t format = bitmap_u16(index), base = bitmap_u32(index + 4u);
     if (base < 4u) return GTY_INVALID_DATA;
     uint64_t start = 0u, end = 0u;
     if (format == 1u || format == 3u) {
         unsigned stride = format == 1u ? 4u : 2u;
-        if (!gty_bitmap_range(table->end, sub + 8u, ((uint64_t)last - first + 2u) * stride)) return GTY_INVALID_DATA;
+        if (!bitmap_range(table->end, sub + 8u, ((uint64_t)last - first + 2u) * stride)) return GTY_INVALID_DATA;
         const uint8_t *offset = index + 8u + (size_t)(glyph - first) * stride;
-        start = format == 1u ? gty_bitmap_u32(offset) : gty_bitmap_u16(offset);
-        end = format == 1u ? gty_bitmap_u32(offset + stride) : gty_bitmap_u16(offset + stride);
+        start = format == 1u ? bitmap_u32(offset) : bitmap_u16(offset);
+        end = format == 1u ? bitmap_u32(offset + stride) : bitmap_u16(offset + stride);
         if (start == end) return GTY_INVALID_DATA;
     } else if (format == 2u) {
-        if (!gty_bitmap_range(table->end, sub, 20u)) return GTY_INVALID_DATA;
-        uint32_t size = gty_bitmap_u32(index + 8u);
+        if (!bitmap_range(table->end, sub, 20u)) return GTY_INVALID_DATA;
+        uint32_t size = bitmap_u32(index + 8u);
         start = (uint64_t)(glyph - first) * size; end = start + size;
     } else if (format == 4u || format == 5u) {
         unsigned header = format == 4u ? 12u : 24u, stride = format == 4u ? 4u : 2u;
-        if (!gty_bitmap_range(table->end, sub, header)) return GTY_INVALID_DATA;
-        uint32_t count = gty_bitmap_u32(index + header - 4u);
-        if (count == 0u || count > 65536u || !gty_bitmap_range(table->end, sub + header,
+        if (!bitmap_range(table->end, sub, header)) return GTY_INVALID_DATA;
+        uint32_t count = bitmap_u32(index + header - 4u);
+        if (count == 0u || count > 65536u || !bitmap_range(table->end, sub + header,
             ((uint64_t)count + (format == 4u ? 1u : 0u)) * stride)) return GTY_INVALID_DATA;
         uint32_t lo = 0u, hi = count;
         while (lo < hi) {
             uint32_t mid = lo + (hi - lo) / 2u;
-            uint32_t code = gty_bitmap_u16(index + header + (size_t)mid * stride);
+            uint32_t code = bitmap_u16(index + header + (size_t)mid * stride);
             if (code < glyph) lo = mid + 1u; else hi = mid;
         }
-        if (lo == count || gty_bitmap_u16(index + header + (size_t)lo * stride) != glyph) return GTY_INVALID_DATA;
+        if (lo == count || bitmap_u16(index + header + (size_t)lo * stride) != glyph) return GTY_INVALID_DATA;
         if (format == 4u) {
             const uint8_t *pair = index + header + (size_t)lo * stride;
-            start = gty_bitmap_u16(pair + 2u); end = gty_bitmap_u16(pair + 6u);
+            start = bitmap_u16(pair + 2u); end = bitmap_u16(pair + 6u);
             if (start == end) return GTY_INVALID_DATA;
         } else {
-            uint32_t size = gty_bitmap_u32(index + 8u);
+            uint32_t size = bitmap_u32(index + 8u);
             start = (uint64_t)lo * size; end = start + size;
         }
     } else return GTY_INVALID_DATA;
-    return end >= start && gty_bitmap_range(table->data_length, base, end) ? GTY_OK : GTY_INVALID_DATA;
+    return end >= start && bitmap_range(table->data_length, base, end) ? GTY_OK : GTY_INVALID_DATA;
 }
 
-static gty_status gty_font_append_paints(gty_font *font,gty_glyph *entry,const gty_paint_instruction *instructions,unsigned count) {
+static gty_status font_append_paints(gty_font *font,gty_glyph *entry,const gty_paint_instruction *instructions,unsigned count) {
     if (count > GTY_PAINT_MAX_RECORDS-font->data->paint_count) return GTY_CAPACITY_EXCEEDED;
     if (font->data->paints == NULL) {
         void *storage = NULL;
-        gty_status status = gty_font_storage(font, GTY_PAINT_MAX_RECORDS,
+        gty_status status = font_storage(font, GTY_PAINT_MAX_RECORDS,
             sizeof(*font->data->paints), &storage, &font->data->paint_bytes);
         if (status != GTY_OK) return status;
         font->data->paints = storage;
@@ -467,20 +467,20 @@ static gty_status gty_font_append_paints(gty_font *font,gty_glyph *entry,const g
     memcpy(font->data->paints+font->data->paint_count,instructions,count*sizeof(*font->data->paints)); font->data->paint_count += count;
     return GTY_OK;
 }
-static gty_status gty_font_pack_colr(gty_font *font, FT_Face face, const gty_colr_directory *directory,
+static gty_status font_pack_colr(gty_font *font, FT_Face face, const gty_colr_directory *directory,
     uint32_t glyph, uint64_t *work_left, gty_glyph *entry) {
     gty_colr_raster raster = {0};
-    stl_allocator scratch = {font, gty_font_scratch_allocate, gty_font_scratch_deallocate};
+    stl_allocator scratch = {font, font_scratch_allocate, font_scratch_deallocate};
     gty_status status = gty_colr_rasterize(scratch, face, directory, glyph, font->data->options.atlas_width, font->data->options.atlas_height, work_left, &raster);
     if (status != GTY_OK) return status;
     entry->colored = true;
     if (raster.pixels == NULL) return GTY_OK; /* Valid graph with no ink. */
     if (raster.instruction_count != 0u) {
-        status = gty_font_append_paints(font,entry,raster.instructions,raster.instruction_count);
+        status = font_append_paints(font,entry,raster.instructions,raster.instruction_count);
         if (status != GTY_OK) { gty_colr_raster_destroy(&raster); return status; }
     }
     unsigned planes = raster.layers == 0u ? 1u : raster.layers;
-    status = gty_font_reserve(font, raster.width, raster.height * planes, entry);
+    status = font_reserve(font, raster.width, raster.height * planes, entry);
     if (status == GTY_OK) {
         entry->height = raster.height; entry->left = raster.left; entry->top = raster.top;
         entry->layer_count = raster.layers; entry->foreground_layers = raster.foreground; entry->linear_color = true;
@@ -491,7 +491,7 @@ static gty_status gty_font_pack_colr(gty_font *font, FT_Face face, const gty_col
     gty_colr_raster_destroy(&raster); return status;
 }
 
-static gty_status gty_font_pack_svg(gty_font *font,gty_svg_font *svg,uint32_t glyph,gty_glyph *entry) {
+static gty_status font_pack_svg(gty_font *font,gty_svg_font *svg,uint32_t glyph,gty_glyph *entry) {
     gty_svg_raster r = {0};
     gty_status status = gty_svg_rasterize(svg,glyph,font->data->options.atlas_width,font->data->options.atlas_height,&r);
     if (status != GTY_OK) return status;
@@ -499,14 +499,14 @@ static gty_status gty_font_pack_svg(gty_font *font,gty_svg_font *svg,uint32_t gl
     if (!r.pixels) return GTY_OK;
     unsigned planes = r.instruction_count ? r.planes : r.foreground || r.mixed ? 2u : 1u;
     if (r.instruction_count) {
-        status = gty_font_append_paints(font,entry,r.instructions,r.instruction_count);
+        status = font_append_paints(font,entry,r.instructions,r.instruction_count);
         if (status != GTY_OK) { gty_svg_raster_destroy(&r); return status; }
     } else if (r.mixed) {
         const gty_paint_instruction instructions[] = {{GTY_PAINT_HEADER,1u,2u,16u},{GTY_PAINT_SRGB_SAMPLE,0u,1u,0u}};
-        status = gty_font_append_paints(font,entry,instructions,2u);
+        status = font_append_paints(font,entry,instructions,2u);
         if (status != GTY_OK) { gty_svg_raster_destroy(&r); return status; }
     }
-    status = gty_font_reserve(font,r.width,r.height*planes,entry);
+    status = font_reserve(font,r.width,r.height*planes,entry);
     if (status == GTY_OK) {
         entry->height = r.height; entry->left = r.left; entry->top = r.top;
         entry->linear_color = r.foreground || r.mixed || r.instruction_count; entry->layer_count = (uint8_t)(r.instruction_count ? planes : planes == 2u ? 2u : 0u); entry->foreground_layers = r.foreground ? 2u : 0u;
@@ -521,14 +521,14 @@ static gty_status gty_font_pack_svg(gty_font *font,gty_svg_font *svg,uint32_t gl
     gty_svg_raster_destroy(&r); return status;
 }
 
-static gty_status gty_font_rasterize(gty_font *font,FT_Face face,FT_Face outline,gty_font *atlas_owner,gty_font_charset *charset) {
+static gty_status font_rasterize(gty_font *font,FT_Face face,FT_Face outline,gty_font *atlas_owner,gty_font_charset *charset) {
     hb_set_t *normalized = NULL, *required = NULL, *outputs = NULL;
     FT_UInt gid;
     FT_ULong cp;
     unsigned lookup, lookup_count;
     size_t glyph;
     gty_status status = GTY_OK;
-    gty_bitmap_coverage coverage = {0};
+    bitmap_coverage coverage = {0};
     gty_colr_directory colr = {0};
     gty_svg_font *svg = NULL;
     uint64_t colr_work_left = UINT64_C(256) * 1024u * 1024u;
@@ -541,15 +541,15 @@ static gty_status gty_font_rasterize(gty_font *font,FT_Face face,FT_Face outline
         goto cleanup;
     }
     bool bitmap_face = !FT_IS_SCALABLE(face) || FT_HAS_SBIX(face);
-    stl_allocator svg_allocator = {font,gty_font_scratch_allocate,gty_font_scratch_deallocate};
+    stl_allocator svg_allocator = {font,font_scratch_allocate,font_scratch_deallocate};
     status = gty_svg_font_create(svg_allocator,font->data->face,face,&svg); if (status != GTY_OK) goto cleanup;
     if (svg != NULL && font->data->atlas_format != GTY_ATLAS_RGBA8) { status = GTY_INVALID_DATA; goto cleanup; }
-    status = gty_font_admit_sbix(font->data->face,face,outline); if (status != GTY_OK) goto cleanup;
+    status = font_admit_sbix(font->data->face,face,outline); if (status != GTY_OK) goto cleanup;
     status = gty_colr_directory_init(font->data->face, (uint32_t)font->data->glyph_count, &colr);
     if (status != GTY_OK) goto cleanup;
     if (colr.count != 0u && font->data->atlas_format != GTY_ATLAS_RGBA8) { status = GTY_INVALID_DATA; goto cleanup; }
     if (bitmap_face && FT_IS_SFNT(face) && !FT_HAS_COLOR(face)) {
-        status = gty_bitmap_coverage_init(font->data->face, face->size->metrics.x_ppem, face->size->metrics.y_ppem, &coverage);
+        status = bitmap_coverage_init(font->data->face, face->size->metrics.x_ppem, face->size->metrics.y_ppem, &coverage);
         if (status != GTY_OK) goto cleanup;
     }
     if (!hb_set_allocation_successful(normalized) || !hb_set_allocation_successful(required) ||
@@ -586,7 +586,7 @@ static gty_status gty_font_rasterize(gty_font *font,FT_Face face,FT_Face outline
         bool foreground_layers = false;
         unsigned expected_layers = 0u;
         if (gty_svg_font_has(svg,(uint32_t)glyph)) {
-            status = gty_font_pack_svg(atlas_owner,svg,(uint32_t)glyph,&font->data->glyphs[glyph]);
+            status = font_pack_svg(atlas_owner,svg,(uint32_t)glyph,&font->data->glyphs[glyph]);
             if (status != GTY_OK) goto cleanup;
             continue;
         }
@@ -599,12 +599,12 @@ static gty_status gty_font_rasterize(gty_font *font,FT_Face face,FT_Face outline
             }
             if (face->glyph->advance.x < 0 || face->glyph->advance.x > 4096*64) { status = GTY_INVALID_DATA; goto cleanup; }
             font->data->glyphs[glyph].advance = (int32_t)face->glyph->advance.x;
-            status = gty_font_pack(atlas_owner,face->glyph,&font->data->glyphs[glyph]);
+            status = font_pack(atlas_owner,face->glyph,&font->data->glyphs[glyph]);
             if (status != GTY_OK) goto cleanup;
             continue;
         }
         if (coverage.blob != NULL) {
-            status = gty_bitmap_coverage_require(&coverage, (uint32_t)glyph);
+            status = bitmap_coverage_require(&coverage, (uint32_t)glyph);
             if (status != GTY_OK) goto cleanup;
         }
         if (bitmap_face && FT_HAS_COLOR(face)) {
@@ -617,7 +617,7 @@ static gty_status gty_font_rasterize(gty_font *font,FT_Face face,FT_Face outline
             if (!present) { status = GTY_INVALID_DATA; goto cleanup; }
         }
         if (outline != NULL) {
-            status = gty_font_pack_sbix(atlas_owner,face,outline,(FT_UInt)glyph,&font->data->glyphs[glyph]);
+            status = font_pack_sbix(atlas_owner,face,outline,(FT_UInt)glyph,&font->data->glyphs[glyph]);
             if (status != GTY_OK) goto cleanup;
             continue;
         }
@@ -636,7 +636,7 @@ static gty_status gty_font_rasterize(gty_font *font,FT_Face face,FT_Face outline
                 bool present = FT_Get_Color_Glyph_Paint(face, (FT_UInt)glyph, FT_COLOR_NO_ROOT_TRANSFORM, &paint) != 0;
                 if (declared || present) {
                     if (!declared || !present) { status = GTY_INVALID_DATA; goto cleanup; }
-                    status = gty_font_pack_colr(atlas_owner, face, &colr, (uint32_t)glyph, &colr_work_left, &font->data->glyphs[glyph]);
+                    status = font_pack_colr(atlas_owner, face, &colr, (uint32_t)glyph, &colr_work_left, &font->data->glyphs[glyph]);
                     if (status != GTY_OK) goto cleanup;
                     continue;
                 }
@@ -652,7 +652,7 @@ static gty_status gty_font_rasterize(gty_font *font,FT_Face face,FT_Face outline
             }
         }
         if (foreground_layers) {
-            status = gty_font_pack_layers(atlas_owner, face, (FT_UInt)glyph, expected_layers, &font->data->glyphs[glyph]);
+            status = font_pack_layers(atlas_owner, face, (FT_UInt)glyph, expected_layers, &font->data->glyphs[glyph]);
             if (status != GTY_OK) goto cleanup;
             continue;
         }
@@ -671,7 +671,7 @@ static gty_status gty_font_rasterize(gty_font *font,FT_Face face,FT_Face outline
         if (bitmap_face && FT_HAS_COLOR(face) && face->glyph->bitmap.pixel_mode != FT_PIXEL_MODE_BGRA) {
             status = GTY_INVALID_DATA; goto cleanup;
         }
-        status = gty_font_pack(atlas_owner, face->glyph, &font->data->glyphs[glyph]);
+        status = font_pack(atlas_owner, face->glyph, &font->data->glyphs[glyph]);
         if (status != GTY_OK) goto cleanup;
     }
 cleanup:
@@ -684,31 +684,31 @@ cleanup:
 
 /* Non-SFNT files have no OpenType cmap/hmtx. These callbacks borrow immutable
  * constructor-owned data, so FreeType can still die before publication. */
-static hb_bool_t gty_legacy_nominal(hb_font_t *hb_font, void *data, hb_codepoint_t cp,
+static hb_bool_t legacy_nominal(hb_font_t *hb_font, void *data, hb_codepoint_t cp,
     hb_codepoint_t *glyph, void *user) {
     (void)hb_font; (void)user;
-    const gty_font_data *owner = data;
+    const font_data *owner = data;
     const gty_nominal_entry *found = gty_nominal_cache_find(owner->nominal_index,cp);
     if (found == NULL) return false;
     *glyph = found->glyph; return true;
 }
-static hb_position_t gty_legacy_advance(hb_font_t *hb_font, void *data, hb_codepoint_t glyph, void *user) {
+static hb_position_t legacy_advance(hb_font_t *hb_font, void *data, hb_codepoint_t glyph, void *user) {
     (void)hb_font; (void)user;
-    const gty_font_data *owner = data;
+    const font_data *owner = data;
     return glyph < owner->glyph_count ? owner->glyphs[glyph].advance : 0;
 }
-static hb_bool_t gty_legacy_extents(hb_font_t *hb_font, void *data, hb_codepoint_t glyph,
+static hb_bool_t legacy_extents(hb_font_t *hb_font, void *data, hb_codepoint_t glyph,
     hb_glyph_extents_t *extents, void *user) {
     (void)hb_font; (void)user;
-    const gty_font_data *owner = data;
+    const font_data *owner = data;
     if (glyph >= owner->glyph_count) return false;
     const gty_glyph *ink = &owner->glyphs[glyph];
     *extents = (hb_glyph_extents_t){ink->left*64,ink->top*64,(int32_t)ink->width*64,-(int32_t)ink->height*64};
     return true;
 }
-static hb_bool_t gty_legacy_font_extents(hb_font_t *hb_font, void *data, hb_font_extents_t *extents, void *user) {
+static hb_bool_t legacy_font_extents(hb_font_t *hb_font, void *data, hb_font_extents_t *extents, void *user) {
     (void)hb_font; (void)user;
-    const gty_font_data *owner = data;
+    const font_data *owner = data;
     memset(extents,0,sizeof(*extents));
     extents->ascender = owner->metrics.baseline*64;
     extents->descender = (owner->metrics.baseline-(int32_t)owner->metrics.cell_height)*64;
@@ -716,11 +716,11 @@ static hb_bool_t gty_legacy_font_extents(hb_font_t *hb_font, void *data, hb_font
 }
 /* BDF/PCF/FNT have no OpenType tables. Their admitted nominal/metrics callbacks
  * below provide the actual font behavior; no mutable table builder is needed. */
-static hb_blob_t *gty_legacy_table(hb_face_t *face,hb_tag_t tag,void *context) {
+static hb_blob_t *legacy_table(hb_face_t *face,hb_tag_t tag,void *context) {
     (void)face;(void)tag;(void)context;return hb_blob_get_empty();
 }
 
-static gty_status gty_font_legacy_mapping(gty_font *font,FT_Face face,gty_font_charset *charset) {
+static gty_status font_legacy_mapping(gty_font *font,FT_Face face,gty_font_charset *charset) {
     stl_status mapped=vec_alloc_new_bytes(sizeof(gty_nominal_entry),_Alignof(gty_nominal_entry),
         GTY_FONT_CACHE_LIMIT,&font->data->allocator,&font->data->nominal_glyphs);
     if (mapped!=STL_OK) return gty_allocation_status(mapped);
@@ -741,7 +741,7 @@ static gty_status gty_font_legacy_mapping(gty_font *font,FT_Face face,gty_font_c
     if (strcmp(FT_Get_Font_Format(face),"BDF") == 0 &&
         vec_size(vec_alloc_view(font->data->nominal_glyphs)) != font->data->glyph_count-1u) return GTY_INVALID_DATA;
     const hb_face_allocator_t face_allocator={&font->data->shared_memory,gty_hb_shared_allocate,gty_hb_shared_deallocate};
-    font->data->face = hb_face_create_for_tables_with_allocator(gty_legacy_table,NULL,NULL,&face_allocator);
+    font->data->face = hb_face_create_for_tables_with_allocator(legacy_table,NULL,NULL,&face_allocator);
     if (font->data->face == NULL) {
         gty_status status=gty_hb_shared_status(&font->data->shared_memory);
         return status!=GTY_OK?status:GTY_DEPENDENCY_ERROR;
@@ -759,10 +759,10 @@ static gty_status gty_font_legacy_mapping(gty_font *font,FT_Face face,gty_font_c
         gty_status status=gty_hb_shared_status(&font->data->shared_memory);
         return status!=GTY_OK?status:GTY_DEPENDENCY_ERROR;
     }
-    hb_font_funcs_set_nominal_glyph_func(funcs,gty_legacy_nominal,NULL,NULL);
-    hb_font_funcs_set_glyph_h_advance_func(funcs,gty_legacy_advance,NULL,NULL);
-    hb_font_funcs_set_glyph_extents_func(funcs,gty_legacy_extents,NULL,NULL);
-    hb_font_funcs_set_font_h_extents_func(funcs,gty_legacy_font_extents,NULL,NULL);
+    hb_font_funcs_set_nominal_glyph_func(funcs,legacy_nominal,NULL,NULL);
+    hb_font_funcs_set_glyph_h_advance_func(funcs,legacy_advance,NULL,NULL);
+    hb_font_funcs_set_glyph_extents_func(funcs,legacy_extents,NULL,NULL);
+    hb_font_funcs_set_font_h_extents_func(funcs,legacy_font_extents,NULL,NULL);
     if (!hb_font_funcs_allocation_successful(funcs)) {
         hb_font_funcs_destroy(funcs);
         gty_status status=gty_hb_shared_status(&font->data->shared_memory);
@@ -776,7 +776,7 @@ static gty_status gty_font_legacy_mapping(gty_font *font,FT_Face face,gty_font_c
 /* Face/metrics are fixed by the cache owner. Codepoint distinguishes aliases
  * with different constraints; the two entries distinguish available cell spans.
  * Construction is the only mutation phase. Row shaping only borrows entries. */
-static gty_status gty_font_cache_symbols(gty_font *font, FT_Face face,
+static gty_status font_cache_symbols(gty_font *font, FT_Face face,
                                          gty_font *atlas_owner,
                                          const gty_font_metrics *metrics,gty_font_charset *charset) {
     FT_UInt gid;
@@ -848,7 +848,7 @@ static gty_status gty_font_cache_symbols(gty_font *font, FT_Face face,
             if (FT_Load_Glyph(face, gid, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) != 0 ||
                 FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) != 0)
                 return GTY_INVALID_DATA;
-            status = gty_font_pack(atlas_owner, face->glyph, &variants.width[span - 1u]);
+            status = font_pack(atlas_owner, face->glyph, &variants.width[span - 1u]);
             if (status != GTY_OK) return status;
             previous_matrix = matrix; previous_delta = delta; previous_ready = true;
         }
@@ -860,7 +860,7 @@ static gty_status gty_font_cache_symbols(gty_font *font, FT_Face face,
     return gty_symbol_cache_finish(font->data->symbol_cache,&font->data->symbol_index);
 }
 
-static gty_status gty_font_apply_axes(FT_Library library, FT_Face face,
+static gty_status font_apply_axes(FT_Library library, FT_Face face,
     const gty_font_axes *axes, uint32_t weight, float *design, unsigned *out_count) {
     FT_MM_Var *metadata = NULL;
     FT_Fixed coordinates[GTY_FONT_MAX_AXES];
@@ -925,7 +925,7 @@ cleanup:
     return status;
 }
 
-static gty_status gty_font_create_face(stl_allocator allocator, vstr face_bytes, const gty_font_options *options,
+static gty_status font_create_face(stl_allocator allocator, vstr face_bytes, const gty_font_options *options,
                                        float icon_height_scale, uint32_t face_index,
                                        const gty_font_axes *axes, uint32_t weight,
                                        gty_font *grid_owner,
@@ -973,7 +973,7 @@ static gty_status gty_font_create_face(stl_allocator allocator, vstr face_bytes,
     if (status != GTY_OK) goto cleanup;
     font = storage; font->allocator = allocator; font->construction_memory = &memory;
     storage = NULL;
-    status = gty_font_storage(font, 1u, sizeof(*font->data), &storage, &bytes);
+    status = font_storage(font, 1u, sizeof(*font->data), &storage, &bytes);
     if (status != GTY_OK) goto cleanup;
     font->data = storage; font->data->allocator = allocator;
     if (gty_font_refs_init(&font->data->references, 1u) != SALTS_OK) abort();
@@ -985,7 +985,7 @@ static gty_status gty_font_create_face(stl_allocator allocator, vstr face_bytes,
     font->data->icon_height_scale = icon_height_scale;
     font->data->pack_x = font->data->pack_y = 1u;
     storage = NULL;
-    status = gty_font_storage(font, face_bytes.len, 1u, &storage, &bytes);
+    status = font_storage(font, face_bytes.len, 1u, &storage, &bytes);
     if (status != GTY_OK) goto cleanup;
     font->data->face_bytes = storage;
     memcpy(font->data->face_bytes, face_bytes.data, face_bytes.len);
@@ -1023,11 +1023,11 @@ static gty_status gty_font_create_face(stl_allocator allocator, vstr face_bytes,
     }
     font->data->atlas_format = FT_HAS_COLOR(face) ? GTY_ATLAS_RGBA8 : GTY_ATLAS_R8;
     storage = NULL;
-    status = gty_font_storage(font, (size_t)options->atlas_width * options->atlas_height,
+    status = font_storage(font, (size_t)options->atlas_width * options->atlas_height,
         font->data->atlas_format == GTY_ATLAS_RGBA8 ? 4u : 1u, &storage, &font->data->atlas_bytes);
     if (status != GTY_OK) goto cleanup;
     font->data->atlas = storage;
-    status = gty_font_apply_axes(library, face, axes, weight, design, &axis_count);
+    status = font_apply_axes(library, face, axes, weight, design, &axis_count);
     if (status != GTY_OK) goto cleanup;
     status = GTY_INVALID_DATA;
     if (!bitmap_face) {
@@ -1062,7 +1062,7 @@ static gty_status gty_font_create_face(stl_allocator allocator, vstr face_bytes,
     status = GTY_INVALID_DATA;
     font->data->glyph_count = (size_t)face->num_glyphs;
     storage = NULL;
-    status = gty_font_storage(font, font->data->glyph_count, sizeof(*font->data->glyphs),
+    status = font_storage(font, font->data->glyph_count, sizeof(*font->data->glyphs),
         &storage, &font->data->glyph_bytes);
     if (status != GTY_OK) goto cleanup;
     font->data->glyphs = storage;
@@ -1089,7 +1089,7 @@ static gty_status gty_font_create_face(stl_allocator allocator, vstr face_bytes,
         goto cleanup;
     }
     if (legacy) {
-        status = gty_font_legacy_mapping(font,face,pcf || winfont ? &legacy_charset : NULL); if (status != GTY_OK) goto cleanup;
+        status = font_legacy_mapping(font,face,pcf || winfont ? &legacy_charset : NULL); if (status != GTY_OK) goto cleanup;
     } else {
         const hb_face_allocator_t face_allocator={&font->data->shared_memory,gty_hb_shared_allocate,gty_hb_shared_deallocate};
         font->data->face = hb_face_create_with_allocator(font->data->blob,face_index,&face_allocator);
@@ -1116,13 +1116,13 @@ static gty_status gty_font_create_face(stl_allocator allocator, vstr face_bytes,
                        (int)options->pixel_height * 64);
     hb_font_set_ppem(font->data->font, options->pixel_height, options->pixel_height);
     if (axis_count != 0u) hb_font_set_var_coords_design(font->data->font, design, axis_count);
-    status = gty_font_rasterize(font,face,outline,font,pcf || winfont ? &legacy_charset : NULL);
+    status = font_rasterize(font,face,outline,font,pcf || winfont ? &legacy_charset : NULL);
     if (status != GTY_OK) goto cleanup;
-    status = gty_font_cache_symbols(font,face,font,&font->data->metrics,pcf || winfont ? &legacy_charset : NULL);
+    status = font_cache_symbols(font,face,font,&font->data->metrics,pcf || winfont ? &legacy_charset : NULL);
     if (status != GTY_OK) goto cleanup;
     hb_font_make_immutable(font->data->font);
     if (memory.failure != GTY_OK) goto cleanup;
-    status=gty_font_data_status(font->data);
+    status=font_data_status(font->data);
     if (status!=GTY_OK) goto cleanup;
     if (outline != NULL) (void)FT_Done_Face(outline);
     (void)FT_Done_Face(face);
@@ -1151,7 +1151,7 @@ cleanup:
 
 gty_status gty_font_create(stl_allocator allocator, vstr face_bytes, const gty_font_options *options,
                             gty_font **out_font) {
-    return gty_font_create_face(allocator, face_bytes, options, 1.0f, 0u, NULL, 0u, NULL, out_font);
+    return font_create_face(allocator, face_bytes, options, 1.0f, 0u, NULL, 0u, NULL, out_font);
 }
 
 gty_status gty_font_get_metrics(const gty_font *font, gty_font_metrics *out) {
@@ -1166,10 +1166,10 @@ gty_status gty_font_create_configured(stl_allocator allocator, gty_font_source s
     *out_font = NULL;
     if (axes == NULL || gty_font_axes_validate(axes) != GTY_OK ||
         (weight != 0u && (weight < 100u || weight > 1000u))) return GTY_INVALID_ARGUMENT;
-    return gty_font_create_face(allocator, source.bytes, options, icon_height_scale, source.face_index, axes, weight, NULL, out_font);
+    return font_create_face(allocator, source.bytes, options, icon_height_scale, source.face_index, axes, weight, NULL, out_font);
 }
 /* Consumes next, including on error; published only with its root owner. */
-static gty_status gty_font_attach(gty_font *font, gty_font *next) {
+static gty_status font_attach(gty_font *font, gty_font *next) {
     if (font->additional_count == GTY_FONT_ATLAS_MAX-1u) { gty_font_destroy(next); return GTY_CAPACITY_EXCEEDED; }
     next->atlas_index = (uint8_t)(font->additional_count+1u);
     font->additional[font->additional_count++] = next;
@@ -1204,16 +1204,16 @@ gty_status gty_font_create_chain(stl_allocator allocator, const gty_font_source 
             sources[i].bytes.len > GTY_FONT_SOURCE_BYTES || sources[i].face_index > 255u)
             return GTY_INVALID_ARGUMENT;
     gty_font *font = NULL;
-    gty_status status = gty_font_create_face(allocator, sources[0].bytes, options,
+    gty_status status = font_create_face(allocator, sources[0].bytes, options,
         icon_height_scale, sources[0].face_index, axes, weight, NULL, &font);
     if (status != GTY_OK) return status;
     const gty_font_axes no_axes = {0};
     for (size_t i = 1u; i < count; ++i) {
         gty_font *next = NULL;
-        status = gty_font_create_face(allocator, sources[i].bytes, options, icon_height_scale,
+        status = font_create_face(allocator, sources[i].bytes, options, icon_height_scale,
             sources[i].face_index, &no_axes, weight, font, &next);
         if (status != GTY_OK) { gty_font_destroy(font); return status; }
-        status = gty_font_attach(font,next);
+        status = font_attach(font,next);
         if (status != GTY_OK) { gty_font_destroy(font); return status; }
     }
     font->coverage_count = count-1u;
@@ -1244,14 +1244,14 @@ gty_status gty_font_create_styled_chain(stl_allocator allocator, const gty_font_
     for (size_t i = 0u; i < GTY_FONT_STYLE_COUNT-1u; ++i) {
         if (styles[i].source.bytes.len == 0u) continue;
         gty_font *next = NULL;
-        status = gty_font_create_face(allocator,styles[i].source.bytes,options,icon_height_scale,
+        status = font_create_face(allocator,styles[i].source.bytes,options,icon_height_scale,
             styles[i].source.face_index,&no_axes,styles[i].weight,font,&next);
         if (status != GTY_OK) { gty_font_destroy(font); return status; }
         if (next->data->source_italic != (i != 0u)) {
             gty_font_destroy(next); gty_font_destroy(font); return GTY_INVALID_DATA;
         }
         uint8_t slot = (uint8_t)(font->additional_count+1u);
-        status = gty_font_attach(font,next);
+        status = font_attach(font,next);
         if (status != GTY_OK) { gty_font_destroy(font); return status; }
         font->style_slots[i+1u] = slot;
     }
@@ -1261,7 +1261,7 @@ gty_status gty_font_clone(stl_allocator allocator, const gty_font *source,gty_fo
     if (out_font == NULL) return GTY_INVALID_ARGUMENT;
     *out_font = NULL;
     if (source == NULL || !gty_allocator_valid(allocator)) return GTY_INVALID_ARGUMENT;
-    gty_status shared_status=gty_font_shared_status(source);
+    gty_status shared_status=font_shared_status(source);
     if (shared_status!=GTY_OK) return shared_status;
     void *storage = NULL; size_t bytes = 0u;
     gty_status status = gty_array_allocate(allocator, 1u, sizeof(gty_font), &storage, &bytes);
@@ -1269,7 +1269,7 @@ gty_status gty_font_clone(stl_allocator allocator, const gty_font *source,gty_fo
     gty_font *copy = storage; copy->allocator = allocator;
     status = gty_hb_buffer_create(allocator,NULL,&copy->buffer_memory,&copy->buffer);
     if (status != GTY_OK) { gty_font_destroy(copy); return status; }
-    status = gty_font_data_retain(source->data);
+    status = font_data_retain(source->data);
     if (status != GTY_OK) { gty_font_destroy(copy); return status; }
     copy->data = source->data;
     copy->atlas_index = source->atlas_index; copy->paint_base = source->paint_base;
@@ -1305,63 +1305,63 @@ gty_status gty_font_get_atlas_at(const gty_font *font, size_t index, gty_font_at
     if (font == NULL || out == NULL || index > font->additional_count) return GTY_INVALID_ARGUMENT;
     return gty_font_get_atlas(index == 0u ? font : font->additional[index-1u],out);
 }
-static gty_status gty_font_data_status(const gty_font_data *data) {
+static gty_status font_data_status(const font_data *data) {
     gty_status status=gty_hb_shared_status(&data->shared_memory);
     if (status!=GTY_OK) return status;
     if (!hb_face_data_successful(data->face)) return GTY_INVALID_DATA;
     if(!hb_font_allocation_successful(data->font))return GTY_DEPENDENCY_ERROR;
     return gty_font_language_status();
 }
-static gty_status gty_font_shared_status(const gty_font *font) {
-    gty_status status=gty_font_data_status(font->data);
+static gty_status font_shared_status(const gty_font *font) {
+    gty_status status=font_data_status(font->data);
     if (status!=GTY_OK) return status;
     for(size_t i=0u;i<font->additional_count;++i) {
-        status=gty_font_data_status(font->additional[i]->data);
+        status=font_data_status(font->additional[i]->data);
         if (status!=GTY_OK) return status;
     }
     return GTY_OK;
 }
-static gty_status gty_font_nominal(const gty_font *font,uint32_t cp,hb_codepoint_t *out) {
-    gty_status status=gty_font_data_status(font->data);
+static gty_status font_nominal(const gty_font *font,uint32_t cp,hb_codepoint_t *out) {
+    gty_status status=font_data_status(font->data);
     if (status!=GTY_OK) return status;
     hb_codepoint_t glyph=0u;
     bool present=hb_font_get_nominal_glyph(font->data->font,cp,&glyph)!=0;
-    status=gty_font_data_status(font->data);
+    status=font_data_status(font->data);
     if (status==GTY_OK) *out=present?glyph:0u;
     return status;
 }
 gty_status gty_font_has_codepoint(const gty_font *font, uint32_t cp, bool *out) {
     if (font == NULL || out == NULL || cp > 0x10ffffu || (cp >= 0xd800u && cp <= 0xdfffu))
         return GTY_INVALID_ARGUMENT;
-    gty_status status=gty_font_shared_status(font);
+    gty_status status=font_shared_status(font);
     if (status!=GTY_OK) return status;
     hb_codepoint_t glyph=0u;
-    status=gty_font_nominal(font,cp,&glyph);
+    status=font_nominal(font,cp,&glyph);
     if (status!=GTY_OK) return status;
     for(size_t i=0u;glyph==0u && i<font->coverage_count;++i) {
-        status=gty_font_nominal(font->additional[i],cp,&glyph);
+        status=font_nominal(font->additional[i],cp,&glyph);
         if (status!=GTY_OK) return status;
     }
     *out=glyph!=0u;return GTY_OK;
 }
 
-static gty_status gty_font_covers_text(const gty_font *font,gty_grapheme_view text,bool *out) {
+static gty_status font_covers_text(const gty_font *font,gty_grapheme_view text,bool *out) {
     for(size_t i=0u;i<text.length;++i) {
         uint32_t cp=text.scalars[i];
         if(cp==0x200du || cp==0xfe0eu || cp==0xfe0fu ||
             (cp>=0xe0020u && cp<=0xe007fu) || (cp>=0xe0100u && cp<=0xe01efu)) continue;
-        hb_codepoint_t glyph=0u;gty_status status=gty_font_nominal(font,cp,&glyph);
+        hb_codepoint_t glyph=0u;gty_status status=font_nominal(font,cp,&glyph);
         if(status!=GTY_OK) return status;
         if(glyph==0u) {*out=false;return GTY_OK;}
     }
     *out=true;return GTY_OK;
 }
-static gty_status gty_font_slot_for_text(const gty_font *font,gty_grapheme_view text,size_t *out) {
-    bool present;gty_status status=gty_font_covers_text(font,text,&present);
+static gty_status font_slot_for_text(const gty_font *font,gty_grapheme_view text,size_t *out) {
+    bool present;gty_status status=font_covers_text(font,text,&present);
     if(status!=GTY_OK) return status;
     if(present) {*out=0u;return GTY_OK;}
     for(size_t i=0u;i<font->coverage_count;++i) {
-        status=gty_font_covers_text(font->additional[i],text,&present);
+        status=font_covers_text(font->additional[i],text,&present);
         if(status!=GTY_OK) return status;
         if(present) {*out=i+1u;return GTY_OK;}
     }
@@ -1372,31 +1372,31 @@ gty_status gty_font_resolve_grapheme(const gty_font *font, gty_grapheme_view tex
     if (text.length > GTY_GRAPHEME_MAX_SCALARS) return GTY_CAPACITY_EXCEEDED;
     for (size_t i = 0u; i < text.length; ++i)
         if (text.scalars[i] > 0x10ffffu || (text.scalars[i] >= 0xd800u && text.scalars[i] <= 0xdfffu)) return GTY_INVALID_ARGUMENT;
-    gty_status status=gty_font_shared_status(font);
-    return status==GTY_OK?gty_font_slot_for_text(font,text,out):status;
+    gty_status status=font_shared_status(font);
+    return status==GTY_OK?font_slot_for_text(font,text,out):status;
 }
-static gty_status gty_font_face_for_text(gty_font *font,gty_grapheme_view text,unsigned style,gty_font **out) {
+static gty_status font_face_for_text(gty_font *font,gty_grapheme_view text,unsigned style,gty_font **out) {
     if(font->styled && style!=0u) {
         size_t primary=font->style_slots[style];
         if(primary==UINT8_MAX) {*out=NULL;return GTY_OK;}
         gty_font *face=font->additional[primary-1u];bool present;
-        gty_status status=gty_font_covers_text(face,text,&present);
+        gty_status status=font_covers_text(face,text,&present);
         if(status!=GTY_OK) return status;
         if(present) {*out=face;return GTY_OK;}
         for(size_t i=0u;i<font->coverage_count;++i) {
-            status=gty_font_covers_text(font->additional[i],text,&present);
+            status=font_covers_text(font->additional[i],text,&present);
             if(status!=GTY_OK) return status;
             if(present) {*out=font->additional[i];return GTY_OK;}
         }
         *out=NULL;return GTY_OK;
     }
-    size_t slot;gty_status status=gty_font_slot_for_text(font,text,&slot);
+    size_t slot;gty_status status=font_slot_for_text(font,text,&slot);
     if(status==GTY_OK) *out=slot==SIZE_MAX?NULL:slot==0u?font:font->additional[slot-1u];
     return status;
 }
 
 
-static uint32_t gty_font_foreground(const gty_cell *cell) {
+static uint32_t font_foreground(const gty_cell *cell) {
     return (cell->attrs & GTY_ATTR_INVERSE) != 0u ? cell->background : cell->foreground;
 }
 
@@ -1409,7 +1409,7 @@ gty_status gty_font_build_row(gty_font *font, const gty_render_state *state,
     if (font == NULL || state == NULL || out_count == NULL || row >= state->rows ||
         (capacity != 0u && instances == NULL)) return GTY_INVALID_ARGUMENT;
     *out_count = 0u;
-    gty_status shared_status=gty_font_shared_status(font);
+    gty_status shared_status=font_shared_status(font);
     if (shared_status!=GTY_OK) return shared_status;
     if (state->cols > font->data->options.max_columns) return GTY_CAPACITY_EXCEEDED;
     for (uint32_t col = 0u; col < state->cols; ++col) {
@@ -1432,10 +1432,10 @@ gty_status gty_font_build_row(gty_font *font, const gty_render_state *state,
          * this boundary so ligatures cannot bridge the omitted cluster. */
         unsigned style = ((first->attrs & GTY_ATTR_BOLD) != 0u ? 1u : 0u) |
             ((first_metadata.attributes & GTY_TEXT_ITALIC) != 0u ? 2u : 0u);
-        gty_status face_status=gty_font_face_for_text(font,first_text,style,&face);
+        gty_status face_status=font_face_for_text(font,first_text,style,&face);
         if(face_status!=GTY_OK) return face_status;
         if (first_text.scalars[0] == GTY_IMAGE_PLACEHOLDER || face == NULL) { ++start; continue; }
-        const uint32_t foreground = gty_font_foreground(first);
+        const uint32_t foreground = font_foreground(first);
         const bool no_min_contrast = gty_nf_no_min_contrast(first_text.scalars[0]);
         const bool symbol_run = gty_symbol_cache_find(face->data->symbol_index,first_text.scalars[0]) != NULL;
         hb_glyph_info_t *info;
@@ -1457,12 +1457,12 @@ gty_status gty_font_build_row(gty_font *font, const gty_render_state *state,
             if (gty_grapheme_get_metadata(state->graphemes, &next->codepoint, &next_metadata) != GTY_OK) return GTY_INVALID_DATA;
             if(next_text.scalars[0]==GTY_IMAGE_PLACEHOLDER) break;
             gty_font *next_face;
-            face_status=gty_font_face_for_text(font,next_text,
+            face_status=font_face_for_text(font,next_text,
                 ((next->attrs & GTY_ATTR_BOLD)!=0u?1u:0u) | ((next_metadata.attributes & GTY_TEXT_ITALIC)!=0u?2u:0u),&next_face);
             if(face_status!=GTY_OK) return face_status;
             if (next_face != face ||
                 symbol_run || gty_symbol_cache_find(face->data->symbol_index,next_text.scalars[0]) != NULL ||
-                gty_font_foreground(next) != foreground ||
+                font_foreground(next) != foreground ||
                 next_metadata.attributes != first_metadata.attributes ||
                 (next->attrs & GTY_ATTR_STYLE_MASK) != (first->attrs & GTY_ATTR_STYLE_MASK) ||
                 (!gty_cell_is_continuation(next) &&
@@ -1482,11 +1482,11 @@ gty_status gty_font_build_row(gty_font *font, const gty_render_state *state,
             for (scalar = 0u; scalar < text.length; ++scalar) hb_buffer_add(face->buffer, text.scalars[scalar], col);
         }
         hb_buffer_guess_segment_properties(face->buffer);
-        shared_status=gty_font_data_status(face->data);
+        shared_status=font_data_status(face->data);
         if(shared_status!=GTY_OK)return shared_status;
         const char *shapers[]={"ot",NULL};
         bool shaped=hb_shape_full(face->data->font,face->buffer,features,3u,shapers)!=0;
-        shared_status=gty_font_data_status(face->data);
+        shared_status=font_data_status(face->data);
         if(shared_status!=GTY_OK) return shared_status;
         if (face->buffer_memory.failure != GTY_OK) return face->buffer_memory.failure;
         if (!hb_buffer_allocation_successful(face->buffer)) return GTY_OUT_OF_MEMORY;
@@ -1521,7 +1521,7 @@ gty_status gty_font_build_row(gty_font *font, const gty_render_state *state,
                 if (gty_grapheme_decode(state->graphemes, &gty_render_state_cell(state, row, cluster)->codepoint, &text) != GTY_OK)
                     return GTY_INVALID_DATA;
                 codepoint = text.scalars[0];
-                shared_status=gty_font_nominal(face,codepoint,&nominal);
+                shared_status=font_nominal(face,codepoint,&nominal);
                 if(shared_status!=GTY_OK) return shared_status;
                 const gty_symbol_glyphs *variants = gty_symbol_cache_find(face->data->symbol_index,codepoint);
                 bool line_end = cluster + 1u == state->cols;
@@ -1599,9 +1599,9 @@ void gty_font_destroy(gty_font *font) {
     for (size_t i = 0u; i < font->additional_count; ++i) gty_font_destroy(font->additional[i]);
     if (font->buffer != NULL) hb_buffer_destroy(font->buffer);
     if (font->buffer_memory.bytes != 0u) abort();
-    gty_font_data *data = font->data;
+    font_data *data = font->data;
     font->allocator.deallocate(font->allocator.context, font, sizeof(*font));
-    if (data == NULL || !gty_font_data_release(data)) return;
+    if (data == NULL || !font_data_release(data)) return;
     if (data->paints != NULL) data->allocator.deallocate(data->allocator.context, data->paints, data->paint_bytes);
     vec_alloc_destroy(data->symbol_cache);
     if (data->font != NULL) hb_font_destroy(data->font);

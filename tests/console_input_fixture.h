@@ -2,7 +2,7 @@
 #define CLEARTTY_CONSOLE_INPUT_FIXTURE_H
 
 /* Own test pseudoconsole only. This producer bypasses ClearTTY's input pipe,
- * formatter, GUI and queue, isolating the pinned console host's API conversion.
+ * formatter, GUI and queue, isolating the system console host's API conversion.
  * No retry or alternate input API after error. CP_UTF8 is selected only in
  * this child's own pseudoconsole; the parent console is not changed. */
 static bool console_input_prime(HANDLE input) {

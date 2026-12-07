@@ -1,7 +1,7 @@
 #include "hotkeys_win32.h"
 #include <stdbool.h>
 
-static bool gty_hotkey_valid(gty_win32_hotkey key) {
+static bool hotkey_valid(gty_win32_hotkey key) {
     if (key.key == 0u) return key.modifiers == 0u;
     if (key.key < VK_BACK || key.key > 0xfeu || key.key == VK_F12 ||
         key.key == VK_SHIFT || key.key == VK_CONTROL || key.key == VK_MENU ||
@@ -34,7 +34,7 @@ gty_status gty_win32_hotkeys_open(gty_win32_hotkeys *owner,
     gty_win32_hotkey plan[GTY_WIN32_HOTKEY_COUNT];
     for (unsigned i = 0u; i < GTY_WIN32_HOTKEY_COUNT; ++i) {
         plan[i] = keys[i];
-        if (!gty_hotkey_valid(plan[i])) return GTY_INVALID_DATA;
+        if (!hotkey_valid(plan[i])) return GTY_INVALID_DATA;
         if (plan[i].key == 0u) continue;
         for (unsigned j = 0u; j < i; ++j)
             if (plan[i].key == plan[j].key && plan[i].modifiers == plan[j].modifiers) return GTY_INVALID_DATA;

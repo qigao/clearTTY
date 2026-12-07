@@ -6,6 +6,8 @@
 #include <string.h>
 #include "allocation_fixture.h"
 #include "sync_output_fixture.h"
+#include "../src/platform/win32/termio_win32.c"
+#include "termio_output_fixture.h"
 
 typedef struct render_probe {
     size_t enter_count;
@@ -422,10 +424,15 @@ suite("persistent render worker reconfiguration") {
         check_equal(gty_render_thread_create_layout(gty_heap_allocator(), &layout,&backends[1],UINT32_C(0x000000ff),&candidate),GTY_INVALID_ARGUMENT); check_null(candidate); check_equal(probes[1].enter_count,(size_t)0u); check_equal(gty_render_thread_last_status(thread),GTY_OK);
     }
     it("wakes for Kitty frames without pipe output in single and composite layouts then becomes idle") {
-        uint64_t frame; size_t written;
+        uint64_t frame;
         check_equal(gty_termio_create_with_metrics(gty_heap_allocator(), 80u, 24u,
-            vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\" --kitty-animation"), 32u, 1u, 1u, &other), GTY_OK);
+            vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\""), 32u, 1u, 1u, &other), GTY_OK);
         check_true(wait_for_ready_copy(other));
+        check_equal(termio_fixture_feed_output(other,
+            "\x1b[?25l\x1b_Ga=T,i=7,q=2,C=1,c=1,r=1,f=24,s=1,v=1;/wAA\x1b\\"
+            "\x1b_Ga=f,i=7,q=2,z=120,f=24,s=1,v=1;AP8A\x1b\\"
+            "\x1b_Ga=f,i=7,q=2,z=120,f=24,s=1,v=1;AAD/\x1b\\"
+            "\x1b_Ga=a,i=7,r=1,z=120,s=1\x1b\\"), GTY_OK);
         check_equal(gty_render_thread_select_terminal(thread, other, 80u, 24u, &frame), GTY_OK);
         check_equal(gty_render_thread_wait_presented(thread, frame, 5000u), GTY_OK);
         for (unsigned composite = 0u; composite < 2u; ++composite) {
@@ -437,7 +444,7 @@ suite("persistent render worker reconfiguration") {
                 check_equal(gty_render_thread_wait_presented(thread, frame, 5000u), GTY_OK);
             }
             InterlockedExchange(&probes[0].image_colors, 0L);
-            check_equal(gty_termio_write(other, (const uint8_t *)"n", 1u, &written), GTY_OK);
+            check_equal(termio_fixture_feed_output(other, "\x1b_Ga=a,i=7,c=1,s=3,v=4\x1b\\"), GTY_OK);
             ULONGLONG deadline = GetTickCount64() + 5000u;
             while (InterlockedCompareExchange(&probes[0].image_colors, 0L, 0L) != 7L && GetTickCount64() < deadline)
                 Sleep(5u);
@@ -860,8 +867,7 @@ suite("native synchronized render publication") {
             .frame = {&probe,probe_begin,probe_submit,probe_present},
             .thread_enter = probe_enter,.thread_exit = probe_exit,.upload_cells = probe_upload,
             .upload_snapshot = probe_snapshot,.cell_width = 8u,.cell_height = 16u};
-        check_equal(gty_termio_create_with_metrics(gty_heap_allocator(),40u,8u,
-            vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\" --synchronized-output"),4u,8u,16u,&io),GTY_OK);
+        check_equal(sync_output_launch(&io),GTY_OK);
         check_equal(sync_output_wait_title(io,"sync-initial"),GTY_OK);
         check_equal(gty_render_thread_create(gty_heap_allocator(),io,&backend,UINT32_C(0x000000ff),&thread),GTY_OK);
         check_equal(gty_render_thread_wait_presented(thread,0u,3000u),GTY_OK);

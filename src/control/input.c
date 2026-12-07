@@ -3,7 +3,7 @@
 #include <core/fmt.h>
 #include <string.h>
 
-static cmeta_status gty_input_target(void *context, const gty_action_request *request,
+static cmeta_status input_target(void *context, const gty_action_request *request,
                                     gty_action_response *response) {
     gty_input *input = context;
     response->handled = true;
@@ -164,10 +164,10 @@ gty_status gty_input_init(gty_input *input, gty_input_host host,
     status = gty_keybind_table_init(&input->keys, keys, count);
     if (status != GTY_OK) return status;
     input->host = host;
-    return gty_action_chain_init(&input->actions, input, gty_input_target);
+    return gty_action_chain_init(&input->actions, input, input_target);
 }
 
-static gty_status gty_input_dispatch(gty_input *input,
+static gty_status input_dispatch(gty_input *input,
                                     const gty_action_request *request, bool *handled) {
     gty_action_response response = {false};
     gty_status status;
@@ -190,7 +190,7 @@ gty_status gty_input_action(gty_input *input, gty_action action, vstr text,
         if (input!=NULL && input->composing) return GTY_INVALID_STATE;
     }
     const gty_action_request request = {action, 0u, 0u, text};
-    return gty_input_dispatch(input, &request, handled);
+    return input_dispatch(input, &request, handled);
 }
 
 gty_status gty_input_key(gty_input *input, uint32_t key, uint32_t mods, bool *handled) {
@@ -215,12 +215,12 @@ gty_status gty_input_key(gty_input *input, uint32_t key, uint32_t mods, bool *ha
         *handled = false; return GTY_OK;
     }
     request = (gty_action_request){action, key, mods, {NULL, 0u}};
-    gty_status status = gty_input_dispatch(input, &request, handled);
+    gty_status status = input_dispatch(input, &request, handled);
     if (status == GTY_OK && secondary) input->prefix_pending = false;
     return status;
 }
 
-static size_t gty_input_encode(uint32_t value, char *bytes) {
+static size_t input_encode(uint32_t value, char *bytes) {
     if (value < 0x80u) { bytes[0] = (char)value; return 1u; }
     if (value < 0x800u) {
         bytes[0] = (char)(0xc0u | (value >> 6u));
@@ -275,9 +275,9 @@ bool gty_input_mouse(const gty_vt_input_modes *modes, const gty_mouse_event *eve
         memcpy(candidate.bytes, "\x1b[M", 3u);
         candidate.length = 3u;
         if (modes->mouse_utf8) {
-            candidate.length += gty_input_encode(code + 32u, candidate.bytes + candidate.length);
-            candidate.length += gty_input_encode(event->col + 33u, candidate.bytes + candidate.length);
-            candidate.length += gty_input_encode(event->row + 33u, candidate.bytes + candidate.length);
+            candidate.length += input_encode(code + 32u, candidate.bytes + candidate.length);
+            candidate.length += input_encode(event->col + 33u, candidate.bytes + candidate.length);
+            candidate.length += input_encode(event->row + 33u, candidate.bytes + candidate.length);
         } else {
             candidate.bytes[candidate.length++] = (char)(code + 32u);
             candidate.bytes[candidate.length++] = (char)(event->col + 33u);
@@ -299,7 +299,7 @@ gty_status gty_input_utf16(gty_input *input, uint16_t unit) {
     if (input->actions.invoking) return GTY_INVALID_STATE;
     if (input->high_surrogate != 0u) {
         if (unit >= 0xdc00u && unit <= 0xdfffu) {
-            length = gty_input_encode(0x10000u +
+            length = input_encode(0x10000u +
                 (((uint32_t)input->high_surrogate - 0xd800u) << 10u) + unit - 0xdc00u, bytes);
             goto dispatch;
         }
@@ -309,7 +309,7 @@ gty_status gty_input_utf16(gty_input *input, uint16_t unit) {
     if (unit >= 0xd800u && unit <= 0xdbffu) pending = unit;
     else {
         if (unit >= 0xdc00u && unit <= 0xdfffu) return GTY_INVALID_DATA;
-        length += gty_input_encode(unit, bytes + length);
+        length += input_encode(unit, bytes + length);
     }
 dispatch:
     status = length == 0u ? GTY_OK : gty_input_action(input, GTY_ACTION_TEXT,
@@ -423,7 +423,7 @@ bool gty_input_keypad(uint32_t key, uint32_t scan, bool extended,
     return true;
 }
 
-static gty_status gty_input_convert16(const uint16_t *units, size_t count, bool paste,
+static gty_status input_convert16(const uint16_t *units, size_t count, bool paste,
                                      char *destination, size_t *out_length) {
     size_t index, length = 0u;
     bool previous_cr = false;
@@ -441,7 +441,7 @@ static gty_status gty_input_convert16(const uint16_t *units, size_t count, bool 
             scalar = '\r';
             previous_cr = false;
         } else previous_cr = scalar == '\r';
-        encoded = gty_input_encode(scalar, bytes);
+        encoded = input_encode(scalar, bytes);
         if (length > GTY_INPUT_MAX_TEXT_BYTES - encoded) return GTY_CAPACITY_EXCEEDED;
         if (destination != NULL) memcpy(destination + length, bytes, encoded);
         length += encoded;
@@ -458,17 +458,17 @@ gty_status gty_input_text16(stl_allocator allocator,const uint16_t *units, size_
     if (!gty_owned_bytes_empty(out_text)) return GTY_INVALID_STATE;
     if (count != 0u && units == NULL) return GTY_INVALID_ARGUMENT;
     if (count > GTY_INPUT_MAX_TEXT_BYTES) return GTY_CAPACITY_EXCEEDED;
-    status = gty_input_convert16(units, count, paste, NULL, &length);
+    status = input_convert16(units, count, paste, NULL, &length);
     if (status != GTY_OK) return status;
     status=gty_owned_bytes_allocate(allocator,length,GTY_INPUT_MAX_TEXT_BYTES,&text);
     if (status!=GTY_OK) return status;
-    status = gty_input_convert16(units, count, paste, (char *)text.bytes.data, &length);
+    status = input_convert16(units, count, paste, (char *)text.bytes.data, &length);
     if (status != GTY_OK) { gty_owned_bytes_destroy(&text); return status; }
     *out_text = text;
     return GTY_OK;
 }
 
-static vstr gty_key_trim(vstr value) {
+static vstr key_trim(vstr value) {
     while (value.len && (value.data[0] == ' ' || value.data[0] == '\t' || value.data[0] == '\r')) {
         ++value.data; --value.len;
     }
@@ -477,12 +477,12 @@ static vstr gty_key_trim(vstr value) {
     return value;
 }
 
-static bool gty_key_equal(vstr value, const char *literal) {
+static bool key_equal(vstr value, const char *literal) {
     size_t length = strlen(literal);
     return value.len == length && memcmp(value.data, literal, length) == 0;
 }
 
-static uint32_t gty_key_code(vstr name) {
+static uint32_t key_code(vstr name) {
     static const struct { const char *name; uint32_t code; } names[] = {
         {"Insert", 0x2du}, {"Delete", 0x2eu}, {"Home", 0x24u}, {"End", 0x23u},
         {"Up", 0x26u}, {"Down", 0x28u}, {"Left", 0x25u}, {"Right", 0x27u},
@@ -504,7 +504,7 @@ static uint32_t gty_key_code(vstr name) {
         if (number >= 1u && number <= 12u && name.data[1] != '0') return 0x6fu + number;
     }
     for (index = 0u; index < sizeof(names) / sizeof(names[0]); ++index)
-        if (gty_key_equal(name, names[index].name)) return names[index].code;
+        if (key_equal(name, names[index].name)) return names[index].code;
     return 0u;
 }
 
@@ -514,13 +514,13 @@ gty_status gty_input_parse_chord(vstr source, gty_key_chord *out) {
     while (part < source.len) {
         size_t end = part; uint32_t mod = 0u;
         while (end < source.len && source.data[end] != '+') ++end;
-        vstr token = gty_key_trim(vstr_from_buf(source.data+part,end-part));
-        if (end == source.len) { candidate.key = gty_key_code(token); break; }
-        if (gty_key_equal(token,"Ctrl")) mod = GTY_MOD_CONTROL;
-        else if (gty_key_equal(token,"Shift")) mod = GTY_MOD_SHIFT;
-        else if (gty_key_equal(token,"Alt")) mod = GTY_MOD_ALT;
-        else if (gty_key_equal(token,"Super")) mod = GTY_MOD_SUPER;
-        else if (gty_key_equal(token,"Prefix")) mod = GTY_MOD_PREFIX;
+        vstr token = key_trim(vstr_from_buf(source.data+part,end-part));
+        if (end == source.len) { candidate.key = key_code(token); break; }
+        if (key_equal(token,"Ctrl")) mod = GTY_MOD_CONTROL;
+        else if (key_equal(token,"Shift")) mod = GTY_MOD_SHIFT;
+        else if (key_equal(token,"Alt")) mod = GTY_MOD_ALT;
+        else if (key_equal(token,"Super")) mod = GTY_MOD_SUPER;
+        else if (key_equal(token,"Prefix")) mod = GTY_MOD_PREFIX;
         if (mod == 0u || (candidate.mods & mod) != 0u) return GTY_INVALID_DATA;
         candidate.mods |= mod; part = end+1u;
     }
@@ -541,57 +541,57 @@ gty_status gty_input_parse_keys(vstr source, gty_keybind_table *out_table) {
         vstr line, chord, action;
         gty_keybind entry = {0};
         while (offset < source.len && source.data[offset] != '\n') ++offset;
-        line = gty_key_trim(vstr_from_buf(source.data + start, offset - start));
+        line = key_trim(vstr_from_buf(source.data + start, offset - start));
         if (offset < source.len) ++offset;
         if (line.len == 0u || line.data[0] == '#') continue;
         if (count == GTY_KEYBIND_MAX_ENTRIES) return GTY_CAPACITY_EXCEEDED;
         while (equal < line.len && line.data[equal] != '=') ++equal;
         if (equal == line.len) return GTY_INVALID_DATA;
-        chord = gty_key_trim(vstr_from_buf(line.data, equal));
-        action = gty_key_trim(vstr_from_buf(line.data + equal + 1u, line.len - equal - 1u));
-        if (gty_key_equal(action, "copy")) entry.action = GTY_ACTION_COPY;
-        else if (gty_key_equal(action, "paste")) entry.action = GTY_ACTION_PASTE;
-        else if (gty_key_equal(action, "reload_config")) entry.action = GTY_ACTION_RELOAD_CONFIG;
-        else if (gty_key_equal(action, "search")) entry.action = GTY_ACTION_SEARCH;
-        else if (gty_key_equal(action, "command_palette")) entry.action = GTY_ACTION_COMMAND_PALETTE;
-        else if (gty_key_equal(action, "new_tab")) entry.action = GTY_ACTION_NEW_TAB;
-        else if (gty_key_equal(action, "close_tab")) entry.action = GTY_ACTION_CLOSE_TAB;
-        else if (gty_key_equal(action, "next_tab")) entry.action = GTY_ACTION_NEXT_TAB;
-        else if (gty_key_equal(action, "previous_tab")) entry.action = GTY_ACTION_PREVIOUS_TAB;
-        else if (gty_key_equal(action, "split_horizontal")) entry.action = GTY_ACTION_SPLIT_HORIZONTAL;
-        else if (gty_key_equal(action, "split_vertical")) entry.action = GTY_ACTION_SPLIT_VERTICAL;
-        else if (gty_key_equal(action, "close_pane")) entry.action = GTY_ACTION_CLOSE_PANE;
-        else if (gty_key_equal(action, "next_pane")) entry.action = GTY_ACTION_NEXT_PANE;
-        else if (gty_key_equal(action, "previous_pane")) entry.action = GTY_ACTION_PREVIOUS_PANE;
-        else if (gty_key_equal(action, "focus_pane_left")) entry.action = GTY_ACTION_FOCUS_PANE_LEFT;
-        else if (gty_key_equal(action, "focus_pane_right")) entry.action = GTY_ACTION_FOCUS_PANE_RIGHT;
-        else if (gty_key_equal(action, "focus_pane_up")) entry.action = GTY_ACTION_FOCUS_PANE_UP;
-        else if (gty_key_equal(action, "focus_pane_down")) entry.action = GTY_ACTION_FOCUS_PANE_DOWN;
-        else if (gty_key_equal(action, "previous_prompt")) entry.action = GTY_ACTION_PREVIOUS_PROMPT;
-        else if (gty_key_equal(action, "next_prompt")) entry.action = GTY_ACTION_NEXT_PROMPT;
-        else if (gty_key_equal(action, "select_previous_output")) entry.action = GTY_ACTION_SELECT_PREVIOUS_OUTPUT;
-        else if (gty_key_equal(action, "select_next_output")) entry.action = GTY_ACTION_SELECT_NEXT_OUTPUT;
-        else if (gty_key_equal(action, "toggle_vi")) entry.action = GTY_ACTION_TOGGLE_VI;
-        else if (gty_key_equal(action, "prefix")) entry.action = GTY_ACTION_KEY_PREFIX;
-        else if (gty_key_equal(action, "send_prefix")) entry.action = GTY_ACTION_SEND_PREFIX;
-        else if (gty_key_equal(action, "resize_pane_left")) entry.action = GTY_ACTION_RESIZE_PANE_LEFT;
-        else if (gty_key_equal(action, "resize_pane_right")) entry.action = GTY_ACTION_RESIZE_PANE_RIGHT;
-        else if (gty_key_equal(action, "resize_pane_up")) entry.action = GTY_ACTION_RESIZE_PANE_UP;
-        else if (gty_key_equal(action, "resize_pane_down")) entry.action = GTY_ACTION_RESIZE_PANE_DOWN;
-        else if (gty_key_equal(action, "equalize_panes")) entry.action = GTY_ACTION_EQUALIZE_PANES;
-        else if (gty_key_equal(action, "links")) entry.action = GTY_ACTION_LINKS;
-        else if (gty_key_equal(action, "toggle_pane_zoom")) entry.action = GTY_ACTION_TOGGLE_PANE_ZOOM;
-        else if (gty_key_equal(action, "move_tab_left")) entry.action = GTY_ACTION_MOVE_TAB_LEFT;
-        else if (gty_key_equal(action, "move_tab_right")) entry.action = GTY_ACTION_MOVE_TAB_RIGHT;
-        else if (gty_key_equal(action, "rename_tab")) entry.action = GTY_ACTION_RENAME_TAB;
-        else if (gty_key_equal(action, "detach_tab")) entry.action = GTY_ACTION_DETACH_TAB;
-        else if (gty_key_equal(action, "detach_pane")) entry.action = GTY_ACTION_DETACH_PANE;
-        else if (gty_key_equal(action, "new_tab_profile")) entry.action = GTY_ACTION_NEW_TAB_PROFILE;
-        else if (gty_key_equal(action, "save_session")) entry.action = GTY_ACTION_SAVE_SESSION;
-        else if (gty_key_equal(action, "save_session_as")) entry.action = GTY_ACTION_SAVE_SESSION_AS;
-        else if (gty_key_equal(action, "none")) entry.action = GTY_ACTION_NONE;
-        else if (gty_key_equal(action, "scroll_line_up")) entry.action = GTY_ACTION_SCROLL_LINE_UP;
-        else if (gty_key_equal(action, "scroll_line_down")) entry.action = GTY_ACTION_SCROLL_LINE_DOWN;
+        chord = key_trim(vstr_from_buf(line.data, equal));
+        action = key_trim(vstr_from_buf(line.data + equal + 1u, line.len - equal - 1u));
+        if (key_equal(action, "copy")) entry.action = GTY_ACTION_COPY;
+        else if (key_equal(action, "paste")) entry.action = GTY_ACTION_PASTE;
+        else if (key_equal(action, "reload_config")) entry.action = GTY_ACTION_RELOAD_CONFIG;
+        else if (key_equal(action, "search")) entry.action = GTY_ACTION_SEARCH;
+        else if (key_equal(action, "command_palette")) entry.action = GTY_ACTION_COMMAND_PALETTE;
+        else if (key_equal(action, "new_tab")) entry.action = GTY_ACTION_NEW_TAB;
+        else if (key_equal(action, "close_tab")) entry.action = GTY_ACTION_CLOSE_TAB;
+        else if (key_equal(action, "next_tab")) entry.action = GTY_ACTION_NEXT_TAB;
+        else if (key_equal(action, "previous_tab")) entry.action = GTY_ACTION_PREVIOUS_TAB;
+        else if (key_equal(action, "split_horizontal")) entry.action = GTY_ACTION_SPLIT_HORIZONTAL;
+        else if (key_equal(action, "split_vertical")) entry.action = GTY_ACTION_SPLIT_VERTICAL;
+        else if (key_equal(action, "close_pane")) entry.action = GTY_ACTION_CLOSE_PANE;
+        else if (key_equal(action, "next_pane")) entry.action = GTY_ACTION_NEXT_PANE;
+        else if (key_equal(action, "previous_pane")) entry.action = GTY_ACTION_PREVIOUS_PANE;
+        else if (key_equal(action, "focus_pane_left")) entry.action = GTY_ACTION_FOCUS_PANE_LEFT;
+        else if (key_equal(action, "focus_pane_right")) entry.action = GTY_ACTION_FOCUS_PANE_RIGHT;
+        else if (key_equal(action, "focus_pane_up")) entry.action = GTY_ACTION_FOCUS_PANE_UP;
+        else if (key_equal(action, "focus_pane_down")) entry.action = GTY_ACTION_FOCUS_PANE_DOWN;
+        else if (key_equal(action, "previous_prompt")) entry.action = GTY_ACTION_PREVIOUS_PROMPT;
+        else if (key_equal(action, "next_prompt")) entry.action = GTY_ACTION_NEXT_PROMPT;
+        else if (key_equal(action, "select_previous_output")) entry.action = GTY_ACTION_SELECT_PREVIOUS_OUTPUT;
+        else if (key_equal(action, "select_next_output")) entry.action = GTY_ACTION_SELECT_NEXT_OUTPUT;
+        else if (key_equal(action, "toggle_vi")) entry.action = GTY_ACTION_TOGGLE_VI;
+        else if (key_equal(action, "prefix")) entry.action = GTY_ACTION_KEY_PREFIX;
+        else if (key_equal(action, "send_prefix")) entry.action = GTY_ACTION_SEND_PREFIX;
+        else if (key_equal(action, "resize_pane_left")) entry.action = GTY_ACTION_RESIZE_PANE_LEFT;
+        else if (key_equal(action, "resize_pane_right")) entry.action = GTY_ACTION_RESIZE_PANE_RIGHT;
+        else if (key_equal(action, "resize_pane_up")) entry.action = GTY_ACTION_RESIZE_PANE_UP;
+        else if (key_equal(action, "resize_pane_down")) entry.action = GTY_ACTION_RESIZE_PANE_DOWN;
+        else if (key_equal(action, "equalize_panes")) entry.action = GTY_ACTION_EQUALIZE_PANES;
+        else if (key_equal(action, "links")) entry.action = GTY_ACTION_LINKS;
+        else if (key_equal(action, "toggle_pane_zoom")) entry.action = GTY_ACTION_TOGGLE_PANE_ZOOM;
+        else if (key_equal(action, "move_tab_left")) entry.action = GTY_ACTION_MOVE_TAB_LEFT;
+        else if (key_equal(action, "move_tab_right")) entry.action = GTY_ACTION_MOVE_TAB_RIGHT;
+        else if (key_equal(action, "rename_tab")) entry.action = GTY_ACTION_RENAME_TAB;
+        else if (key_equal(action, "detach_tab")) entry.action = GTY_ACTION_DETACH_TAB;
+        else if (key_equal(action, "detach_pane")) entry.action = GTY_ACTION_DETACH_PANE;
+        else if (key_equal(action, "new_tab_profile")) entry.action = GTY_ACTION_NEW_TAB_PROFILE;
+        else if (key_equal(action, "save_session")) entry.action = GTY_ACTION_SAVE_SESSION;
+        else if (key_equal(action, "save_session_as")) entry.action = GTY_ACTION_SAVE_SESSION_AS;
+        else if (key_equal(action, "none")) entry.action = GTY_ACTION_NONE;
+        else if (key_equal(action, "scroll_line_up")) entry.action = GTY_ACTION_SCROLL_LINE_UP;
+        else if (key_equal(action, "scroll_line_down")) entry.action = GTY_ACTION_SCROLL_LINE_DOWN;
         else return GTY_INVALID_DATA;
         gty_key_chord parsed;
         status = gty_input_parse_chord(chord,&parsed); if (status != GTY_OK) return status;

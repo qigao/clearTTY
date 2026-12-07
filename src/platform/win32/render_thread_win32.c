@@ -41,7 +41,7 @@ struct gty_render_thread {
     volatile LONG64 rows_rebuilt;
 };
 
-static void gty_render_thread_release_handle(HANDLE handle) {
+static void render_thread_release_handle(HANDLE handle) {
     if (!CloseHandle(handle)) abort();
 }
 
@@ -50,11 +50,11 @@ static void gty_render_thread_fail(gty_render_thread *thread,
     InterlockedCompareExchange(&thread->status, (LONG)status, (LONG)GTY_OK);
 }
 
-static bool gty_render_native_running(void *self) {
+static bool render_native_running(void *self) {
     gty_render_thread *thread = self;
     return InterlockedCompareExchange(&thread->lifecycle, 0, 0) == GTY_RENDER_WORKER_RUNNING;
 }
-static bool gty_render_native_take(void *self, gty_render_worker_change *out) {
+static bool render_native_take(void *self, gty_render_worker_change *out) {
     gty_render_thread *thread = self;
     if (InterlockedCompareExchange(&thread->reconfigure_pending,
         GTY_RECONFIG_TAKEN, GTY_RECONFIG_PENDING) != GTY_RECONFIG_PENDING) return false;
@@ -62,31 +62,31 @@ static bool gty_render_native_take(void *self, gty_render_worker_change *out) {
     out->after_frame = (uint64_t)InterlockedCompareExchange64(&thread->frames_presented, 0, 0);
     return true;
 }
-static gty_status gty_render_native_ack(void *self, gty_status status, uint64_t after_frame) {
+static gty_status render_native_ack(void *self, gty_status status, uint64_t after_frame) {
     gty_render_thread *thread = self;
     InterlockedExchange64(&thread->reconfigure_after_frame, (LONG64)after_frame);
     InterlockedExchange(&thread->reconfigure_status, (LONG)status);
     InterlockedExchange(&thread->reconfigure_pending, GTY_RECONFIG_IDLE);
     return SetEvent(thread->ready_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
-static void gty_render_native_redraw(void *self) {
+static void render_native_redraw(void *self) {
     gty_render_thread *thread = self; InterlockedExchange(&thread->force_redraw, 1);
 }
-static bool gty_render_native_take_redraw(void *self) {
+static bool render_native_take_redraw(void *self) {
     gty_render_thread *thread = self; return InterlockedExchange(&thread->force_redraw, 0) != 0;
 }
-static gty_status gty_render_native_presented(void *self, const gty_render_frame_result *frame) {
+static gty_status render_native_presented(void *self, const gty_render_frame_result *frame) {
     gty_render_thread *thread = self;
     (void)InterlockedIncrement64(&thread->frames_presented);
     (void)InterlockedAdd64(&thread->rows_rebuilt, (LONG64)frame->rows_rebuilt);
     return SetEvent(thread->presented_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
-static gty_status gty_render_native_ready(void *self, gty_status status) {
+static gty_status render_native_ready(void *self, gty_status status) {
     gty_render_thread *thread = self;
     InterlockedExchange(&thread->enter_status, (LONG)status);
     return SetEvent(thread->ready_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
-static gty_status gty_render_native_damage_wait(void *self, uint32_t wait_ms) {
+static gty_status render_native_damage_wait(void *self, uint32_t wait_ms) {
     gty_render_thread *thread = self;
     gty_status status;
     if (thread->scene.layout.count != 0u) {
@@ -98,10 +98,10 @@ static gty_status gty_render_native_damage_wait(void *self, uint32_t wait_ms) {
     if (status == GTY_OK) (void)InterlockedIncrement64(&thread->wake_count);
     return status;
 }
-static void gty_render_native_fail(void *self, gty_status status) {
+static void render_native_fail(void *self, gty_status status) {
     gty_render_thread_fail(self, status);
 }
-static void gty_render_native_finish(void *self, gty_status startup_status, gty_status pending_status) {
+static void render_native_finish(void *self, gty_status startup_status, gty_status pending_status) {
     gty_render_thread *thread = self;
     /* End admission before retiring the slot. STOPPED means backend leave is
      * complete; only joining the handle proves final publication/termination.
@@ -115,11 +115,11 @@ static void gty_render_native_finish(void *self, gty_status startup_status, gty_
      * retry of a failed ready/ACK/frame event publication is needed. */
 }
 CMETA_IMPLEMENTS(gty_render_worker_backend, gty_render_native_worker, 0u,
-    .running = gty_render_native_running, .take = gty_render_native_take,
-    .ack = gty_render_native_ack, .redraw = gty_render_native_redraw,
-    .take_redraw = gty_render_native_take_redraw, .presented = gty_render_native_presented,
-    .ready = gty_render_native_ready, .wait = gty_render_native_damage_wait,
-    .fail = gty_render_native_fail, .finish = gty_render_native_finish);
+    .running = render_native_running, .take = render_native_take,
+    .ack = render_native_ack, .redraw = render_native_redraw,
+    .take_redraw = render_native_take_redraw, .presented = render_native_presented,
+    .ready = render_native_ready, .wait = render_native_damage_wait,
+    .fail = render_native_fail, .finish = render_native_finish);
 
 static DWORD WINAPI gty_render_thread_main(void *context) {
     gty_render_thread *thread = context;
@@ -141,7 +141,7 @@ static gty_status gty_render_native_wait_startup(gty_render_thread *thread) {
     return (gty_status)InterlockedCompareExchange(&thread->enter_status, 0, 0);
 }
 
-static gty_status gty_render_thread_create_impl(stl_allocator allocator, gty_termio *termio,const gty_render_layout *layout,
+static gty_status render_thread_create_impl(stl_allocator allocator, gty_termio *termio,const gty_render_layout *layout,
                                     const gty_render_thread_backend *backend,
                                     uint32_t clear_rgba,
                                     gty_render_thread **out_thread) {
@@ -201,8 +201,8 @@ cleanup_running:
     if (gty_render_thread_stop(thread) != GTY_OK) abort();
 cleanup:
     if (thread->presented_event != NULL)
-        gty_render_thread_release_handle(thread->presented_event);
-    if (thread->ready_event != NULL) gty_render_thread_release_handle(thread->ready_event);
+        render_thread_release_handle(thread->presented_event);
+    if (thread->ready_event != NULL) render_thread_release_handle(thread->ready_event);
     gty_render_pipeline_destroy(&thread->pipeline);
     gty_render_scene_destroy(&thread->scene);
     allocator.deallocate(allocator.context, thread, sizeof(*thread));
@@ -210,17 +210,17 @@ cleanup:
 }
 
 gty_status gty_render_thread_create(stl_allocator allocator, gty_termio *termio,const gty_render_thread_backend *backend,uint32_t clear_rgba,gty_render_thread **out_thread) {
-    return gty_render_thread_create_impl(allocator,termio,NULL,backend,clear_rgba,out_thread);
+    return render_thread_create_impl(allocator,termio,NULL,backend,clear_rgba,out_thread);
 }
 gty_status gty_render_thread_create_layout(stl_allocator allocator, const gty_render_layout *layout,const gty_render_thread_backend *backend,uint32_t clear_rgba,gty_render_thread **out_thread) {
     if (!out_thread) return GTY_INVALID_ARGUMENT;
     *out_thread = NULL; gty_status status = gty_render_layout_validate(layout); if (status != GTY_OK) return status;
-    return gty_render_thread_create_impl(allocator,layout->panes[layout->focused].termio,layout,backend,clear_rgba,out_thread);
+    return render_thread_create_impl(allocator,layout->panes[layout->focused].termio,layout,backend,clear_rgba,out_thread);
 }
 
-static gty_status gty_render_thread_stop_impl(gty_render_thread *thread, gty_termio *candidate);
+static gty_status render_thread_stop_impl(gty_render_thread *thread, gty_termio *candidate);
 
-static gty_status gty_render_native_publish(void *self, const gty_render_change *change) {
+static gty_status render_native_publish(void *self, const gty_render_change *change) {
     gty_render_thread *thread = self;
     if (InterlockedCompareExchange(&thread->lifecycle, 0, 0) != GTY_RENDER_WORKER_RUNNING ||
         InterlockedCompareExchange(&thread->reconfigure_pending, 0, 0) != GTY_RECONFIG_IDLE)
@@ -235,7 +235,7 @@ static gty_status gty_render_native_wake(void *self) {
     gty_render_thread *thread = self;
     return gty_termio_wake(thread->requests.source);
 }
-static bool gty_render_native_cancel(void *self) {
+static bool render_native_cancel(void *self) {
     gty_render_thread *thread = self;
     return InterlockedCompareExchange(&thread->reconfigure_pending,
         GTY_RECONFIG_IDLE, GTY_RECONFIG_PENDING) == GTY_RECONFIG_PENDING;
@@ -253,21 +253,21 @@ static gty_status gty_render_native_wait(void *self, gty_render_ack *out) {
     out->after_frame = (uint64_t)InterlockedCompareExchange64(&thread->reconfigure_after_frame, 0, 0);
     return GTY_OK;
 }
-static void gty_render_native_quiesce(void *self, const gty_render_change *change) {
+static void render_native_quiesce(void *self, const gty_render_change *change) {
     gty_render_thread *thread = self;
     gty_termio *candidate = change->kind == GTY_RENDER_CHANGE_SOURCE ? change->source :
         change->kind == GTY_RENDER_CHANGE_LAYOUT || change->kind == GTY_RENDER_CHANGE_LAYOUT_RESOURCES ?
         change->layout.panes[change->layout.focused].termio : NULL;
     /* A lost ACK may follow a committed source switch. Fence before waking both
      * possible wait targets; returning while either is borrowed is unsafe. */
-    if (gty_render_thread_stop_impl(thread, candidate) != GTY_OK) abort();
+    if (render_thread_stop_impl(thread, candidate) != GTY_OK) abort();
 }
 CMETA_IMPLEMENTS(gty_render_request_backend, gty_render_native_request, 0u,
-    .publish = gty_render_native_publish, .wake = gty_render_native_wake,
-    .cancel = gty_render_native_cancel, .wait = gty_render_native_wait,
-    .quiesce = gty_render_native_quiesce);
+    .publish = render_native_publish, .wake = gty_render_native_wake,
+    .cancel = render_native_cancel, .wait = gty_render_native_wait,
+    .quiesce = render_native_quiesce);
 
-static gty_status gty_render_thread_change(gty_render_thread *thread,
+static gty_status render_thread_change(gty_render_thread *thread,
                                         uint16_t cols, uint16_t rows,
                                         const gty_render_thread_backend *backend,
                                         gty_termio *termio,
@@ -300,24 +300,24 @@ gty_status gty_render_thread_reconfigure(gty_render_thread *thread,
                                         const gty_render_thread_backend *backend,
                                         uint64_t *out_after_frame) {
     if (backend == NULL) return GTY_INVALID_ARGUMENT;
-    return gty_render_thread_change(thread, cols, rows, backend, NULL, NULL, false, NULL, out_after_frame);
+    return render_thread_change(thread, cols, rows, backend, NULL, NULL, false, NULL, out_after_frame);
 }
 
 gty_status gty_render_thread_resize(gty_render_thread *thread, uint16_t cols, uint16_t rows,
                                    uint64_t *out_after_frame) {
-    return gty_render_thread_change(thread, cols, rows, NULL, NULL, NULL, false, NULL, out_after_frame);
+    return render_thread_change(thread, cols, rows, NULL, NULL, NULL, false, NULL, out_after_frame);
 }
 
 gty_status gty_render_thread_select_terminal(gty_render_thread *thread, gty_termio *termio,
                                             uint16_t cols, uint16_t rows, uint64_t *out_after_frame) {
     if (thread == NULL || termio == NULL || (!thread->requests.layout && termio == thread->requests.source)) return GTY_INVALID_ARGUMENT;
-    return gty_render_thread_change(thread, cols, rows, NULL, termio, NULL, false, NULL, out_after_frame);
+    return render_thread_change(thread, cols, rows, NULL, termio, NULL, false, NULL, out_after_frame);
 }
 
 gty_status gty_render_thread_set_layout(gty_render_thread *thread, const gty_render_layout *layout,
                                        const gty_render_thread_backend *candidate, uint64_t *out_after_frame) {
     gty_status status = gty_render_layout_validate(layout); if (status != GTY_OK) return status;
-    return gty_render_thread_change(thread, (uint16_t)layout->cols, (uint16_t)layout->rows,
+    return render_thread_change(thread, (uint16_t)layout->cols, (uint16_t)layout->rows,
         candidate, NULL, layout, candidate != NULL, NULL, out_after_frame);
 }
 
@@ -325,7 +325,7 @@ gty_status gty_render_thread_set_layout_theme(gty_render_thread *thread, const g
     const gty_render_thread_backend *candidate, const gty_render_theme *theme, uint64_t *out_after_frame) {
     if (candidate == NULL || theme == NULL || theme->count == 0u) return GTY_INVALID_ARGUMENT;
     gty_status status = gty_render_layout_validate(layout); if (status != GTY_OK) return status;
-    return gty_render_thread_change(thread,(uint16_t)layout->cols,(uint16_t)layout->rows,
+    return render_thread_change(thread,(uint16_t)layout->cols,(uint16_t)layout->rows,
         candidate,NULL,layout,true,theme,out_after_frame);
 }
 
@@ -333,20 +333,20 @@ gty_status gty_render_thread_update(gty_render_thread *thread, uint16_t cols, ui
                                    const gty_render_thread_backend *candidate,
                                    uint64_t *out_after_frame) {
     if (candidate == NULL) return GTY_INVALID_ARGUMENT;
-    return gty_render_thread_change(thread, cols, rows, candidate, NULL, NULL, true, NULL, out_after_frame);
+    return render_thread_change(thread, cols, rows, candidate, NULL, NULL, true, NULL, out_after_frame);
 }
 
-static gty_status gty_render_native_observe(void *self, gty_render_observation *out) {
+static gty_status render_native_observe(void *self, gty_render_observation *out) {
     gty_render_thread *thread = self;
     out->frames = (uint64_t)InterlockedCompareExchange64(&thread->frames_presented, 0, 0);
     out->failure = (gty_status)InterlockedCompareExchange(&thread->status, 0, 0);
     out->phase = (gty_render_worker_phase)InterlockedCompareExchange(&thread->lifecycle, 0, 0);
     return GTY_OK;
 }
-static gty_status gty_render_native_clock(void *self, uint64_t *out_ms) {
+static gty_status render_native_clock(void *self, uint64_t *out_ms) {
     (void)self; *out_ms = GetTickCount64(); return GTY_OK;
 }
-static gty_status gty_render_native_barrier_wait(void *self, uint32_t timeout_ms) {
+static gty_status render_native_barrier_wait(void *self, uint32_t timeout_ms) {
     gty_render_thread *thread = self;
     HANDLE waits[2] = {thread->presented_event, thread->thread};
     DWORD result = WaitForMultipleObjects(2u, waits, FALSE, timeout_ms);
@@ -354,10 +354,10 @@ static gty_status gty_render_native_barrier_wait(void *self, uint32_t timeout_ms
     return result == WAIT_TIMEOUT ? GTY_TIMEOUT : GTY_DEPENDENCY_ERROR;
 }
 CMETA_IMPLEMENTS(gty_render_barrier_backend, gty_render_native_barrier, 0u,
-    .observe = gty_render_native_observe, .clock = gty_render_native_clock,
-    .wait = gty_render_native_barrier_wait);
+    .observe = render_native_observe, .clock = render_native_clock,
+    .wait = render_native_barrier_wait);
 CMETA_IMPLEMENTS(gty_render_redraw_backend, gty_render_native_redraw_request, 0u,
-    .observe = gty_render_native_observe, .publish = gty_render_native_redraw,
+    .observe = render_native_observe, .publish = render_native_redraw,
     .wake = gty_render_native_wake);
 
 gty_status gty_render_thread_request_frame(gty_render_thread *thread,
@@ -390,48 +390,48 @@ gty_status gty_render_thread_get_stats(gty_render_thread *thread,
     return GTY_OK;
 }
 
-typedef struct gty_render_native_stop_context {
+typedef struct render_native_stop_context {
     gty_render_thread *thread;
     gty_termio *candidate;
-} gty_render_native_stop_context;
-static gty_status gty_render_native_stop_fence(void *self, gty_render_worker_phase *previous) {
-    gty_render_native_stop_context *context = self;
+} render_native_stop_context;
+static gty_status render_native_stop_fence(void *self, gty_render_worker_phase *previous) {
+    render_native_stop_context *context = self;
     *previous = (gty_render_worker_phase)InterlockedCompareExchange(&context->thread->lifecycle,
         GTY_RENDER_WORKER_STOPPING, GTY_RENDER_WORKER_RUNNING);
     return GTY_OK;
 }
-static gty_status gty_render_native_stop_wake(void *self) {
-    gty_render_native_stop_context *context = self;
+static gty_status render_native_stop_wake(void *self) {
+    render_native_stop_context *context = self;
     gty_status status = gty_termio_wake(context->thread->requests.source);
     if (status != GTY_OK) return status;
     if (context->candidate != NULL && context->candidate != context->thread->requests.source)
         return gty_termio_wake(context->candidate);
     return GTY_OK;
 }
-static gty_status gty_render_native_stop_join(void *self) {
-    gty_render_native_stop_context *context = self;
+static gty_status render_native_stop_join(void *self) {
+    render_native_stop_context *context = self;
     if (context->thread->thread == NULL) return GTY_OK; /* Successfully retired handle. */
     return WaitForSingleObject(context->thread->thread, INFINITE) == WAIT_OBJECT_0 ?
         GTY_OK : GTY_DEPENDENCY_ERROR;
 }
-static void gty_render_native_stop_retire(void *self) {
-    gty_render_native_stop_context *context = self;
+static void render_native_stop_retire(void *self) {
+    render_native_stop_context *context = self;
     if (context->thread->thread != NULL) {
-        gty_render_thread_release_handle(context->thread->thread);
+        render_thread_release_handle(context->thread->thread);
         context->thread->thread = NULL;
     }
 }
 CMETA_IMPLEMENTS(gty_render_stop_backend, gty_render_native_stop, 0u,
-    .fence = gty_render_native_stop_fence, .wake = gty_render_native_stop_wake,
-    .join = gty_render_native_stop_join, .retire = gty_render_native_stop_retire);
-static gty_status gty_render_thread_stop_impl(gty_render_thread *thread, gty_termio *candidate) {
+    .fence = render_native_stop_fence, .wake = render_native_stop_wake,
+    .join = render_native_stop_join, .retire = render_native_stop_retire);
+static gty_status render_thread_stop_impl(gty_render_thread *thread, gty_termio *candidate) {
     if (thread == NULL) return GTY_INVALID_ARGUMENT;
-    gty_render_native_stop_context context = {thread, candidate};
+    render_native_stop_context context = {thread, candidate};
     return gty_render_worker_stop(gty_render_native_stop_as_gty_render_stop_backend(&context));
 }
 
 gty_status gty_render_thread_stop(gty_render_thread *thread) {
-    return gty_render_thread_stop_impl(thread, NULL);
+    return render_thread_stop_impl(thread, NULL);
 }
 
 void gty_render_thread_destroy(gty_render_thread *thread) {
@@ -439,8 +439,8 @@ void gty_render_thread_destroy(gty_render_thread *thread) {
     if (gty_render_thread_stop(thread) != GTY_OK) abort();
     gty_render_scene_destroy(&thread->scene);
     if (thread->presented_event != NULL)
-        gty_render_thread_release_handle(thread->presented_event);
-    if (thread->ready_event != NULL) gty_render_thread_release_handle(thread->ready_event);
+        render_thread_release_handle(thread->presented_event);
+    if (thread->ready_event != NULL) render_thread_release_handle(thread->ready_event);
     gty_render_pipeline_destroy(&thread->pipeline);
     stl_allocator allocator = thread->allocator;
     allocator.deallocate(allocator.context, thread, sizeof(*thread));

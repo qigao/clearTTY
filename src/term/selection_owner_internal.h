@@ -32,7 +32,7 @@ gty_status gty_selection_owner_extend(gty_selection_owner *owner, gty_screen *sc
 gty_status gty_selection_owner_end(gty_selection_owner *owner, const gty_screen *screen);
 bool gty_selection_owner_clear(gty_selection_owner *owner, gty_screen *screen, bool *out_cleared);
 gty_status gty_selection_owner_copy(const gty_selection_owner *owner, const gty_screen *screen,
-    char *destination, size_t capacity, size_t *out_length);
+    bool selection_only, char *destination, size_t capacity, size_t *out_length);
 /* Apply only to a successful, non-held, matching render snapshot. */
 void gty_selection_owner_overlay(const gty_selection_owner *owner, const gty_screen *screen,
     gty_render_state *render_state);

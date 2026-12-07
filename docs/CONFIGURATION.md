@@ -209,10 +209,13 @@ terminal; `none` explicitly consumes a disabled binding. Omit `app.keybinds`
 only when intentionally choosing the built-in table. A missing or invalid
 selected file is an error.
 
+The gCanvas desktop reads shortcuts at startup. Its Salts INI format and
+available commands are described in the [gCanvas build guide](BUILD.md).
+
 Four complete terminal-management presets are in [keybindings/](../keybindings/):
 `windows.keys`, `vi.keys`, `emacs.keys`, `tmux.keys`. They control tabs, panes,
 clipboard and workspace commands; launch profiles, saved layouts and editor
-text-navigation modes remain separate. The daily INI keeps its existing table.
+text-navigation modes remain separate.
 Select one preset in an INI at the repository root:
 
 ```ini
@@ -919,7 +922,10 @@ family="FiraCode Nerd Font"
 fallback_families="SimSun"
 ```
 
-Keep an existing `file` assignment instead of `family` when selecting a font file.
+Select a primary font with `file` or `family`. Using `""` clears an earlier
+assignment of `file`, `family`, `bold_file`, `italic_file` or `bold_italic_file`,
+including values from an included INI. The final configuration still requires
+one primary identity.
 The workstation INI explicitly selects four Consolas files and adds SimSun.
 The portable example selects `fallback_families=none`. The list accepts up to7
 additional installed family names separated by commas; quote a list such as

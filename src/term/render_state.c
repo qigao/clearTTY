@@ -43,7 +43,7 @@ void gty_render_state_destroy(gty_render_state *state) {
 
 /* A new window has no previous published body. Its defined initial state is
  * the configured blank grid, never the writer's partially updated screen. */
-static void gty_render_state_initial(gty_render_state *state, const gty_screen *screen) {
+static void render_state_initial(gty_render_state *state, const gty_screen *screen) {
     const gty_cell blank = {' ',screen->colors.foreground,screen->colors.background,0u,1u,0u};
     for (size_t i = 0u; i < (size_t)state->rows*state->cols; ++i) state->cells[i] = blank;
     for (uint32_t row = 0u; row < state->rows; ++row)
@@ -70,7 +70,7 @@ gty_status gty_render_state_sync(gty_render_state *state, gty_screen *screen,
     if (status != GTY_OK) return status;
     if (gty_screen_synchronized_output(screen)) {
         bool fresh = !state->has_snapshot;
-        if (fresh) gty_render_state_initial(state,screen);
+        if (fresh) render_state_initial(state,screen);
         /* Image animation may advance in the model; the retained body stays
          * immutable until release and needs only the synchronization deadline. */
         state->frame_delay_ms = (uint32_t)(screen->_sync_until_ms-screen->clock_ms);

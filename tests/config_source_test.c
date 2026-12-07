@@ -608,11 +608,25 @@ suite("owning configuration sources") {
             info("input %s", cases[i]);
             check_equal(gty_config_load(gty_heap_allocator(),gty_heap_allocator(),vstr_from_cstr("root.ini"), 1, source_read, &f, &config, &source, &error), GTY_INVALID_DATA);
             check_null(source);
-            check_equal(error.kind, i == 8u || i == 12u ? GTY_CONFIG_ERROR_INVALID_VALUE : GTY_CONFIG_ERROR_SYNTAX);
+            const gty_config_error_kind expected = i == 8u ? GTY_CONFIG_ERROR_REQUIRED
+                : i == 12u ? GTY_CONFIG_ERROR_INVALID_VALUE : GTY_CONFIG_ERROR_SYNTAX;
+            check_equal(error.kind, expected);
             check_equal(memcmp(&config, &before, sizeof(config)), 0);
             check_true(strcmp(error.path.data, "/cfg/root.ini") == 0);
             gty_config_diagnostic_destroy(&error);
         }
+    }
+    it("clears included file identities when switching to a font family") {
+        f.count = 2u;
+        f.entries[0].text = "include=child.ini\n[font]\nfile=\"\"\nbold_file=\"\"\nfamily=Consolas\n";
+        f.entries[1] = (source_entry){"child.ini", "/cfg/child.ini", "[font]\nfile=regular.ttf\nbold_file=bold.ttf", 2u, 0u};
+        check_equal(gty_config_load(gty_heap_allocator(), gty_heap_allocator(), vstr_from_cstr("root.ini"),
+            1, source_read, &f, &config, &source, &error), GTY_OK);
+        check_true(vstr_empty(config.font.file));
+        check_true(vstr_empty(config.font.bold_file));
+        check_true(vstr_eq(config.font.family, vstr_from_cstr("Consolas")));
+        check_null(gty_config_font_origin(source));
+        check_null(gty_config_font_style_origin(source, 1u));
     }
     it("owns nested failure locations after all unpublished source files are released") {
         f.count = 2u;

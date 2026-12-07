@@ -1,0 +1,174 @@
+{
+  "targets": {
+    "cleartty-open": {
+      "kind": "executable",
+      "when": {"os": "windows", "config": "gcanvas"},
+      "sources": {"files": ["explorer_win32.cpp"]},
+      "private": {"libs": ["c++", "user32"], "linkFlags": ["-municode", "-mwindows"]},
+      "install": {}
+    },
+    "cleartty": {
+      "kind": "executable",
+      "when": {
+        "config": "gcanvas"
+      },
+      "sources": {
+        "files": [
+          "clipboard.cpp",
+          "main.cpp",
+          "../font_config.c",
+          "settings_menu_win32.cpp",
+          "settings_config.cpp",
+          "settings_page.cpp",
+          "shortcut_text.cpp",
+          "shortcuts.c",
+          "startup.c",
+          "tab_name.cpp",
+          "tabs.cpp",
+          "terminal.c"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "windows"
+          },
+          "private": {
+            "deps": [
+              "cleartty_transport",
+              "cleartty_platform"
+            ],
+            "libs": ["comctl32"],
+            "linkFlags": ["-municode"]
+          },
+          "install": {
+            "assets": [
+              {
+                "from": "$root/examples/portable-windows/cleartty.ini",
+                "to": "."
+              },
+              {
+                "from": "$root/shell-integration/windows/ExplorerMenu.ps1",
+                "to": "."
+              },
+              {
+                "from": "$root/build/gcanvas-0.0.9/windows-llvm-mingw-x64/share/licenses",
+                "to": "share/cleartty/licenses/gCanvas-sdk"
+              }
+            ]
+          }
+        },
+        {
+          "when": {
+            "os": "linux",
+            "arch": "x64"
+          },
+          "private": {
+            "deps": [
+              "cleartty_posix_termio",
+              "cleartty_platform_posix"
+            ]
+          },
+          "install": {
+            "assets": [
+              {
+                "from": "$root/build/gcanvas-0.0.9/linux-clang-x64/share/licenses",
+                "to": "share/cleartty/licenses/gCanvas-sdk"
+              }
+            ]
+          }
+        },
+        {
+          "when": {
+            "os": "linux",
+            "arch": "arm64"
+          },
+          "private": {
+            "deps": [
+              "cleartty_posix_termio",
+              "cleartty_platform_posix"
+            ]
+          },
+          "install": {
+            "assets": [
+              {
+                "from": "$root/build/gcanvas-0.0.9/linux-clang-arm64/share/licenses",
+                "to": "share/cleartty/licenses/gCanvas-sdk"
+              }
+            ]
+          }
+        },
+        {
+          "when": {
+            "os": "macos",
+            "arch": "arm64"
+          },
+          "private": {
+            "deps": [
+              "cleartty_posix_termio",
+              "cleartty_platform_posix"
+            ]
+          },
+          "install": {
+            "assets": [
+              {
+                "from": "$root/build/gcanvas-0.0.9/macos-clang-arm64/share/licenses",
+                "to": "share/cleartty/licenses/gCanvas-sdk"
+              }
+            ]
+          }
+        }
+      ],
+      "install": {
+        "assets": [
+          {
+            "from": "$root/keybindings/gcanvas.ini",
+            "to": "share/cleartty/keybindings"
+          },
+          {
+            "from": "$root/themes",
+            "to": "share/cleartty/themes"
+          },
+          {
+            "from": "$root/LICENSE",
+            "to": "share/cleartty"
+          },
+          {
+            "from": "$root/NOTICE",
+            "to": "share/cleartty"
+          },
+          {
+            "from": "$root/THIRD_PARTY_NOTICES.md",
+            "to": "share/cleartty"
+          },
+          {
+            "from": "$vcpkg/share/harfbuzz/copyright",
+            "to": "share/cleartty/licenses/harfbuzz"
+          },
+          {
+            "from": "$vcpkg/share/libiconv/copyright",
+            "to": "share/cleartty/licenses/libiconv"
+          },
+          {
+            "from": "$vcpkg/share/bzip2/copyright",
+            "to": "share/cleartty/licenses/bzip2"
+          },
+          {
+            "from": "$vcpkg/share/expat/copyright",
+            "to": "share/cleartty/licenses/expat"
+          }
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_control",
+          "cleartty_native_config_file",
+          "cleartty_gcanvas_render",
+          "cleartty_render",
+          "salts_ini_parser",
+          "salts_unicode"
+        ]
+      }
+    }
+  }
+}

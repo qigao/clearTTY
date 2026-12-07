@@ -125,7 +125,7 @@ The native Process already owns an atomic requested-byte total plus retained
 bootstrap and concurrent language subsets. Allocation charges before invoking
 the selected upstream allocator; failure releases that reservation. The current
 `gty_app_cpu_charge` checks uint64 overflow, not a configured maximum. These
-facts are in [app.c](../src/apprt/win32/app.c).
+facts described the retired Win32 application.
 
 Keep one authoritative total. Reuse the copied `stl_allocator` descriptor and
 exact original deallocation extent. Shared backing storage is charged once to

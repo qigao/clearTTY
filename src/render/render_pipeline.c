@@ -56,7 +56,7 @@ gty_status gty_render_change_validate(const gty_render_thread_backend *active,
     return GTY_OK;
 }
 
-static gty_status gty_render_pipeline_cache(gty_render_pipeline *pipeline, stl_allocator allocator, uint32_t rows, uint32_t cols) {
+static gty_status render_pipeline_cache(gty_render_pipeline *pipeline, stl_allocator allocator, uint32_t rows, uint32_t cols) {
     gty_render_state state = {0};
     void *arrays[3] = {0}; size_t bytes[3] = {0};
     size_t capacity;
@@ -93,7 +93,7 @@ gty_status gty_render_pipeline_init(stl_allocator allocator, gty_render_pipeline
     gty_status status = gty_render_thread_backend_validate(backend);
     if (status != GTY_OK) return status;
     if (pipeline->state.cells != NULL) return GTY_INVALID_STATE;
-    status = gty_render_pipeline_cache(pipeline, allocator, rows, cols);
+    status = render_pipeline_cache(pipeline, allocator, rows, cols);
     if (status == GTY_OK) pipeline->backend = *backend;
     return status;
 }
@@ -127,7 +127,7 @@ void gty_render_pipeline_destroy(gty_render_pipeline *pipeline) {
     *pipeline = (gty_render_pipeline){0};
 }
 
-static gty_status gty_render_pipeline_end_sync(gty_render_scene *scene, const gty_render_change *change) {
+static gty_status render_pipeline_end_sync(gty_render_scene *scene, const gty_render_change *change) {
     if (change->kind == GTY_RENDER_CHANGE_LAYOUT || change->kind == GTY_RENDER_CHANGE_LAYOUT_RESOURCES) {
         for (uint32_t i = 0u; i < change->layout.count; ++i) {
             gty_status status = gty_render_source_backend_end_synchronized_output(&scene->backend,change->layout.panes[i].termio);
@@ -148,7 +148,7 @@ gty_status gty_render_pipeline_apply(gty_render_pipeline *pipeline,
     if (status != GTY_OK) return status;
     /* Callbacks cannot reenter this owner. A partial execution is disposable. */
     pipeline->failed = true;
-    status = gty_render_pipeline_end_sync(scene,change);
+    status = render_pipeline_end_sync(scene,change);
     if (status != GTY_OK) return status;
     if (change->kind == GTY_RENDER_CHANGE_BACKEND) gty_render_pipeline_leave(pipeline);
     if (change->kind == GTY_RENDER_CHANGE_LAYOUT || change->kind == GTY_RENDER_CHANGE_LAYOUT_RESOURCES)
@@ -156,7 +156,7 @@ gty_status gty_render_pipeline_apply(gty_render_pipeline *pipeline,
     else if (change->kind == GTY_RENDER_CHANGE_SOURCE)
         status = gty_render_scene_select(scene, change->source, change->cols, change->rows);
     else status = gty_render_scene_resize(scene, change->cols, change->rows);
-    if (status == GTY_OK) status = gty_render_pipeline_cache(pipeline, pipeline->_allocator, change->rows, change->cols);
+    if (status == GTY_OK) status = render_pipeline_cache(pipeline, pipeline->_allocator, change->rows, change->cols);
     if (status != GTY_OK) return status;
     if (change->kind == GTY_RENDER_CHANGE_RESOURCES || change->kind == GTY_RENDER_CHANGE_LAYOUT_RESOURCES) {
         void *active = pipeline->backend.frame.context;

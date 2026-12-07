@@ -1,0 +1,41 @@
+{
+  "targets": {
+    "cleartty_term": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "terminal.c",
+          "render_state.c",
+          "preedit.c",
+          "transcript.c",
+          "session_options.c",
+          "selection_owner.c",
+          "navigation_owner.c",
+          "clipboard_owner.c",
+          "notification_owner.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_vt"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_warnings"
+        ]
+      },
+      "install": {
+        "headers": [
+          {
+            "from": "$root/include",
+            "to": "include"
+          }
+        ]
+      }
+    }
+  }
+}

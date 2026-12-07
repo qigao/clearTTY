@@ -1,0 +1,82 @@
+{
+  "targets": {
+    "cleartty_gcanvas_render": {
+      "kind": "static",
+      "when": {
+        "config": "gcanvas"
+      },
+      "sources": {
+        "files": [
+          "terminal_font.c",
+          "terminal_images.cpp",
+          "terminal_media.c",
+          "terminal_snapshot.c",
+          "terminal_view.cpp"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "."
+        ],
+        "deps": [
+          "gcanvas_desktop",
+          "gcanvas_font_codecs",
+          "salts_cmeta"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_render",
+          "cleartty_font",
+          "cleartty_native_font_file"
+        ]
+      }
+    },
+    "gcanvas_desktop": {
+      "when": {
+        "config": "gcanvas"
+      },
+      "variants": [
+        {
+          "when": {"os": "windows", "arch": "x64"},
+          "provider": {"path": "$root/build/gcanvas-0.0.9/windows-llvm-mingw-x64/share/slate/gcanvas/cleartty-pkg.json"}
+        },
+        {
+          "when": {"os": "linux", "arch": "x64"},
+          "provider": {"path": "$root/build/gcanvas-0.0.9/linux-clang-x64/share/slate/gcanvas/cleartty-pkg.json"}
+        },
+        {
+          "when": {"os": "linux", "arch": "arm64"},
+          "provider": {"path": "$root/build/gcanvas-0.0.9/linux-clang-arm64/share/slate/gcanvas/cleartty-pkg.json"}
+        },
+        {
+          "when": {"os": "macos", "arch": "arm64"},
+          "provider": {"path": "$root/build/gcanvas-0.0.9/macos-clang-arm64/share/slate/gcanvas/cleartty-pkg.json"}
+        }
+      ]
+    },
+    "gcanvas_font_codecs": {
+      "when": {
+        "config": "gcanvas"
+      },
+      "variants": [
+        {
+          "when": {"os": "windows", "arch": "x64"},
+          "provider": {"path": "$root/build/gcanvas-0.0.9/windows-llvm-mingw-x64/share/slate/gcanvas_freetype/cleartty-pkg.json"}
+        },
+        {
+          "when": {"os": "linux", "arch": "x64"},
+          "provider": {"path": "$root/build/gcanvas-0.0.9/linux-clang-x64/share/slate/gcanvas_freetype/cleartty-pkg.json"}
+        },
+        {
+          "when": {"os": "linux", "arch": "arm64"},
+          "provider": {"path": "$root/build/gcanvas-0.0.9/linux-clang-arm64/share/slate/gcanvas_freetype/cleartty-pkg.json"}
+        },
+        {
+          "when": {"os": "macos", "arch": "arm64"},
+          "provider": {"path": "$root/build/gcanvas-0.0.9/macos-clang-arm64/share/slate/gcanvas_freetype/cleartty-pkg.json"}
+        }
+      ]
+    }
+  }
+}

@@ -1,7 +1,7 @@
 #include <cleartty/render_pipeline.h>
 #include <string.h>
 
-static gty_status gty_render_pipeline_rebuild(gty_render_pipeline *pipeline,
+static gty_status render_pipeline_rebuild(gty_render_pipeline *pipeline,
                                             size_t *out_rows_rebuilt,
                                             uint32_t *out_glyph_count) {
     uint32_t row;
@@ -32,7 +32,7 @@ static gty_status gty_render_pipeline_rebuild(gty_render_pipeline *pipeline,
     return GTY_OK;
 }
 
-static void gty_render_pipeline_flatten(gty_render_pipeline *pipeline) {
+static void render_pipeline_flatten(gty_render_pipeline *pipeline) {
     uint32_t row;
     size_t offset = 0u;
     for (row = 0u; row < pipeline->state.rows; ++row) {
@@ -46,12 +46,12 @@ static void gty_render_pipeline_flatten(gty_render_pipeline *pipeline) {
     }
 }
 
-static bool gty_render_pipeline_active(const gty_render_pipeline *pipeline) {
+static bool render_pipeline_active(const gty_render_pipeline *pipeline) {
     return pipeline != NULL && pipeline->state.cells != NULL && pipeline->entered && !pipeline->failed;
 }
 
 gty_status gty_render_pipeline_prepare(gty_render_pipeline *pipeline, gty_render_scene *scene) {
-    if (!gty_render_pipeline_active(pipeline) || pipeline->frame_prepared) return GTY_INVALID_STATE;
+    if (!render_pipeline_active(pipeline) || pipeline->frame_prepared) return GTY_INVALID_STATE;
     if (scene == NULL) return GTY_INVALID_ARGUMENT;
     const uint32_t row = pipeline->state.cursor_row, col = pipeline->state.cursor_col;
     const bool visible = pipeline->state.cursor_visible;
@@ -63,7 +63,7 @@ gty_status gty_render_pipeline_prepare(gty_render_pipeline *pipeline, gty_render
     if (status != GTY_OK) return status;
     work.cursor_changed = row != pipeline->state.cursor_row || col != pipeline->state.cursor_col ||
         visible != pipeline->state.cursor_visible || style != pipeline->state.cursor_style;
-    status = gty_render_pipeline_rebuild(pipeline, &work.rows_rebuilt, &work.glyph_count);
+    status = render_pipeline_rebuild(pipeline, &work.rows_rebuilt, &work.glyph_count);
     if (status != GTY_OK) return status;
     pipeline->frame_work = work;
     pipeline->frame_prepared = true;
@@ -73,7 +73,7 @@ gty_status gty_render_pipeline_prepare(gty_render_pipeline *pipeline, gty_render
 
 gty_status gty_render_pipeline_present(gty_render_pipeline *pipeline, bool force,
     uint32_t clear_rgba, gty_render_frame_result *out_result) {
-    if (!gty_render_pipeline_active(pipeline) || !pipeline->frame_prepared) return GTY_INVALID_STATE;
+    if (!render_pipeline_active(pipeline) || !pipeline->frame_prepared) return GTY_INVALID_STATE;
     if (out_result == NULL) return GTY_INVALID_ARGUMENT;
     const gty_render_frame_work work = pipeline->frame_work;
     gty_render_frame_result result = {.rows_rebuilt = work.rows_rebuilt};
@@ -86,7 +86,7 @@ gty_status gty_render_pipeline_present(gty_render_pipeline *pipeline, bool force
         if (status == GTY_OK && (work.copied_rows != 0u || work.cursor_changed) && pipeline->backend.upload_snapshot != NULL)
             status = pipeline->backend.upload_snapshot(pipeline->backend.frame.context, &pipeline->state);
         if (status == GTY_OK && work.copied_rows != 0u && pipeline->backend.upload_cells != NULL) {
-            gty_render_pipeline_flatten(pipeline);
+            render_pipeline_flatten(pipeline);
             status = pipeline->backend.upload_cells(pipeline->backend.frame.context,
                 pipeline->frame_instances, (size_t)work.glyph_count);
         }
@@ -105,7 +105,7 @@ gty_status gty_render_pipeline_present(gty_render_pipeline *pipeline, bool force
 }
 
 gty_status gty_render_pipeline_next_delay(gty_render_pipeline *pipeline, uint32_t *out_ms) {
-    if (!gty_render_pipeline_active(pipeline) || pipeline->frame_prepared) return GTY_INVALID_STATE;
+    if (!render_pipeline_active(pipeline) || pipeline->frame_prepared) return GTY_INVALID_STATE;
     if (out_ms == NULL) return GTY_INVALID_ARGUMENT;
     uint32_t delay = pipeline->backend.idle_frame_interval_ms != 0u ?
         pipeline->backend.idle_frame_interval_ms : UINT32_MAX;

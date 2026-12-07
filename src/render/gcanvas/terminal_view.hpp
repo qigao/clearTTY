@@ -1,0 +1,57 @@
+#ifndef CLEARTTY_GCANVAS_TERMINAL_VIEW_HPP
+#define CLEARTTY_GCANVAS_TERMINAL_VIEW_HPP
+
+#include "terminal_font.h"
+#include "terminal_images.hpp"
+#include <cleartty/split_layout.h>
+#include <memory>
+#include <string_view>
+
+namespace gcanvas { class Context; class Font; class Image; class color; }
+struct gty_render_state;
+
+namespace cleartty {
+
+enum class SmokeCheck { None, Text, Image, Color };
+
+struct TerminalViewport {
+    int left, top, width, height;
+};
+
+class TerminalView {
+public:
+    // The window owns the context and its font. Use the view on that window's
+    // owner thread and destroy it before disposing of the context.
+    TerminalView(gcanvas::Context& context, const char* font_file, int font_size, bool shaped,
+        bool ligatures, gty_font* configured_font = nullptr);
+
+    int cell_width() const { return cell_width_; }
+    int cell_height() const { return cell_height_; }
+    float measure_caption(std::string_view text);
+    void draw_caption(float x, float y, std::string_view text, const gcanvas::color& ink);
+
+    // Each visible pane uses a distinct ordinal within the frame. Recorded
+    // images keep their texture contents until the composed frame is drawn.
+    bool draw(const gty_render_state& snapshot, bool show_cursor, SmokeCheck check,
+        TerminalViewport viewport, size_t ordinal);
+    bool present(size_t pane_count, SmokeCheck check, bool has_smoke_content);
+
+private:
+    uint32_t caption_row(std::string_view text, const gty_render_state** snapshot);
+    gcanvas::Context& context_;
+    std::unique_ptr<gty_font, decltype(&canvas_font_close)> positional_font_{nullptr, canvas_font_close};
+    gty_font* shaped_font_ = nullptr;
+    canvas_atlas_set atlases_{};
+    std::unique_ptr<canvas_caption, decltype(&canvas_caption_close)>
+        caption_{nullptr, canvas_caption_close};
+    std::array<gcanvas::Image*, GTY_FONT_ATLAS_MAX> atlas_images_{};
+    gcanvas::Font* canvas_font_ = nullptr;
+    std::array<TerminalImages, GTY_SPLIT_MAX_PANES> images_;
+    int font_size_;
+    int cell_width_;
+    int cell_height_;
+};
+
+}
+
+#endif

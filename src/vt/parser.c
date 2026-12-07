@@ -5,6 +5,7 @@
 #include "osc52_internal.h"
 #include "colors_internal.h"
 #include "hyperlink_internal.h"
+#include "../common/kitty_osc.h"
 
 #include <stdbool.h>
 #include <limits.h>
@@ -12,7 +13,7 @@
 #include <core/fmt.h>
 #include <core/vstr.h>
 
-static unsigned gty_param(const gty_vt_parser *parser, size_t index,
+static unsigned csi_param(const gty_vt_parser *parser, size_t index,
                           unsigned default_value, bool zero_is_default) {
     unsigned value;
     if (index >= parser->param_count) return default_value;
@@ -20,7 +21,7 @@ static unsigned gty_param(const gty_vt_parser *parser, size_t index,
     return zero_is_default && value == 0u ? default_value : value;
 }
 
-static void gty_csi_finish_param(gty_vt_parser *parser) {
+static void csi_finish_param(gty_vt_parser *parser) {
     if (parser->param_count < 16u) {
         if (!parser->have_param) parser->missing_mask |= (uint16_t)(1u << parser->param_count);
         parser->params[parser->param_count++] = parser->have_param ? parser->current_param : 0u;
@@ -29,14 +30,14 @@ static void gty_csi_finish_param(gty_vt_parser *parser) {
     parser->have_param = 0;
 }
 
-static uint32_t gty_rgb(unsigned red, unsigned green, unsigned blue) {
+static uint32_t pack_opaque_rgb(unsigned red, unsigned green, unsigned blue) {
     return ((uint32_t)red << 24u) | ((uint32_t)green << 16u) | ((uint32_t)blue << 8u) | 255u;
 }
 
-static uint32_t gty_indexed_color(const gty_screen *screen, unsigned index) {
+static uint32_t indexed_color(const gty_screen *screen, unsigned index) {
     return screen->dynamic_colors.palette[index];
 }
-static void gty_sgr_set_color(gty_cell *cell, bool background, uint32_t rgba, unsigned origin) {
+static void sgr_set_color(gty_cell *cell, bool background, uint32_t rgba, unsigned origin) {
     unsigned mask = background ? GTY_CELL_BG_INDEXED|GTY_CELL_BG_DEFAULT : GTY_CELL_FG_INDEXED|GTY_CELL_FG_DEFAULT;
     unsigned indexed = background ? GTY_CELL_BG_INDEXED : GTY_CELL_FG_INDEXED;
     unsigned initial = background ? GTY_CELL_BG_DEFAULT : GTY_CELL_FG_DEFAULT;
@@ -45,13 +46,13 @@ static void gty_sgr_set_color(gty_cell *cell, bool background, uint32_t rgba, un
     if (background) cell->background = word; else cell->foreground = word;
 }
 
-static bool gty_subparam(const gty_vt_parser *parser, size_t index) {
+static bool csi_has_subparam(const gty_vt_parser *parser, size_t index) {
     return index < parser->param_count && (parser->subparam_mask & (1u << index)) != 0u;
 }
 
 /* Consume one complete extended color. Nothing is committed on malformed
  * input, so RGB components cannot leak into unrelated SGR attributes. */
-static bool gty_sgr_color(const gty_vt_parser *parser, size_t first, size_t end,
+static bool sgr_color(const gty_vt_parser *parser, size_t first, size_t end,
                            size_t *out_next, uint32_t *out_color) {
     size_t next, rgb;
     unsigned mode;
@@ -66,48 +67,48 @@ static bool gty_sgr_color(const gty_vt_parser *parser, size_t first, size_t end,
         next = first + (colon && end - first == 6u ? 6u : 5u);
         rgb = next - 3u;
     } else return false;
-    if (next > parser->param_count || (colon ? next != end : gty_subparam(parser, next))) return false;
+    if (next > parser->param_count || (colon ? next != end : csi_has_subparam(parser, next))) return false;
     if (!colon) {
         size_t index;
         for (index = first + 1u; index < next; ++index)
-            if (gty_subparam(parser, index)) return false;
+            if (csi_has_subparam(parser, index)) return false;
     }
     if ((parser->missing_mask & (1u << rgb)) != 0u || parser->params[rgb] > 255u) return false;
-    if (mode == 5u) *out_color = gty_indexed_color(parser->screen, parser->params[rgb]);
+    if (mode == 5u) *out_color = indexed_color(parser->screen, parser->params[rgb]);
     else {
         if ((parser->missing_mask & ((1u << (rgb + 1u)) | (1u << (rgb + 2u)))) != 0u ||
             parser->params[rgb + 1u] > 255u || parser->params[rgb + 2u] > 255u) return false;
-        *out_color = gty_rgb(parser->params[rgb], parser->params[rgb + 1u], parser->params[rgb + 2u]);
+        *out_color = pack_opaque_rgb(parser->params[rgb], parser->params[rgb + 1u], parser->params[rgb + 2u]);
     }
     *out_next = next;
     return true;
 }
 
-static void gty_sgr_reset(const gty_screen *screen, gty_cell *cell, gty_grapheme_metadata *metadata) {
-    gty_sgr_set_color(cell, false, 0u, GTY_COLOR_DEFAULT);
-    gty_sgr_set_color(cell, true, 0u, GTY_COLOR_DEFAULT);
+static void sgr_reset(const gty_screen *screen, gty_cell *cell, gty_grapheme_metadata *metadata) {
+    sgr_set_color(cell, false, 0u, GTY_COLOR_DEFAULT);
+    sgr_set_color(cell, true, 0u, GTY_COLOR_DEFAULT);
     (void)screen;
     cell->attrs = 0u;
     cell->codepoint = ' ';
     *metadata = (gty_grapheme_metadata){GTY_COLOR_DEFAULT, 0u, GTY_COLOR_DIRECT, 0u};
 }
 
-static void gty_csi_sgr(gty_vt_parser *parser) {
+static void csi_sgr(gty_vt_parser *parser) {
     size_t index = 0u;
     gty_cell candidate = parser->screen->current;
     gty_grapheme_metadata metadata = parser->screen->color_metadata;
-    if (parser->param_count == 0u) gty_sgr_reset(parser->screen, &candidate, &metadata);
+    if (parser->param_count == 0u) sgr_reset(parser->screen, &candidate, &metadata);
     while (index < parser->param_count) {
         const unsigned value = parser->params[index];
         size_t end = index + 1u;
-        while (gty_subparam(parser, end)) ++end;
+        while (csi_has_subparam(parser, end)) ++end;
         if (value == 38u || value == 48u || value == 58u) {
             uint32_t color;
-            if (!gty_sgr_color(parser, index, end, &end, &color)) return;
+            if (!sgr_color(parser, index, end, &end, &color)) return;
             uint32_t palette = parser->params[index + 1u] == 5u ? parser->params[end - 1u] : GTY_COLOR_DIRECT;
-            if (value == 38u) { gty_sgr_set_color(&candidate, false, color, palette); metadata.foreground_index = palette; }
+            if (value == 38u) { sgr_set_color(&candidate, false, color, palette); metadata.foreground_index = palette; }
             else if (value == 58u) { metadata.underline_color = color; metadata.underline_index = palette; }
-            else { gty_sgr_set_color(&candidate, true, color, palette); candidate.attrs |= GTY_ATTR_BACKGROUND_SET; }
+            else { sgr_set_color(&candidate, true, color, palette); candidate.attrs |= GTY_ATTR_BACKGROUND_SET; }
         } else if (value == 4u) {
             unsigned style = 1u;
             if (end != index+1u) {
@@ -122,7 +123,7 @@ static void gty_csi_sgr(gty_vt_parser *parser) {
                 metadata.attributes |= (style-1u) << GTY_TEXT_UNDERLINE_SHIFT;
             }
         } else if (end == index + 1u) {
-            if (value == 0u) gty_sgr_reset(parser->screen, &candidate, &metadata);
+            if (value == 0u) sgr_reset(parser->screen, &candidate, &metadata);
             else if (value == 1u) candidate.attrs |= GTY_ATTR_BOLD;
             else if (value == 2u) metadata.attributes |= GTY_TEXT_FAINT;
             else if (value == 3u) metadata.attributes |= GTY_TEXT_ITALIC;
@@ -137,13 +138,13 @@ static void gty_csi_sgr(gty_vt_parser *parser) {
             else if (value == 22u) { candidate.attrs &= (uint16_t)~GTY_ATTR_BOLD; metadata.attributes &= ~(uint32_t)GTY_TEXT_FAINT; }
             else if (value == 29u) metadata.attributes &= ~(uint32_t)GTY_TEXT_STRIKETHROUGH;
             else if (value == 27u) candidate.attrs &= (uint16_t)~GTY_ATTR_INVERSE;
-            else if (value >= 30u && value <= 37u) { gty_sgr_set_color(&candidate, false, 0u, value - 30u); metadata.foreground_index = value - 30u; }
-            else if (value == 39u) { gty_sgr_set_color(&candidate, false, 0u, GTY_COLOR_DEFAULT); metadata.foreground_index = GTY_COLOR_DEFAULT; }
+            else if (value >= 30u && value <= 37u) { sgr_set_color(&candidate, false, 0u, value - 30u); metadata.foreground_index = value - 30u; }
+            else if (value == 39u) { sgr_set_color(&candidate, false, 0u, GTY_COLOR_DEFAULT); metadata.foreground_index = GTY_COLOR_DEFAULT; }
             else if (value == 59u) { metadata.underline_color = 0u; metadata.underline_index = GTY_COLOR_DIRECT; }
-            else if (value >= 40u && value <= 47u) { gty_sgr_set_color(&candidate, true, 0u, value - 40u); candidate.attrs |= GTY_ATTR_BACKGROUND_SET; }
-            else if (value == 49u) { gty_sgr_set_color(&candidate, true, 0u, GTY_COLOR_DEFAULT); candidate.attrs &= (uint16_t)~GTY_ATTR_BACKGROUND_SET; }
-            else if (value >= 90u && value <= 97u) { gty_sgr_set_color(&candidate, false, 0u, value - 90u + 8u); metadata.foreground_index = value - 90u + 8u; }
-            else if (value >= 100u && value <= 107u) { gty_sgr_set_color(&candidate, true, 0u, value - 100u + 8u); candidate.attrs |= GTY_ATTR_BACKGROUND_SET; }
+            else if (value >= 40u && value <= 47u) { sgr_set_color(&candidate, true, 0u, value - 40u); candidate.attrs |= GTY_ATTR_BACKGROUND_SET; }
+            else if (value == 49u) { sgr_set_color(&candidate, true, 0u, GTY_COLOR_DEFAULT); candidate.attrs &= (uint16_t)~GTY_ATTR_BACKGROUND_SET; }
+            else if (value >= 90u && value <= 97u) { sgr_set_color(&candidate, false, 0u, value - 90u + 8u); metadata.foreground_index = value - 90u + 8u; }
+            else if (value >= 100u && value <= 107u) { sgr_set_color(&candidate, true, 0u, value - 100u + 8u); candidate.attrs |= GTY_ATTR_BACKGROUND_SET; }
         }
         index = end;
     }
@@ -157,7 +158,7 @@ static void gty_csi_sgr(gty_vt_parser *parser) {
     parser->screen->color_metadata = metadata;
 }
 
-static void gty_csi_position(gty_screen *screen, unsigned row, unsigned col) {
+static void csi_position(gty_screen *screen, unsigned row, unsigned col) {
     if (screen->origin_mode) {
         uint32_t height = screen->scroll_bottom - screen->scroll_top + 1u;
         row = row >= height ? screen->scroll_bottom : screen->scroll_top + row;
@@ -165,7 +166,7 @@ static void gty_csi_position(gty_screen *screen, unsigned row, unsigned col) {
     gty_screen_set_cursor(screen, row, col);
 }
 
-static void gty_csi_modes(gty_vt_parser *parser, bool enabled) {
+static void csi_modes(gty_vt_parser *parser, bool enabled) {
     size_t index;
     gty_screen *screen = parser->screen;
     for (index = 0u; index < parser->param_count; ++index) {
@@ -201,25 +202,25 @@ static void gty_csi_modes(gty_vt_parser *parser, bool enabled) {
     }
 }
 
-static void gty_reply(gty_vt_parser *parser, const char *bytes, size_t length) {
+static void send_vt_reply(gty_vt_parser *parser, const char *bytes, size_t length) {
     if (parser->reply != NULL && parser->reply_status == GTY_OK)
         parser->reply_status = parser->reply(parser->reply_context, (const uint8_t *)bytes, length);
 }
 
-static void gty_primary_attributes(gty_vt_parser *parser) {
+static void primary_attributes(gty_vt_parser *parser) {
     /* VT100 identity with no optional features advertised. */
     static const char reply[] = "\x1b[?1;0c";
-    gty_reply(parser, reply, sizeof(reply) - 1u);
+    send_vt_reply(parser, reply, sizeof(reply) - 1u);
 }
 
-static void gty_query(gty_vt_parser *parser, uint8_t final_byte) {
-    unsigned request = gty_param(parser, 0u, 0u, false);
+static void reply_to_csi_query(gty_vt_parser *parser, uint8_t final_byte) {
+    unsigned request = csi_param(parser, 0u, 0u, false);
     if (parser->param_count > 1u) return;
     if (final_byte == 'c') {
-        if (parser->csi_leader == 0u && request == 0u) gty_primary_attributes(parser);
+        if (parser->csi_leader == 0u && request == 0u) primary_attributes(parser);
     } else if (parser->csi_leader == 0u && request == 5u) {
         static const char reply[] = "\x1b[0n";
-        gty_reply(parser, reply, sizeof(reply) - 1u);
+        send_vt_reply(parser, reply, sizeof(reply) - 1u);
     } else if (request == 6u) {
         char reply[32];
         gty_screen *screen = parser->screen;
@@ -230,11 +231,11 @@ static void gty_query(gty_vt_parser *parser, uint8_t final_byte) {
             row = screen->cursor_row >= screen->scroll_top ? screen->cursor_row - screen->scroll_top + 1u : 1u;
         length = fmt(reply, sizeof(reply), "\x1b[{}{};{}R", (parser->csi_leader == '?') ? "?" : "", row, col);
         if (length <= 0 || (size_t)length >= sizeof(reply)) parser->reply_status = GTY_CAPACITY_EXCEEDED;
-        else gty_reply(parser, reply, (size_t)length);
+        else send_vt_reply(parser, reply, (size_t)length);
     }
 }
 
-static unsigned gty_mode_state(const gty_screen *screen, unsigned mode, bool private_mode) {
+static unsigned mode_state(const gty_screen *screen, unsigned mode, bool private_mode) {
     bool enabled;
     if (!private_mode) {
         if (mode != 4u) return 0u;
@@ -266,7 +267,7 @@ static unsigned gty_mode_state(const gty_screen *screen, unsigned mode, bool pri
     return enabled ? 1u : 2u;
 }
 
-static void gty_query_mode(gty_vt_parser *parser) {
+static void query_mode(gty_vt_parser *parser) {
     char reply[32];
     unsigned mode, state;
     int length;
@@ -274,13 +275,13 @@ static void gty_query_mode(gty_vt_parser *parser) {
     if (parser->param_count != 1u || parser->missing_mask != 0u || parser->subparam_mask != 0u)
         return;
     mode = parser->params[0];
-    state = gty_mode_state(parser->screen, mode, (parser->csi_leader == '?'));
+    state = mode_state(parser->screen, mode, (parser->csi_leader == '?'));
     length = fmt(reply, sizeof(reply), "\x1b[{}{};{}$y", (parser->csi_leader == '?') ? "?" : "", mode, state);
     if (length <= 0 || (size_t)length >= sizeof(reply)) parser->reply_status = GTY_CAPACITY_EXCEEDED;
-    else gty_reply(parser, reply, (size_t)length);
+    else send_vt_reply(parser, reply, (size_t)length);
 }
 
-static void gty_csi_keyboard(gty_vt_parser *parser) {
+static void csi_keyboard(gty_vt_parser *parser) {
     if (!parser->keyboard_available || parser->csi_intermediate != 0u || parser->subparam_mask != 0u) return;
     gty_screen *screen = parser->screen;
     gty_vt_input_modes snapshot;
@@ -295,7 +296,7 @@ static void gty_csi_keyboard(gty_vt_parser *parser) {
         parser->reply_status = parser->reply(parser->reply_context,(const uint8_t *)bytes,(size_t)length);
         return;
     }
-    uint32_t value = gty_param(parser,0u,parser->csi_leader == '<' ? 1u : 0u,false);
+    uint32_t value = csi_param(parser,0u,parser->csi_leader == '<' ? 1u : 0u,false);
     if (parser->param_count != 0u && (parser->missing_mask & 1u) != 0u)
         value = parser->csi_leader == '<' ? 1u : 0u;
     if (parser->csi_leader == '<') {
@@ -317,21 +318,21 @@ static void gty_csi_keyboard(gty_vt_parser *parser) {
         parser->reply_status = gty_keyboard_current(stack,&screen->input_modes.keyboard_flags);
 }
 
-static void gty_csi_dispatch(gty_vt_parser *parser, uint8_t final_byte) {
+static void csi_dispatch(gty_vt_parser *parser, uint8_t final_byte) {
     unsigned amount;
     int delta;
-    if (parser->have_param || parser->param_count != 0u) gty_csi_finish_param(parser);
+    if (parser->have_param || parser->param_count != 0u) csi_finish_param(parser);
     if (parser->csi_invalid) return;
-    if (parser->csi_leader != 0u && final_byte == 'u') { gty_csi_keyboard(parser); return; }
+    if (parser->csi_leader != 0u && final_byte == 'u') { csi_keyboard(parser); return; }
     if (parser->csi_leader != 0u && parser->csi_leader != '?') return;
     if (parser->csi_intermediate != 0u) {
         if (parser->csi_intermediate == '!' && final_byte == 'p' &&
             parser->param_count == 0u && parser->csi_leader == 0u)
             gty_screen_soft_reset(parser->screen);
-        else if (parser->csi_intermediate == '$' && final_byte == 'p') gty_query_mode(parser);
+        else if (parser->csi_intermediate == '$' && final_byte == 'p') query_mode(parser);
         else if (parser->csi_intermediate == ' ' && final_byte == 'q' &&
             parser->csi_leader == 0u && parser->param_count <= 1u && parser->subparam_mask == 0u) {
-            unsigned style = gty_param(parser, 0u, 0u, false);
+            unsigned style = csi_param(parser, 0u, 0u, false);
             if (style <= 6u) parser->screen->cursor_style =
                 (gty_cursor_style)(style == 0u ? 1u : style);
             else if (style == 7u) parser->screen->cursor_style = GTY_CURSOR_STEADY_UNDERLINE;
@@ -339,11 +340,11 @@ static void gty_csi_dispatch(gty_vt_parser *parser, uint8_t final_byte) {
         return;
     }
     if (parser->subparam_mask != 0u && (final_byte != 'm' || (parser->csi_leader == '?'))) return;
-    if (final_byte == 'n' || final_byte == 'c') { gty_query(parser, final_byte); return; }
-    amount = gty_param(parser, 0u, 1u, true);
+    if (final_byte == 'n' || final_byte == 'c') { reply_to_csi_query(parser, final_byte); return; }
+    amount = csi_param(parser, 0u, 1u, true);
     delta = amount > INT_MAX ? INT_MAX : (int)amount;
     if (final_byte == 'h' || final_byte == 'l') {
-        gty_csi_modes(parser, final_byte == 'h');
+        csi_modes(parser, final_byte == 'h');
         return;
     }
     if (parser->csi_leader == '?') {
@@ -357,7 +358,7 @@ static void gty_csi_dispatch(gty_vt_parser *parser, uint8_t final_byte) {
         break;
     case 'g':
         if (parser->param_count <= 1u)
-            gty_screen_clear_tabs(parser->screen, gty_param(parser, 0u, 0u, false));
+            gty_screen_clear_tabs(parser->screen, csi_param(parser, 0u, 0u, false));
         break;
     case 'A': gty_screen_move_cursor(parser->screen, -delta, 0); break;
     case 'e':
@@ -372,27 +373,27 @@ static void gty_csi_dispatch(gty_vt_parser *parser, uint8_t final_byte) {
         break;
     case 'G':
     case '`': gty_screen_set_cursor(parser->screen, parser->screen->cursor_row, amount - 1u); break;
-    case 'd': gty_csi_position(parser->screen, amount - 1u, parser->screen->cursor_col); break;
+    case 'd': csi_position(parser->screen, amount - 1u, parser->screen->cursor_col); break;
     case 'H':
     case 'f':
-        gty_csi_position(parser->screen,
-            gty_param(parser, 0u, 1u, true) - 1u,
-            gty_param(parser, 1u, 1u, true) - 1u);
+        csi_position(parser->screen,
+            csi_param(parser, 0u, 1u, true) - 1u,
+            csi_param(parser, 1u, 1u, true) - 1u);
         break;
-    case 'J': gty_screen_erase_display(parser->screen, gty_param(parser, 0u, 0u, false)); break;
-    case 'K': gty_screen_erase_line(parser->screen, gty_param(parser, 0u, 0u, false)); break;
-    case 'm': gty_csi_sgr(parser); break;
+    case 'J': gty_screen_erase_display(parser->screen, csi_param(parser, 0u, 0u, false)); break;
+    case 'K': gty_screen_erase_line(parser->screen, csi_param(parser, 0u, 0u, false)); break;
+    case 'm': csi_sgr(parser); break;
     case 't':
         if (parser->param_count <= 1u && parser->csi_leader == 0u &&
             parser->screen->cell_width != 0u && parser->screen->cell_height != 0u) {
             char response[48];
-            uint32_t request = gty_param(parser, 0u, 0u, false);
+            uint32_t request = csi_param(parser, 0u, 0u, false);
             uint32_t height = parser->screen->cell_height, width = parser->screen->cell_width;
             if (request == 14u || request == 16u) {
                 if (request == 14u) { height *= parser->screen->rows; width *= parser->screen->cols; }
                 int length = fmt(response, sizeof(response), "\x1b[{};{};{}t", request == 14u ? 4u : 6u, height, width);
                 if (length <= 0 || (size_t)length >= sizeof(response)) parser->reply_status = GTY_CAPACITY_EXCEEDED;
-                else gty_reply(parser, response, (size_t)length);
+                else send_vt_reply(parser, response, (size_t)length);
             }
         }
         break;
@@ -406,7 +407,7 @@ static void gty_csi_dispatch(gty_vt_parser *parser, uint8_t final_byte) {
     case 'r':
         if (parser->param_count <= 2u)
             gty_screen_set_margins(parser->screen, amount - 1u,
-                gty_param(parser, 1u, parser->screen->rows, true) - 1u);
+                csi_param(parser, 1u, parser->screen->rows, true) - 1u);
         break;
     case 's': if (parser->param_count == 0u) gty_screen_save_cursor(parser->screen); break;
     case 'u': if (parser->param_count == 0u) gty_screen_restore_cursor(parser->screen); break;
@@ -509,9 +510,28 @@ gty_status gty_vt_parser_set_image_source(gty_vt_parser *parser, void *context, 
     parser->image_source_context = context; parser->image_source = reader; return GTY_OK;
 }
 
-static void gty_osc_finish(gty_vt_parser *parser, bool bel) {
+static bool is_kitty_osc(const gty_vt_parser *parser) {
+    return parser->string_is_osc && parser->osc_length >= sizeof(GTY_KITTY_OSC_PREFIX)-1u &&
+        memcmp(parser->osc_bytes,GTY_KITTY_OSC_PREFIX,sizeof(GTY_KITTY_OSC_PREFIX)-1u) == 0;
+}
+
+static void osc_finish(gty_vt_parser *parser, bool bel) {
     size_t index;
     const uint8_t *bytes = parser->osc_bytes;
+    if (is_kitty_osc(parser)) {
+        const size_t prefix = sizeof(GTY_KITTY_OSC_PREFIX)-1u;
+        size_t length = parser->osc_length-prefix;
+        if (parser->osc_invalid || length > sizeof(parser->image_command)) {
+            gty_images_cancel(parser->screen->images);
+            parser->reply_status = length > sizeof(parser->image_command) ? GTY_CAPACITY_EXCEEDED : GTY_INVALID_DATA;
+        } else {
+            parser->reply_status = gty_images_command(parser->screen,
+                vstr_from_buf((const char *)bytes+prefix,length),NULL,NULL,
+                parser->image_source_context,parser->image_source);
+            if (parser->reply_status != GTY_OK) gty_images_cancel(parser->screen->images);
+        }
+        return;
+    }
     if (parser->string_is_osc && parser->osc_length >= 4u && memcmp(bytes,"9;4;",4u) == 0) {
         if (!parser->osc_invalid && parser->reply_status == GTY_OK) {
             gty_status status = gty_progress_parse(vstr_from_buf((const char *)bytes+4u,parser->osc_length-4u),
@@ -614,7 +634,7 @@ static void gty_osc_finish(gty_vt_parser *parser, bool bel) {
         parser->reply_status = parser->title(parser->title_context, bytes + 2u, parser->osc_length - 2u);
 }
 
-static void gty_print(gty_vt_parser *parser, uint32_t codepoint, bool legacy) {
+static void print_codepoint(gty_vt_parser *parser, uint32_t codepoint, bool legacy) {
     static const uint32_t dec_special[] = {
         0x0020u, 0x25c6u, 0x2592u, 0x2409u, 0x240cu, 0x240du, 0x240au, 0x00b0u,
         0x00b1u, 0x2424u, 0x240bu, 0x2518u, 0x2510u, 0x250cu, 0x2514u, 0x253cu,
@@ -639,7 +659,7 @@ static void gty_print(gty_vt_parser *parser, uint32_t codepoint, bool legacy) {
     parser->reply_status = gty_screen_put(parser->screen, codepoint);
 }
 
-static void gty_utf8_start(gty_vt_parser *parser, uint8_t byte) {
+static void utf8_start(gty_vt_parser *parser, uint8_t byte) {
     if (byte >= 0xc2u && byte <= 0xdfu) {
         parser->utf8_codepoint = byte & 0x1fu; parser->utf8_remaining = 1u; parser->utf8_min = 0x80u;
     } else if ((byte & 0xf0u) == 0xe0u) {
@@ -649,7 +669,7 @@ static void gty_utf8_start(gty_vt_parser *parser, uint8_t byte) {
     } else parser->reply_status = GTY_INVALID_DATA;
 }
 
-static void gty_ground_byte(gty_vt_parser *parser, uint8_t byte) {
+static void ground_byte(gty_vt_parser *parser, uint8_t byte) {
     if (parser->utf8_remaining != 0u) {
         if ((byte & 0xc0u) != 0x80u) {
             parser->utf8_remaining = 0u;
@@ -676,7 +696,7 @@ static void gty_ground_byte(gty_vt_parser *parser, uint8_t byte) {
                 (cp >= UINT32_C(0xd800) && cp <= UINT32_C(0xdfff)) ||
                 (cp >= UINT32_C(0x80) && cp <= UINT32_C(0x9f)))
                 parser->reply_status = GTY_INVALID_DATA;
-            else gty_print(parser, cp, false);
+            else print_codepoint(parser, cp, false);
         }
         return;
     }
@@ -687,8 +707,8 @@ static void gty_ground_byte(gty_vt_parser *parser, uint8_t byte) {
     else if (byte == '\t') gty_screen_tab(parser->screen);
     else if (byte == 0x0eu) parser->screen->charsets.gl = 1u;
     else if (byte == 0x0fu) parser->screen->charsets.gl = 0u;
-    else if (byte >= 0x20u && byte <= 0x7eu) gty_print(parser, byte, true);
-    else if (byte >= 0x80u) gty_utf8_start(parser, byte);
+    else if (byte >= 0x20u && byte <= 0x7eu) print_codepoint(parser, byte, true);
+    else if (byte >= 0x80u) utf8_start(parser, byte);
 }
 
 gty_status gty_vt_parser_feed(gty_vt_parser *parser, const uint8_t *bytes, size_t length) {
@@ -705,7 +725,7 @@ gty_status gty_vt_parser_feed(gty_vt_parser *parser, const uint8_t *bytes, size_
     parser->reply_status = GTY_OK;
     for (index = 0u; index < length; ++index) {
         const uint8_t byte = bytes[index];
-        if (parser->state == GTY_VT_GROUND) gty_ground_byte(parser, byte);
+        if (parser->state == GTY_VT_GROUND) ground_byte(parser, byte);
         else if (parser->state == GTY_VT_APC_START) {
             parser->image_length = 0u;
             parser->state = byte == 'G' ? GTY_VT_KITTY : byte == 0x1bu ? GTY_VT_STRING_ESCAPE : GTY_VT_STRING;
@@ -726,9 +746,11 @@ gty_status gty_vt_parser_feed(gty_vt_parser *parser, const uint8_t *bytes, size_
             if (byte == 0x1bu) parser->state = GTY_VT_STRING_ESCAPE;
             else if (byte == 0x07u && parser->string_is_osc) {
                 parser->state = GTY_VT_GROUND;
-                gty_osc_finish(parser, true);
-            } else if (byte == 0x18u || byte == 0x1au)
+                osc_finish(parser, true);
+            } else if (byte == 0x18u || byte == 0x1au) {
+                if (is_kitty_osc(parser)) gty_images_cancel(parser->screen->images);
                 parser->state = GTY_VT_GROUND;
+            }
             else if (parser->string_is_osc && !parser->osc_invalid) {
                 if (parser->osc_length == sizeof(parser->osc_bytes)) parser->osc_invalid = true;
                 else parser->osc_bytes[parser->osc_length++] = byte;
@@ -736,8 +758,9 @@ gty_status gty_vt_parser_feed(gty_vt_parser *parser, const uint8_t *bytes, size_
         } else if (parser->state == GTY_VT_STRING_ESCAPE) {
             if (byte == '\\') {
                 parser->state = GTY_VT_GROUND;
-                gty_osc_finish(parser, false);
+                osc_finish(parser, false);
             } else if (byte == 0x18u || byte == 0x1au || (byte == 0x07u && parser->string_is_osc)) {
+                if (is_kitty_osc(parser)) gty_images_cancel(parser->screen->images);
                 parser->state = GTY_VT_GROUND;
             } else {
                 parser->osc_invalid = true;
@@ -757,7 +780,7 @@ gty_status gty_vt_parser_feed(gty_vt_parser *parser, const uint8_t *bytes, size_
                 parser->state = GTY_VT_CHARSET;
             } else if (byte >= 0x20u && byte <= 0x2fu) parser->state = GTY_VT_ESCAPE_IGNORE;
             else if (byte == 0x1bu) parser->state = GTY_VT_ESCAPE;
-            else if (byte < 0x20u && byte != 0x18u && byte != 0x1au) gty_ground_byte(parser, byte);
+            else if (byte < 0x20u && byte != 0x18u && byte != 0x1au) ground_byte(parser, byte);
             else {
                 parser->state = GTY_VT_GROUND;
                 switch (byte) {
@@ -765,7 +788,7 @@ gty_status gty_vt_parser_feed(gty_vt_parser *parser, const uint8_t *bytes, size_
                 case '8': gty_screen_restore_cursor(parser->screen); break;
                 case '=': parser->screen->input_modes.application_keypad = true; break;
                 case '>': parser->screen->input_modes.application_keypad = false; break;
-                case 'Z': gty_primary_attributes(parser); break;
+                case 'Z': primary_attributes(parser); break;
                 case 'N': parser->screen->charsets.single_shift = 2u; break;
                 case 'O': parser->screen->charsets.single_shift = 3u; break;
                 case 'n': parser->screen->charsets.gl = 2u; break;
@@ -792,7 +815,7 @@ gty_status gty_vt_parser_feed(gty_vt_parser *parser, const uint8_t *bytes, size_
         } else if (parser->state == GTY_VT_CHARSET) {
             if (byte == 0x1bu) parser->state = GTY_VT_ESCAPE;
             else if (byte == 0x18u || byte == 0x1au) parser->state = GTY_VT_GROUND;
-            else if (byte < 0x20u) gty_ground_byte(parser, byte);
+            else if (byte < 0x20u) ground_byte(parser, byte);
             else if (byte >= 0x30u && byte <= 0x7eu) {
                 uint8_t *charset = &parser->screen->charsets.sets[parser->charset_target];
                 if (byte == '0') *charset = GTY_CHARSET_DEC_SPECIAL;
@@ -804,10 +827,10 @@ gty_status gty_vt_parser_feed(gty_vt_parser *parser, const uint8_t *bytes, size_
             if (byte == 0x1bu) parser->state = GTY_VT_ESCAPE;
             else if (byte == 0x18u || byte == 0x1au || (byte >= 0x30u && byte <= 0x7eu))
                 parser->state = GTY_VT_GROUND;
-            else if (byte < 0x20u) gty_ground_byte(parser, byte);
+            else if (byte < 0x20u) ground_byte(parser, byte);
         } else if (byte == 0x18u || byte == 0x1au) parser->state = GTY_VT_GROUND;
         else if (byte == 0x1bu) parser->state = GTY_VT_ESCAPE;
-        else if (byte < 0x20u) gty_ground_byte(parser, byte);
+        else if (byte < 0x20u) ground_byte(parser, byte);
         else if (parser->csi_invalid && !(byte >= 0x40u && byte <= 0x7eu)) {
             /* Discard the entire unsupported/overflowed sequence until final. */
         } else if (parser->csi_intermediate != 0u && !(byte >= 0x40u && byte <= 0x7eu)) {
@@ -828,12 +851,12 @@ gty_status gty_vt_parser_feed(gty_vt_parser *parser, const uint8_t *bytes, size_
             parser->param_count == 0u && !parser->have_param && parser->csi_leader == 0u)
             parser->csi_leader = byte;
         else if (byte == ';' || byte == ':') {
-            gty_csi_finish_param(parser);
+            csi_finish_param(parser);
             if (byte == ':' && parser->param_count < 16u)
                 parser->subparam_mask |= (uint16_t)(1u << parser->param_count);
         }
         else if (byte >= 0x40u && byte <= 0x7eu) {
-            gty_csi_dispatch(parser, byte);
+            csi_dispatch(parser, byte);
             parser->state = GTY_VT_GROUND;
             parser->param_count = 0u; parser->current_param = 0u; parser->have_param = 0;
         } else parser->csi_invalid = true;

@@ -1,0 +1,69 @@
+{
+  "targets": {
+    "cleartty_common": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "status.c",
+          "drop.c",
+          "font_axes.c",
+          "font_families.c",
+          "image_codec.c",
+          "image_sender.c",
+          "allocation.c",
+          "owned_bytes.c",
+          "base64.c",
+          "gpu_budget.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "salts_core",
+          "salts_cstl"
+        ]
+      },
+      "private": {
+        "deps": [
+          "jpeg",
+          "cleartty_warnings"
+        ]
+      },
+      "variants": [
+        {
+          "when": {"config": ["release", "vt-fuzz"]},
+          "private": {"deps": ["png", "zlib"]}
+        },
+        {
+          "when": {"config": "release"},
+          "install": {
+            "assets": [
+              {"from": "$root/LICENSE", "to": "share/cleartty"},
+              {"from": "$root/NOTICE", "to": "share/cleartty"},
+              {"from": "$root/THIRD_PARTY_NOTICES.md", "to": "share/cleartty"},
+              {"from": "$root/themes", "to": "share/cleartty/themes"},
+              {"from": "$root/keybindings", "to": "share/cleartty/keybindings"},
+              {"from": "$root/shell-integration", "to": "share/cleartty/shell-integration"},
+              {"from": "$root/examples", "to": "share/cleartty/examples"},
+              {"from": "$root/assets/fonts/OFL.txt", "to": "share/cleartty/licenses/JetBrainsMonoNerdFont"}
+            ]
+          }
+        },
+        {
+          "when": {"config": "gcanvas"},
+          "private": {"deps": ["gcanvas_font_codecs"]}
+        }
+      ],
+      "install": {
+        "headers": [
+          {
+            "from": "$root/include",
+            "to": "include"
+          }
+        ]
+      }
+    }
+  }
+}

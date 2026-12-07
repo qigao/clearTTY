@@ -115,15 +115,15 @@ gty_status gty_session_poll_exit(gty_session *session, uint32_t *out_code) {
     if (status == GTY_OK) *out_code = code;
     return status;
 }
-static bool gty_session_input_valid(const gty_session *session, vstr bytes) {
+static bool session_input_valid(const gty_session *session, vstr bytes) {
     return session != NULL && (bytes.len == 0u || bytes.data != NULL);
 }
 gty_status gty_session_enqueue_input(gty_session *session, vstr bytes) {
-    if (!gty_session_input_valid(session, bytes)) return GTY_INVALID_ARGUMENT;
+    if (!session_input_valid(session, bytes)) return GTY_INVALID_ARGUMENT;
     return gty_session_backend_enqueue_input(&session->backend, session->io, bytes);
 }
 gty_status gty_session_enqueue_paste(gty_session *session, vstr bytes) {
-    if (!gty_session_input_valid(session, bytes)) return GTY_INVALID_ARGUMENT;
+    if (!session_input_valid(session, bytes)) return GTY_INVALID_ARGUMENT;
     return gty_session_backend_enqueue_paste(&session->backend, session->io, bytes);
 }
 gty_status gty_session_scroll_view(gty_session *session, int64_t rows) {
@@ -131,7 +131,7 @@ gty_status gty_session_scroll_view(gty_session *session, int64_t rows) {
     return gty_session_backend_scroll_view(&session->backend, session->io, rows);
 }
 gty_status gty_session_send_text(gty_session *session, vstr bytes) {
-    if (!gty_session_input_valid(session, bytes)) return GTY_INVALID_ARGUMENT;
+    if (!session_input_valid(session, bytes)) return GTY_INVALID_ARGUMENT;
     gty_status status = gty_session_scroll_view(session, INT64_MIN);
     return status == GTY_OK ? gty_session_enqueue_input(session, bytes) : status;
 }

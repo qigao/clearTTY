@@ -108,7 +108,7 @@ suite("Win32 ConPTY adapter") {
     }
 
     for (unsigned local=0u;local<2u;++local) {
-    it("qualifies pinned raw console byte conversion independently of the input producer local=%u",local) {
+    it("checks system Console API Unicode input from local and PTY producers local=%u",local) {
         launch_text=tstr_format("\"{}\" --unicode-input-{}",CLEARTTY_PTY_CHILD_PATH,local!=0u?"local":"transport");
         check_not_null(launch_text);
         check_equal(gty_pty_create(gty_heap_allocator(),80u,12u,tstr_to_v(launch_text),&owned_pty),GTY_OK);
@@ -122,11 +122,10 @@ suite("Win32 ConPTY adapter") {
         check_equal(gty_pty_write(owned_pty,(const uint8_t *)second,strlen(second),&written),GTY_OK);
         check_equal(written,strlen(second));
         check_equal(read_until(owned_pty,output,sizeof(output),"unicode-api-complete",&length),GTY_OK);
-        /* Characterizes the exact pinned1.25.260930003 host limitation. This
-         * passing assertion does not certify correct legacy UTF8 input. When
-         * updating that dependency, require proper UTF8 and retire this known
-         * failure expectation alongside the tracked TODO observation. */
-        check_true(contains_bytes(output,length,"unicode-byte-result:e4b8adefbfbdefbfbd5a"));
+        /* ReadConsoleW must preserve the exact pair above. The system host
+         * can also split the surrogate pair into two U+FFFD in ReadFile. */
+        check_true(contains_bytes(output,length,"unicode-byte-result:e4b8adf09f98805a") ||
+                   contains_bytes(output,length,"unicode-byte-result:e4b8adefbfbdefbfbd5a"));
         check_equal(gty_pty_wait(owned_pty,2000u,&code),GTY_OK); check_equal(code,(uint32_t)0u);
     }
     }

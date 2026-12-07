@@ -32,7 +32,7 @@ suite("selected Base64 payload ownership") {
         gty_base64_payload_destroy(&payload);
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
-    it("initializes one codec safely for independent concurrent allocator owners") {
+    it("decodes independently for concurrent allocator owners") {
         for (size_t i=0u;i<8u;++i) {
             workers[i]=(base64_thread_probe){.memory={.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}};
             check_equal(sync_thread_create(&workers[i].thread,base64_thread_run,&workers[i]),SALTS_OK);
@@ -80,7 +80,14 @@ suite("selected Base64 payload ownership") {
         check_null(payload.storage.bytes.data); check_null(payload.bytes.data);
     }
     }
-    const char *invalid[]={"", "!", "A===", "QQ=", "QQ==!", "Q Q=", "QQ==\n"};
+    it("preserves legacy acceptance of unused nonzero padding bits") {
+        check_equal(gty_base64_decode(allocation_probe_allocator(&memory),vstr_from_cstr("QR=="),1u,&payload),GTY_OK);
+        check_equal(payload.bytes.data,"A");
+        gty_base64_payload_destroy(&payload);
+        check_equal(gty_base64_decode(allocation_probe_allocator(&memory),vstr_from_cstr("YmFyZm9="),5u,&payload),GTY_OK);
+        check_equal(payload.bytes.data,"barfo");
+    }
+    const char *invalid[]={"", "!", "A===", "QQ=", "QQ==!", "Q Q=", "QQ==\n", "QQ==QR=="};
     for (size_t i=0u;i<sizeof(invalid)/sizeof(*invalid);++i) {
     it("preserves the codec's malformed-input rejection case=%zu",i) {
         check_equal(gty_base64_decode(allocation_probe_allocator(&memory),vstr_from_cstr(invalid[i]),64u,&payload),GTY_INVALID_DATA);

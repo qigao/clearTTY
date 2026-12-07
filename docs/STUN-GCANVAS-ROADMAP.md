@@ -556,3 +556,91 @@ new exact-head native jobs against Stun #504 before adding a released
 SDK consumer. Registry and triplet alignment are not by themselves
 proof of binary identity. The shared dependency closure does not
 qualify TerminalCanvas or the retired vendor rollback patches.
+
+
+### First gCanvas desktop host
+
+Use the gCanvas 0.0.9 Window and OpenGL Context on their owner thread.
+The C bridge opens canonical native TermIO and binds the shared
+RenderScene to its native source provider. The bridge owns one bounded
+snapshot and copies input into the existing queue. The renderer in
+`src/render/gcanvas` borrows that snapshot during each frame. It submits
+backgrounds before graphemes and retains no cell views. Resize prepares
+the replacement snapshot before asking RenderScene to resize the PTY.
+Shutdown removes window subscriptions before retiring TermIO.
+A full replacement of the Win32 application needs the positioned glyph,
+media, normalized input and application-shell contracts above.
+
+Direct gCanvas provides a published cross-platform window and renderer
+for this stage. The old Win32 application has been removed. The `release-mingw` profile
+continues to build standalone tools and core regression targets. The Linux and macOS profiles
+share the same host code and use the existing POSIX PTY implementation.
+The smoke mode hides the window, suppresses the cursor, checks actual
+gCanvas pixel readback for rendered child text, and requires the native
+child's exact exit status. Windows is locally verified; Linux CI adds an
+Xvfb smoke run, and macOS CI builds the host.
+
+
+#### Desktop library boundaries
+
+| Responsibility | Owner |
+| --- | --- |
+| Window, scale, resize and normalized desktop events | gCanvas Window in the desktop host |
+| Frame commands and presentation | The gCanvas renderer consumes a ClearTTY RenderScene snapshot on the window thread |
+| Cell content, graphemes, row damage and snapshot validation | Shared ClearTTY C core |
+| Child launch, I/O, exit, window-size propagation, file services and system integration | Native ClearTTY providers |
+| Clipboard and IME | Use the gCanvas Window capabilities when available. ClearTTY owns selection, paste framing and OSC52 permissions. |
+
+Keep the existing WGL library API and its regression fixtures while
+the gCanvas renderer is qualified. The desktop executable links the
+gCanvas renderer and native transport. Advanced text and terminal image
+parity need a bounded atlas and media lifecycle. gCanvas can update
+image pixels and draw source rectangles. Context-owned images persist
+until context teardown, so the terminal must reuse its storage across
+frames. Existing core consumers can continue to use the same C render
+and transport interfaces during migration.
+
+#### Inline terminal images
+
+The desktop renderer consumes retained RGBA image entries from RenderScene.
+The C bridge crops destination and source rectangles together. Images are
+ordered by z-index and image ID and drawn between the default background,
+explicit cell backgrounds, and glyphs, or above glyphs and cursor. Image
+textures use straight RGBA and gCanvas blending.
+
+The SDK's public image API keeps dimensions fixed after creation. The window
+owner packs the visible immutable image versions with edge padding into
+the smallest suitable 256, 1024 or 4096 square atlas. It creates at most
+one texture per size and uploads again only when the visible image set
+changes. An unchanged set reuses the same atlas even as placement and
+clipping change. Retaining snapshot image references protects identity
+during reuse, including when a child overwrites an existing image ID.
+The owner releases those references when their atlas content is replaced
+or when the view no longer contains images.
+
+The three RGBA8 sizes total 68.25 MiB of nominal texture storage if all
+are used, plus the Context's retained CPU copies and one temporary upload
+buffer of at most 64 MiB. If the padded visible set cannot fit in the
+largest atlas, the renderer reports a capacity error. This limit concerns
+painting a frame and is independent of the terminal image-store admission
+limits. Reuse of fixed textures avoids Context recreation while the public
+SDK ties image lifetime to its Context. Native PTY fixtures can exercise
+direct Kitty input without changing the existing protocol parser.
+
+#### Positioned text and intrinsic color glyphs
+
+The desktop `--shaped` path uses the existing ClearTTY font reader,
+HarfBuzz row shaping and glyph geometry. The reader supplies the same
+bounded exact-file input on each desktop platform. The window thread owns
+one font and uploads one immutable 4096 × 4096 texture with nearest filtering.
+The texture uses `CoverageR8` for a monochrome atlas or straight RGBA for a
+color atlas. Fixed-color glyphs use their original RGB and terminal opacity.
+Monochrome glyphs in either atlas use the terminal foreground. The row's
+240-record stack buffer is reused between rows. Capacity errors, layered
+glyph paints and backend errors end the operation explicitly.
+
+Direct gCanvas text remains the default. The window thread uploads the atlas
+when `--shaped` opens a font. A full atlas copy occupies 16 MiB in R8 or
+64 MiB in RGBA. A 64 MiB scratch buffer converts the premultiplied color atlas
+at startup and is released after the Context takes its copy. The font is
+destroyed with the view, and the Context retires its texture on window teardown.

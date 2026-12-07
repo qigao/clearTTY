@@ -49,7 +49,9 @@ gty_status gty_pty_write(gty_pty *pty, const uint8_t *bytes, size_t length,
                          size_t *out_written);
 gty_status gty_pty_resize(gty_pty *pty, uint16_t cols, uint16_t rows);
 gty_status gty_pty_close_input(gty_pty *pty);
-/* Terminates the owned process tree and closes the console session. */
+/* Terminates the owned process tree and closes the console session. On
+ * Windows, keep draining output on another thread until close returns.
+ * With quiescent I/O, destroy can instead discard the pending output. */
 gty_status gty_pty_close(gty_pty *pty);
 
 /* UINT32_MAX requests an infinite wait. */

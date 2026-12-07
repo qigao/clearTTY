@@ -14,6 +14,7 @@ static gty_status resize_observe_native(gty_pty *pty, uint16_t cols, uint16_t ro
 #include <tinytest.h>
 #include "allocation_fixture.h"
 #include <windows.h>
+#include "termio_output_fixture.h"
 #include "osc52_termio_cases.h"
 #include "sync_output_termio_cases.h"
 #include "semantic_termio_cases.h"
@@ -706,32 +707,39 @@ suite("threaded terminal IO") {
         check_null(queued_termio);
     }
 
-    it("roundtrips Kitty queries and immutable image replacement through real ConPTY") {
+    it("publishes immutable Kitty image replacement and placeholders from VT output") {
         uint32_t width, height;
+        size_t copied;
         check_equal(gty_termio_create_with_metrics(gty_heap_allocator(), 40u, 4u,
-            vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\" --kitty-images"),
+            vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\""),
             32u, 8u, 16u, &queued_termio), GTY_OK);
         check_equal(gty_render_state_init(gty_heap_allocator(), &queued_state, 4u, 40u), GTY_OK);
-        check_equal(wait_for_rows_stage(queued_termio, &queued_state, "kitty-image-ready"), GTY_OK);
+        check_equal(wait_for_text(queued_termio, &queued_state, "cleartty-ready", &copied), GTY_OK);
+        check_equal(termio_fixture_feed_output(queued_termio,
+            "\x1b[H\x1b_Ga=T,i=7,q=2,C=1,c=2,r=1,f=24,s=2,v=1;/wAA/wAA\x1b\\"), GTY_OK);
+        check_equal(gty_termio_sync_render_state(queued_termio, &queued_state, &copied), GTY_OK);
         check_equal(queued_state.images.count, (size_t)1u);
         const uint8_t *pixels = gty_image_pixels_data(queued_state.images.draws[0].pixels, &width, &height);
         check_equal(width, 2u); check_equal(height, 1u); check_equal(pixels[0], (uint8_t)255u);
-        check_equal(gty_termio_enqueue_input(queued_termio, (const uint8_t *)"n", 1u), GTY_OK);
-        check_equal(wait_for_rows_stage(queued_termio, &queued_state, "kitty-image-replaced"), GTY_OK);
+        check_equal(termio_fixture_feed_output(queued_termio,
+            "\x1b_Ga=T,i=7,q=2,C=1,c=2,r=1,f=24,s=2,v=1;AP8AAP8A\x1b\\"), GTY_OK);
+        check_equal(gty_termio_sync_render_state(queued_termio, &queued_state, &copied), GTY_OK);
         check_equal(queued_state.images.count, (size_t)1u);
         pixels = gty_image_pixels_data(queued_state.images.draws[0].pixels, &width, &height);
         check_equal(pixels[1], (uint8_t)255u);
-        check_equal(gty_termio_enqueue_input(queued_termio, (const uint8_t *)"n", 1u), GTY_OK);
-        check_equal(wait_for_rows_stage(queued_termio, &queued_state, "kitty-unicode-ready"), GTY_OK);
+        check_equal(termio_fixture_feed_output(queued_termio,
+            "\x1b_Ga=d,d=i,i=7\x1b\\\x1b_Ga=p,i=7,p=7,U=1,q=2,c=2,r=1\x1b\\"
+            "\x1b[H\x1b[38;5;7;58;5;7m\xf4\x8e\xbb\xae\xcc\x85\xcc\x85\xf4\x8e\xbb\xae"
+            "\x1b_Ga=T,i=8,p=8,P=7,Q=7,H=3,V=1,q=2,c=1,r=1,f=24,s=1,v=1;AAD/\x1b\\"), GTY_OK);
+        check_equal(gty_termio_sync_render_state(queued_termio, &queued_state, &copied), GTY_OK);
         check_equal(queued_state.images.count, (size_t)2u);
         check_equal(queued_state.images.draws[1].image_id, 8u); check_equal(queued_state.images.draws[1].x, 3.f);
         gty_grapheme_metadata metadata;
         check_equal(gty_grapheme_get_metadata(queued_state.graphemes, &queued_state.cells[0].codepoint, &metadata), GTY_OK);
         check_equal(metadata.foreground_index, 7u); check_equal(metadata.underline_index, 7u);
-        check_equal(gty_termio_enqueue_input(queued_termio, (const uint8_t *)"n", 1u), GTY_OK);
-        check_equal(wait_for_rows_stage(queued_termio, &queued_state, "kitty-unicode-cleared"), GTY_OK);
+        check_equal(termio_fixture_feed_output(queued_termio, "\x1b_Ga=d,d=i,i=7,p=7\x1b\\"), GTY_OK);
+        check_equal(gty_termio_sync_render_state(queued_termio, &queued_state, &copied), GTY_OK);
         check_equal(queued_state.images.count, (size_t)0u);
-        check_equal(gty_termio_enqueue_input(queued_termio, (const uint8_t *)"n", 1u), GTY_OK);
     }
     it("renders original preedit without writing it to ConPTY history or clipboard and restores on clear") {
         const uint8_t attrs[] = {0u,0u,1u}; size_t copied, length; uint32_t row, col, ime_row, ime_col;
@@ -1701,12 +1709,17 @@ suite("threaded terminal IO") {
         check_equal(wait_for_text(queued_termio, &queued_state, "keypad-ok", &copied), GTY_OK);
     }
 
-    it("routes passthrough query replies alongside both GUI input producer modes") {
+    it("routes Kitty keyboard query replies alongside both GUI input producer modes") {
         unsigned synchronous;
         for (synchronous = 0u; synchronous < 2u; ++synchronous) {
             size_t copied, written;
-            check_equal(gty_termio_create(gty_heap_allocator(), 40u, 8u,
-                vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\" --queries"), &queued_termio), GTY_OK);
+            const gty_session_options options = {
+                .cols = 40u, .rows = 8u, .cell_width = 8u, .cell_height = 16u,
+                .command_line = vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\" --queries"),
+                .cursor_style = GTY_CURSOR_DEFAULT_STYLE,
+                .colors = gty_terminal_colors_defaults(), .keyboard_protocol = true
+            };
+            check_equal(gty_termio_launch(gty_heap_allocator(), &options, &queued_termio), GTY_OK);
             check_equal(gty_render_state_init(gty_heap_allocator(), &queued_state, 8u, 40u), GTY_OK);
             {
                 gty_status status = wait_for_text(queued_termio, &queued_state, "queries-ok", &copied);
@@ -1718,10 +1731,6 @@ suite("threaded terminal IO") {
                 }
                 check_equal(status, GTY_OK);
             }
-            check_true(queued_state.background_override); check_true(queued_state.cursor_override);
-            check_equal(queued_state.cursor_color,UINT32_C(0x2468acff));
-            check_equal(queued_state.background_color,UINT32_C(0x010203ff));
-            check_equal(queued_state.cells[0].foreground,UINT32_C(0xabcdefff));
             if (synchronous != 0u) {
                 check_equal(gty_termio_write(queued_termio, (const uint8_t *)"typed", 5u, &written), GTY_OK);
                 check_equal(written, (size_t)5u);

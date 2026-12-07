@@ -260,7 +260,7 @@ cleanup:
     return status;
 }
 
-static gty_status gty_win32_read_file_impl(stl_allocator allocator, const char *path, size_t max_bytes,
+static gty_status win32_read_file_impl(stl_allocator allocator, const char *path, size_t max_bytes,
     vstr *out,gty_win32_source *source) {
     if (!gty_allocator_valid(allocator) || path == NULL || path[0] == '\0' || max_bytes == 0u || out == NULL) return GTY_INVALID_ARGUMENT;
     if (out->data != NULL || out->len != 0u) return GTY_INVALID_STATE;
@@ -320,7 +320,7 @@ gty_status gty_win32_read_file(stl_allocator allocator,const char *path,size_t m
     if (out->bytes.data != NULL || out->bytes.len != 0u || out->allocator.context != NULL ||
         out->allocator.allocate != NULL || out->allocator.deallocate != NULL) return GTY_INVALID_STATE;
     vstr bytes = {0};
-    gty_status status = gty_win32_read_file_impl(allocator,path,max_bytes,&bytes,NULL);
+    gty_status status = win32_read_file_impl(allocator,path,max_bytes,&bytes,NULL);
     if (status == GTY_OK) *out = (gty_win32_file){bytes,allocator};
     return status;
 }
@@ -367,7 +367,7 @@ gty_status gty_win32_read_source(stl_allocator allocator, const char *path, size
         status = GTY_INVALID_DATA; goto cleanup;
     }
     gty_win32_source candidate = {.allocator=allocator};
-    status = gty_win32_read_file_impl(allocator, canonical, max_bytes, &candidate.text,&candidate);
+    status = win32_read_file_impl(allocator, canonical, max_bytes, &candidate.text,&candidate);
     if (status == GTY_OK) { candidate.path = vstr_from_buf(canonical,canonical_bytes-1u); canonical = NULL; *out = candidate; }
 cleanup:
     if (canonical != NULL) allocator.deallocate(allocator.context,canonical,canonical_bytes);

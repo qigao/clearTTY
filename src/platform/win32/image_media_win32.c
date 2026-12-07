@@ -6,7 +6,7 @@
 
 enum { GTY_IMAGE_NATIVE_PATH_UNITS = 32768, GTY_IMAGE_READ_CHUNK = 1024 * 1024 };
 
-static gty_status gty_image_wide(stl_allocator allocator, vstr name, wchar_t **out, size_t *out_bytes) {
+static gty_status image_wide(stl_allocator allocator, vstr name, wchar_t **out, size_t *out_bytes) {
     *out = NULL;
     if (!vstr_is_valid(name) || name.len == 0u || name.len > GTY_IMAGE_MAX_NAME_BYTES ||
         memchr(name.data, 0, name.len) != NULL) return GTY_INVALID_DATA;
@@ -21,8 +21,8 @@ static gty_status gty_image_wide(stl_allocator allocator, vstr name, wchar_t **o
     }
     wide[units] = L'\0'; *out = wide; *out_bytes = bytes; return GTY_OK;
 }
-static bool gty_image_separator(wchar_t c) { return c == L'\\' || c == L'/'; }
-static bool gty_image_device_component(const wchar_t *name, size_t length) {
+static bool image_separator(wchar_t c) { return c == L'\\' || c == L'/'; }
+static bool image_device_component(const wchar_t *name, size_t length) {
     size_t base = 0u;
     while (base < length && name[base] != L'.') ++base;
     while (base != 0u && name[base - 1u] == L' ') --base;
@@ -37,23 +37,23 @@ static bool gty_image_device_component(const wchar_t *name, size_t length) {
     }
     return false;
 }
-static bool gty_image_local_path(const wchar_t *path) {
+static bool image_local_path(const wchar_t *path) {
     if (!(((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) &&
-        path[1] == L':' && gty_image_separator(path[2]))) return false;
+        path[1] == L':' && image_separator(path[2]))) return false;
     for (size_t start = 3u, pos = 3u;; ++pos) {
         if (path[pos] == L':') return false; /* No alternate data streams. */
-        if (path[pos] == 0 || gty_image_separator(path[pos])) {
+        if (path[pos] == 0 || image_separator(path[pos])) {
             size_t length = pos - start;
             bool dots = (length == 1u && path[start] == L'.') ||
                 (length == 2u && path[start] == L'.' && path[start + 1u] == L'.');
-            if (length != 0u && !dots && (gty_image_device_component(path + start, length) ||
+            if (length != 0u && !dots && (image_device_component(path + start, length) ||
                 path[pos - 1u] == L'.' || path[pos - 1u] == L' ')) return false;
             if (path[pos] == 0) return true;
             start = pos + 1u;
         }
     }
 }
-static gty_status gty_image_final_path(stl_allocator allocator, HANDLE file, wchar_t **out, size_t *out_bytes) {
+static gty_status image_final_path(stl_allocator allocator, HANDLE file, wchar_t **out, size_t *out_bytes) {
     *out = NULL;
     DWORD needed = GetFinalPathNameByHandleW(file, NULL, 0u, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
     if (needed == 0u) return GTY_IO_ERROR;
@@ -65,12 +65,12 @@ static gty_status gty_image_final_path(stl_allocator allocator, HANDLE file, wch
     DWORD length = GetFinalPathNameByHandleW(file, path, needed + 1u, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
     if (length == 0u || length > needed) { allocator.deallocate(allocator.context, path, bytes); return GTY_IO_ERROR; }
     /* Only strip a namespace prefix supplied by the OS, never from input. */
-    if (length < 7u || wcsncmp(path, L"\\\\?\\", 4u) != 0 || !gty_image_local_path(path + 4u)) {
+    if (length < 7u || wcsncmp(path, L"\\\\?\\", 4u) != 0 || !image_local_path(path + 4u)) {
         allocator.deallocate(allocator.context, path, bytes); return GTY_INVALID_DATA;
     }
     *out = path; *out_bytes = bytes; return GTY_OK;
 }
-static gty_status gty_image_temp_path(stl_allocator allocator, const wchar_t *file_path) {
+static gty_status image_temp_path(stl_allocator allocator, const wchar_t *file_path) {
     DWORD needed = GetTempPathW(0u, NULL);
     if (needed == 0u) return GTY_IO_ERROR;
     if (needed >= GTY_IMAGE_NATIVE_PATH_UNITS) return GTY_CAPACITY_EXCEEDED;
@@ -80,17 +80,17 @@ static gty_status gty_image_temp_path(stl_allocator allocator, const wchar_t *fi
     wchar_t *temp = storage, *canonical = NULL;
     DWORD count = GetTempPathW(needed + 1u, temp);
     HANDLE root = INVALID_HANDLE_VALUE;
-    if (count == 0u || count > needed || !gty_image_local_path(temp)) status = GTY_IO_ERROR;
+    if (count == 0u || count > needed || !image_local_path(temp)) status = GTY_IO_ERROR;
     else {
         root = CreateFileW(temp, 0u, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
         if (root == INVALID_HANDLE_VALUE) status = GTY_IO_ERROR;
-        else status = gty_image_final_path(allocator, root, &canonical, &canonical_bytes);
+        else status = image_final_path(allocator, root, &canonical, &canonical_bytes);
     }
     if (status == GTY_OK) {
         size_t length = wcslen(canonical), file_length = wcslen(file_path);
-        while (length != 0u && gty_image_separator(canonical[length - 1u])) --length;
-        if (file_length <= length || !gty_image_separator(file_path[length]) ||
+        while (length != 0u && image_separator(canonical[length - 1u])) --length;
+        if (file_length <= length || !image_separator(file_path[length]) ||
             /* Both paths came from normalized handles. Require exact spelling
              * so case-sensitive Windows directories cannot spoof containment. */
             CompareStringOrdinal(canonical, (int)length, file_path, (int)length, FALSE) != CSTR_EQUAL ||
@@ -100,14 +100,14 @@ static gty_status gty_image_temp_path(stl_allocator allocator, const wchar_t *fi
     if (canonical != NULL) allocator.deallocate(allocator.context, canonical, canonical_bytes);
     allocator.deallocate(allocator.context, temp, temp_bytes); return status;
 }
-static gty_status gty_image_read_disk(stl_allocator allocator, const wchar_t *path, const gty_image_source *source, gty_owned_bytes *out) {
+static gty_status image_read_disk(stl_allocator allocator, const wchar_t *path, const gty_image_source *source, gty_owned_bytes *out) {
     HANDLE metadata = INVALID_HANDLE_VALUE, file = INVALID_HANDLE_VALUE;
     wchar_t *canonical = NULL; size_t canonical_bytes = 0u;
     gty_owned_bytes data = {0};
     gty_status status = GTY_OK;
     WIN32_FILE_ATTRIBUTE_DATA attributes;
     FILE_STANDARD_INFO info;
-    if (!gty_image_local_path(path) || !GetFileAttributesExW(path, GetFileExInfoStandard, &attributes) ||
+    if (!image_local_path(path) || !GetFileAttributesExW(path, GetFileExInfoStandard, &attributes) ||
         (attributes.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) != 0u) return GTY_INVALID_DATA;
     /* Access zero is metadata-only, including when following a symlink. Data
      * access is requested only after regular-file and resolved-path admission. */
@@ -117,8 +117,8 @@ static gty_status gty_image_read_disk(stl_allocator allocator, const wchar_t *pa
     if (GetFileType(metadata) != FILE_TYPE_DISK ||
         !GetFileInformationByHandleEx(metadata, FileStandardInfo, &info, sizeof(info)) || info.Directory)
         status = GTY_INVALID_DATA;
-    if (status == GTY_OK) status = gty_image_final_path(allocator, metadata, &canonical, &canonical_bytes);
-    if (status == GTY_OK && source->medium == 't') status = gty_image_temp_path(allocator, canonical);
+    if (status == GTY_OK) status = image_final_path(allocator, metadata, &canonical, &canonical_bytes);
+    if (status == GTY_OK && source->medium == 't') status = image_temp_path(allocator, canonical);
     if (status == GTY_OK) {
         file = ReOpenFile(metadata, GENERIC_READ | (source->medium == 't' ? DELETE : 0u),
             FILE_SHARE_READ, FILE_FLAG_SEQUENTIAL_SCAN);
@@ -159,7 +159,7 @@ cleanup:
     else gty_owned_bytes_destroy(&data);
     return status;
 }
-static gty_status gty_image_read_mapping(stl_allocator allocator, const wchar_t *name, const gty_image_source *source, gty_owned_bytes *out) {
+static gty_status image_read_mapping(stl_allocator allocator, const wchar_t *name, const gty_image_source *source, gty_owned_bytes *out) {
     uint32_t length = source->size != 0u ? source->size : source->expected_size;
     if (length == 0u) return GTY_INVALID_DATA;
     if (length > GTY_IMAGE_MAX_SOURCE_BYTES) return GTY_CAPACITY_EXCEEDED;
@@ -188,10 +188,10 @@ gty_status gty_win32_read_image_source(stl_allocator allocator, void *context, c
     if (!gty_owned_bytes_empty(out)) return GTY_INVALID_STATE;
     if (source->medium != 'f' && source->medium != 't' && source->medium != 's') return GTY_INVALID_ARGUMENT;
     wchar_t *name; size_t name_bytes;
-    gty_status status = gty_image_wide(allocator, source->name, &name, &name_bytes);
+    gty_status status = image_wide(allocator, source->name, &name, &name_bytes);
     if (status != GTY_OK) return status;
     gty_owned_bytes data = {0};
-    status = source->medium == 's' ? gty_image_read_mapping(allocator,name, source, &data) : gty_image_read_disk(allocator, name, source, &data);
+    status = source->medium == 's' ? image_read_mapping(allocator,name, source, &data) : image_read_disk(allocator, name, source, &data);
     allocator.deallocate(allocator.context, name, name_bytes);
     if (status == GTY_OK) *out = data;
     return status;

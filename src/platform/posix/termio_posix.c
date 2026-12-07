@@ -4,6 +4,7 @@
 #include "../../common/owned_bytes_internal.h"
 #include "posix_io_internal.h"
 #include "../link_current_internal.h"
+#include "../termio_selection_internal.h"
 #include "../../term/navigation_owner_internal.h"
 #include "../../term/preedit_owner_internal.h"
 #include "../../term/clipboard_owner_internal.h"
@@ -841,7 +842,7 @@ static gty_status execute_worker_request(gty_posix_termio *io, worker_request *r
         return GTY_OK;
     case WORKER_SELECTION_COPY:
         return gty_selection_owner_copy(&io->selected, screen,
-            request->destination, request->capacity, request->out_length);
+            request->strict, request->destination, request->capacity, request->out_length);
     case WORKER_FIND:
         if (io->stopped) return GTY_INVALID_STATE;
         return gty_navigation_find(&io->selected, screen, request->query, request->query_length,
@@ -1291,14 +1292,24 @@ gty_status gty_termio_selection_get(gty_termio *io, gty_selection *out_selection
     worker_request request = {.kind = WORKER_SELECTION_GET, .out_selection = out_selection};
     return worker_call(io, &request);
 }
-gty_status gty_termio_copy_for_clipboard(gty_termio *io, char *destination,
-    size_t capacity, size_t *out_length) {
-    worker_request request = {.kind = WORKER_SELECTION_COPY, .destination = destination,
+static gty_status termio_copy_selection_mode(gty_termio *io, bool selection_only,
+    char *destination, size_t capacity, size_t *out_length) {
+    worker_request request = {.kind = WORKER_SELECTION_COPY, .strict = selection_only, .destination = destination,
         .capacity = capacity, .out_length = out_length};
     return worker_call(io, &request);
 }
 
-static gty_status gty_termio_find_mode(gty_termio *io, vstr query, bool regex,
+gty_status gty_termio_copy_for_clipboard(gty_termio *io, char *destination,
+    size_t capacity, size_t *out_length) {
+    return termio_copy_selection_mode(io, false, destination, capacity, out_length);
+}
+
+gty_status gty_termio_copy_selection(gty_termio *io, char *destination,
+    size_t capacity, size_t *out_length) {
+    return termio_copy_selection_mode(io, true, destination, capacity, out_length);
+}
+
+static gty_status termio_find_mode(gty_termio *io, vstr query, bool regex,
     bool backwards, bool restart, gty_search_match *out_match) {
     if (io == NULL || out_match == NULL) return GTY_INVALID_ARGUMENT;
     uint32_t scalars[GTY_SEARCH_MAX_CODEPOINTS];
@@ -1311,11 +1322,11 @@ static gty_status gty_termio_find_mode(gty_termio *io, vstr query, bool regex,
 }
 gty_status gty_termio_find(gty_termio *io, vstr query, bool backwards, bool restart,
     gty_search_match *out_match) {
-    return gty_termio_find_mode(io, query, false, backwards, restart, out_match);
+    return termio_find_mode(io, query, false, backwards, restart, out_match);
 }
 gty_status gty_termio_find_regex(gty_termio *io, vstr pattern, bool backwards, bool restart,
     gty_search_match *out_match) {
-    return gty_termio_find_mode(io, pattern, true, backwards, restart, out_match);
+    return termio_find_mode(io, pattern, true, backwards, restart, out_match);
 }
 gty_status gty_termio_shell_action(gty_termio *io, bool output, bool backwards, bool *out_changed) {
     if (out_changed == NULL) return GTY_INVALID_ARGUMENT;

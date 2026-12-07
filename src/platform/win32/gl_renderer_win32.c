@@ -12,7 +12,7 @@
 #include "colr_shader.h"
 
 /* glad 1 has global dispatch. Only initialization accesses it, under this lock. */
-static SRWLOCK gty_gl_loader_lock = SRWLOCK_INIT;
+static SRWLOCK gl_loader_lock = SRWLOCK_INIT;
 enum { GTY_GL_CONTINUOUS_WAIT_MS = 16 };
 
 #define GTY_GL_FUNCTIONS(X) \
@@ -64,15 +64,15 @@ enum { GTY_GL_CONTINUOUS_WAIT_MS = 16 };
     X(PFNGLDRAWARRAYSINSTANCEDPROC, DrawArraysInstanced) \
     X(PFNGLREADPIXELSPROC, ReadPixels)
 
-typedef struct gty_gl_api {
+typedef struct gl_api {
 #define GTY_GL_FIELD(type, name) type name;
     GTY_GL_FUNCTIONS(GTY_GL_FIELD)
 #undef GTY_GL_FIELD
-} gty_gl_api;
+} gl_api;
 
-typedef struct gty_grid_color { uint32_t background, decoration, flags, foreground; } gty_grid_color;
-typedef struct gty_gl_image { gty_image_pixels *pixels; GLuint texture; uint64_t bytes; } gty_gl_image;
-_Static_assert(sizeof(gty_grid_color) == 16u, "std430 uvec4 grid colors");
+typedef struct grid_color { uint32_t background, decoration, flags, foreground; } grid_color;
+typedef struct gl_image { gty_image_pixels *pixels; GLuint texture; uint64_t bytes; } gl_image;
+_Static_assert(sizeof(grid_color) == 16u, "std430 uvec4 grid colors");
 
 struct gty_gl_renderer {
     gty_gl_renderer_config config;
@@ -89,15 +89,15 @@ struct gty_gl_renderer {
     GLuint extra_textures[(GTY_FONT_ATLAS_MAX-1)];
     gty_paint_instruction *paints;
     uint32_t paint_count;
-    gty_grid_color *background_colors;
+    grid_color *background_colors;
     HDC dc;
     HGLRC context;
     DWORD owner;
-    gty_gl_api gl;
+    gl_api gl;
     GLuint programs[3];
     GLuint image_program;
     GLuint present_program;
-    gty_gl_image images[GTY_IMAGE_MAX_DRAWS];
+    gl_image images[GTY_IMAGE_MAX_DRAWS];
     gty_image_draw_list image_draws;
     GLuint vao, cells, backgrounds, paint_buffer, texture, framebuffer, frame_texture;
     size_t cell_count;
@@ -116,12 +116,12 @@ struct gty_gl_renderer {
     volatile LONG status;
 };
 
-static GLuint *gty_gl_atlas_texture(gty_gl_renderer *r, size_t index) {
+static GLuint *gl_atlas_texture(gty_gl_renderer *r, size_t index) {
     return index == 0u ? &r->texture : &r->extra_textures[index-1u];
 }
 /* CPU buffers move as one ownership group at update ACK. Metadata never
  * moves, so its allocator is independent of the current config/buffer owner. */
-static void gty_gl_cpu_release(gty_gl_renderer *r) {
+static void gl_cpu_release(gty_gl_renderer *r) {
     stl_allocator allocator=r->config.allocator;
     if (r->atlas!=NULL) allocator.deallocate(allocator.context,r->atlas,r->cpu_atlas_bytes);
     if (r->background_colors!=NULL) allocator.deallocate(allocator.context,r->background_colors,r->cpu_background_bytes);
@@ -133,52 +133,52 @@ static void gty_gl_cpu_release(gty_gl_renderer *r) {
     r->atlas=NULL; r->background_colors=NULL; r->paints=NULL;
     r->cpu_atlas_bytes=r->cpu_background_bytes=r->cpu_paint_bytes=0u;
 }
-static gty_atlas_format gty_gl_atlas_format(const gty_gl_renderer *r, size_t index) {
+static gty_atlas_format gl_atlas_format(const gty_gl_renderer *r, size_t index) {
     return index == 0u ? r->config.atlas_format : r->extra_formats[index-1u];
 }
-static void gty_gl_fail(gty_gl_renderer *r, gty_status status);
+static void gl_fail(gty_gl_renderer *r, gty_status status);
 static gty_status gty_gl_check(gty_gl_renderer *r);
-static void gty_gl_uncharge(gty_gl_renderer *r, uint64_t bytes) {
+static void gl_uncharge(gty_gl_renderer *r, uint64_t bytes) {
     if (bytes > r->gpu_bytes || gty_gpu_budget_release(r->gpu_budget,bytes) != GTY_OK) abort();
     r->gpu_bytes -= bytes;
 }
-static gty_status gty_gl_charge(gty_gl_renderer *r, uint64_t bytes) {
+static gty_status gl_charge(gty_gl_renderer *r, uint64_t bytes) {
     gty_status status = gty_gpu_budget_acquire(r->gpu_budget,bytes);
-    if (status != GTY_OK) { gty_gl_fail(r,status); return status; }
+    if (status != GTY_OK) { gl_fail(r,status); return status; }
     r->gpu_bytes += bytes; /* Bounded by the shared uint64 limit. */
     return GTY_OK;
 }
 /* On GL failure retain the new reservation AND old storage until teardown. */
-static gty_status gty_gl_storage_commit(gty_gl_renderer *r, uint64_t *slot, uint64_t bytes) {
+static gty_status gl_storage_commit(gty_gl_renderer *r, uint64_t *slot, uint64_t bytes) {
     gty_status status = gty_gl_check(r);
     if (status != GTY_OK) return status;
-    gty_gl_uncharge(r,*slot); *slot = bytes;
+    gl_uncharge(r,*slot); *slot = bytes;
     return GTY_OK;
 }
-static gty_status gty_gl_buffer_storage(gty_gl_renderer *r, uint64_t *slot,
+static gty_status gl_buffer_storage(gty_gl_renderer *r, uint64_t *slot,
     size_t bytes, const void *data, GLenum usage) {
-    gty_status status = gty_gl_charge(r,(uint64_t)bytes);
+    gty_status status = gl_charge(r,(uint64_t)bytes);
     if (status != GTY_OK) return status;
     r->gl.BufferData(GL_SHADER_STORAGE_BUFFER,(GLsizeiptr)bytes,data,usage);
-    return gty_gl_storage_commit(r,slot,(uint64_t)bytes);
+    return gl_storage_commit(r,slot,(uint64_t)bytes);
 }
-static gty_status gty_gl_texture_storage(gty_gl_renderer *r, uint64_t *slot,
+static gty_status gl_texture_storage(gty_gl_renderer *r, uint64_t *slot,
     GLint internal_format, GLsizei width, GLsizei height, GLenum format, const void *data) {
     uint64_t bytes = (uint64_t)width*(uint64_t)height*(format == GL_RED ? 1u : 4u);
-    gty_status status = gty_gl_charge(r,bytes);
+    gty_status status = gl_charge(r,bytes);
     if (status != GTY_OK) return status;
     r->gl.TexImage2D(GL_TEXTURE_2D,0,internal_format,width,height,0,format,GL_UNSIGNED_BYTE,data);
-    return gty_gl_storage_commit(r,slot,bytes);
+    return gl_storage_commit(r,slot,bytes);
 }
-static gty_status gty_gl_atlases_upload(gty_gl_renderer *r, const gty_gl_renderer *source) {
+static gty_status gl_atlases_upload(gty_gl_renderer *r, const gty_gl_renderer *source) {
     for (size_t i = 0u; i < source->atlas_count; ++i) {
-        GLuint *texture = gty_gl_atlas_texture(r,i);
+        GLuint *texture = gl_atlas_texture(r,i);
         if (*texture == 0u) r->gl.GenTextures(1,texture);
         r->gl.ActiveTexture(GL_TEXTURE0+(GLenum)i);
         r->gl.BindTexture(GL_TEXTURE_2D,*texture);
-        bool rgba = gty_gl_atlas_format(source,i) == GTY_ATLAS_RGBA8;
+        bool rgba = gl_atlas_format(source,i) == GTY_ATLAS_RGBA8;
         const uint8_t *pixels = i == 0u ? source->atlas : source->extra_atlases[i-1u];
-        gty_status status = gty_gl_texture_storage(r,&r->atlas_bytes[i],rgba ? GL_RGBA8 : GL_R8,
+        gty_status status = gl_texture_storage(r,&r->atlas_bytes[i],rgba ? GL_RGBA8 : GL_R8,
             (GLsizei)source->config.atlas_width,(GLsizei)source->config.atlas_height,
             rgba ? GL_RGBA : GL_RED,pixels);
         if (status != GTY_OK) return status;
@@ -188,36 +188,36 @@ static gty_status gty_gl_atlases_upload(gty_gl_renderer *r, const gty_gl_rendere
         r->gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
     for (size_t i = source->atlas_count; i < GTY_FONT_ATLAS_MAX; ++i) {
-        GLuint *texture = gty_gl_atlas_texture(r,i);
+        GLuint *texture = gl_atlas_texture(r,i);
         if (*texture != 0u) {
             r->gl.DeleteTextures(1,texture);
             if (gty_gl_check(r) != GTY_OK) return gty_gl_renderer_last_status(r);
-            *texture = 0u; gty_gl_uncharge(r,r->atlas_bytes[i]); r->atlas_bytes[i] = 0u;
+            *texture = 0u; gl_uncharge(r,r->atlas_bytes[i]); r->atlas_bytes[i] = 0u;
         }
     }
     r->gl.ActiveTexture(GL_TEXTURE0); r->gl.BindTexture(GL_TEXTURE_2D,r->texture);
     return gty_gl_check(r);
 }
-static uint32_t gty_gl_atlases_bind(gty_gl_renderer *r) {
+static uint32_t gl_atlases_bind(gty_gl_renderer *r) {
     uint32_t rgba = 0u;
     for (size_t i = 0u; i < r->atlas_count; ++i) {
         r->gl.ActiveTexture(GL_TEXTURE0+(GLenum)i);
-        r->gl.BindTexture(GL_TEXTURE_2D,*gty_gl_atlas_texture(r,i));
-        if (gty_gl_atlas_format(r,i) == GTY_ATLAS_RGBA8) rgba |= UINT32_C(1)<<i;
+        r->gl.BindTexture(GL_TEXTURE_2D,*gl_atlas_texture(r,i));
+        if (gl_atlas_format(r,i) == GTY_ATLAS_RGBA8) rgba |= UINT32_C(1)<<i;
     }
     r->gl.ActiveTexture(GL_TEXTURE0); return rgba;
 }
 
-static const char gty_fullscreen_vertex[] =
+static const char fullscreen_vertex[] =
     "#version 430 core\n"
     "void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);"
     "gl_Position=vec4(p*2.-1.,0.,1.);}";
-static const char *const gty_background_fragment[] = {
+static const char *const background_fragment[] = {
     "#version 430 core\n"
     "uniform vec4 clear_color;out vec4 result;"
     "vec3 linearize(vec3 c){return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(vec3(.04045),c));}"
     "void main(){result=vec4(linearize(clear_color.rgb)*clear_color.a,clear_color.a);}"};
-static const char *const gty_grid_fragment[] = {
+static const char *const grid_fragment[] = {
     "#version 430 core\n"
     "layout(std430,binding=1) readonly buffer B{uvec4 colors[];};"
     "uniform vec2 viewport_size,cell_size,grid_size,cursor_cell,cursor_shape;"
@@ -249,7 +249,7 @@ static const char *const gty_grid_fragment[] = {
     "vec4 u=vec4((d>>24)&255u,(d>>16)&255u,(d>>8)&255u,d&255u)/255.;"
     "if((pair.z&512u)!=0u)u.a*=.5;"
     "result=vec4(linearize(u.rgb)*u.a,u.a); }else discard;}"};
-static const char gty_image_vertex[] =
+static const char image_vertex[] =
     "#version 430 core\n"
     "uniform vec2 viewport_size,cell_size;uniform vec4 destination,source;out vec2 uv;"
     "void main(){vec2 p=vec2((gl_VertexID==1||gl_VertexID==2||gl_VertexID==4)?1.:0.,"
@@ -259,20 +259,20 @@ static const char gty_image_vertex[] =
     "uv=source.xy+p*source.zw;}";
 /* The attachment samples as linear-premultiplied RGB. DWM consumes encoded
  * premultiplied bytes, so encode straight color before multiplying alpha. */
-static const char *const gty_present_fragment[] = {
+static const char *const present_fragment[] = {
     "#version 430 core\n"
     "layout(binding=0) uniform sampler2D source_texture;out vec4 result;"
     "vec3 encode(vec3 c){return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(vec3(.0031308),c));}"
     "void main(){vec4 p=texelFetch(source_texture,ivec2(gl_FragCoord.xy),0);"
     "vec3 c=p.a>0.?clamp(p.rgb/p.a,0.,1.):vec3(0.);result=vec4(encode(c)*p.a,p.a);}"};
-static const char *const gty_image_fragment[] = {
+static const char *const image_fragment[] = {
     "#version 430 core\n"
     "layout(binding=0) uniform sampler2D image_texture;in vec2 uv;out vec4 result;"
     "uniform vec2 viewport_size,cell_size;uniform vec4 clip;"
     "void main(){vec2 p=vec2(gl_FragCoord.x,viewport_size.y-gl_FragCoord.y)/cell_size;"
     "if(any(lessThan(p,clip.xy))||any(greaterThanEqual(p,clip.xy+clip.zw)))discard;"
     "vec4 c=texture(image_texture,uv);result=vec4(c.rgb*c.a,c.a);}"};
-static const char gty_text_vertex[] =
+static const char text_vertex[] =
     "#version 430 core\n"
     "layout(std430,binding=0) readonly buffer C{uint data[];};"
     "layout(std430,binding=1) readonly buffer B{uvec4 colors[];};"
@@ -318,7 +318,7 @@ static const char gty_text_vertex[] =
     "if(min_contrast>1.&&((f>>8)&64u)==0u)color.rgb=correct_color(color.rgb,effective_bg,color.a);"
     "float bg_y=dot(effective_bg,vec3(.2126,.7152,.0722));"
     "blend_luma=vec2(bg_y,mix(bg_y,dot(color.rgb,vec3(.2126,.7152,.0722)),color.a));}}";
-static const char *const gty_text_fragment[] = {
+static const char *const text_fragment[] = {
     "#version 430 core\n"
     "layout(binding=0) uniform sampler2D atlas;"
     "layout(binding=1) uniform sampler2D atlas1;"
@@ -384,21 +384,21 @@ static const char *const gty_text_fragment[] = {
     "float a=coverage*color.a;result=vec4(ink*a,a);}"
     "void main(){glyph_main();if((text_attributes&2u)!=0u)result*=.5;}"};
 
-static void gty_gl_fail(gty_gl_renderer *r, gty_status status) {
+static void gl_fail(gty_gl_renderer *r, gty_status status) {
     if (r == NULL) return;
     (void)InterlockedCompareExchange(&r->status, (LONG)status, (LONG)GTY_OK);
 }
 
-static bool gty_gl_owned(gty_gl_renderer *r) {
+static bool gl_owned(gty_gl_renderer *r) {
     return r != NULL && r->context != NULL && r->owner == GetCurrentThreadId() &&
            wglGetCurrentContext() == r->context;
 }
 
-static uint32_t gty_gl_next_frame_delay(void *context) {
+static uint32_t gl_next_frame_delay(void *context) {
     gty_gl_renderer *r = context;
     uint32_t interval;
     ULONGLONG age;
-    if (!gty_gl_owned(r)) return 0u;
+    if (!gl_owned(r)) return 0u;
     interval = r->config.cursor_blink_interval_ms;
     if (!r->config.show_cursor || !r->cursor_visible || interval == 0u ||
         ((unsigned)r->cursor_style & 1u) == 0u) return UINT32_MAX;
@@ -410,11 +410,11 @@ static uint32_t gty_gl_next_frame_delay(void *context) {
 }
 
 static gty_status gty_gl_check(gty_gl_renderer *r) {
-    if (r->gl.GetError() != GL_NO_ERROR) gty_gl_fail(r, GTY_DEPENDENCY_ERROR);
+    if (r->gl.GetError() != GL_NO_ERROR) gl_fail(r, GTY_DEPENDENCY_ERROR);
     return (gty_status)InterlockedCompareExchange(&r->status, 0, 0);
 }
 
-static GLuint gty_gl_shader(gty_gl_renderer *r, GLenum type, GLsizei count, const char *const *sources) {
+static GLuint gl_shader(gty_gl_renderer *r, GLenum type, GLsizei count, const char *const *sources) {
     GLint compiled = GL_FALSE;
     GLuint shader = r->gl.CreateShader(type);
     if (shader == 0u) return 0u;
@@ -426,10 +426,10 @@ static GLuint gty_gl_shader(gty_gl_renderer *r, GLenum type, GLsizei count, cons
     return 0u;
 }
 
-static GLuint gty_gl_program(gty_gl_renderer *r, const char *vertex,
+static GLuint gl_program(gty_gl_renderer *r, const char *vertex,
                               GLsizei fragment_count, const char *const *fragments) {
-    GLuint vs = gty_gl_shader(r, GL_VERTEX_SHADER, 1, &vertex);
-    GLuint fs = gty_gl_shader(r, GL_FRAGMENT_SHADER, fragment_count, fragments);
+    GLuint vs = gl_shader(r, GL_VERTEX_SHADER, 1, &vertex);
+    GLuint fs = gl_shader(r, GL_FRAGMENT_SHADER, fragment_count, fragments);
     GLuint program = 0u;
     GLint linked = GL_FALSE;
     if (vs != 0u && fs != 0u) {
@@ -448,7 +448,7 @@ static GLuint gty_gl_program(gty_gl_renderer *r, const char *vertex,
     return program;
 }
 
-static void gty_gl_release(gty_gl_renderer *r) {
+static void gl_release(gty_gl_renderer *r) {
     unsigned i;
     if (r->context != NULL && wglGetCurrentContext() == r->context &&
         r->gl.DeleteProgram != NULL) {
@@ -459,7 +459,7 @@ static void gty_gl_release(gty_gl_renderer *r) {
         for (i = 0u; i < GTY_IMAGE_MAX_DRAWS; ++i)
             if (r->images[i].texture != 0u) r->gl.DeleteTextures(1, &r->images[i].texture);
         for (size_t atlas = 0u; atlas < GTY_FONT_ATLAS_MAX; ++atlas) {
-            GLuint *texture = gty_gl_atlas_texture(r,atlas);
+            GLuint *texture = gl_atlas_texture(r,atlas);
             if (*texture != 0u) { r->gl.DeleteTextures(1,texture); *texture = 0u; }
         }
         if (r->frame_texture != 0u) r->gl.DeleteTextures(1, &r->frame_texture);
@@ -489,18 +489,18 @@ static void gty_gl_release(gty_gl_renderer *r) {
     r->viewport_width = r->viewport_height = 0;
     r->uploaded_cells = 0u;
     r->uploaded_paint_work = 0u;
-    if (r->gpu_bytes != 0u) gty_gl_uncharge(r,r->gpu_bytes);
+    if (r->gpu_bytes != 0u) gl_uncharge(r,r->gpu_bytes);
     r->cells_bytes = r->backgrounds_bytes = r->paints_bytes = r->frame_bytes = 0u;
     memset(r->atlas_bytes,0,sizeof(r->atlas_bytes));
 }
 
-static gty_status gty_gl_enter(void *context) {
+static gty_status gl_enter(void *context) {
     gty_gl_renderer *r = (gty_gl_renderer *)context;
     PIXELFORMATDESCRIPTOR pfd = {0};
     PFNWGLCREATECONTEXTATTRIBSARBPROC create_context = NULL;
     HGLRC modern;
     GLint major = 0, minor = 0;
-    gty_grid_color *empty_backgrounds = NULL;
+    grid_color *empty_backgrounds = NULL;
     void *empty_storage=NULL; size_t empty_bytes=0u;
     int format;
     const int attributes[] = {
@@ -531,10 +531,10 @@ static gty_status gty_gl_enter(void *context) {
     r->context = wglCreateContext(r->dc);
     if (r->context == NULL || !wglMakeCurrent(r->dc, r->context)) goto failure;
 
-    AcquireSRWLockExclusive(&gty_gl_loader_lock);
+    AcquireSRWLockExclusive(&gl_loader_lock);
     if (gladLoadWGL(r->dc) && GLAD_WGL_ARB_create_context)
         create_context = glad_wglCreateContextAttribsARB;
-    ReleaseSRWLockExclusive(&gty_gl_loader_lock);
+    ReleaseSRWLockExclusive(&gl_loader_lock);
     if (create_context == NULL) goto failure;
     modern = create_context(r->dc, NULL, attributes);
     if (modern == NULL) goto failure;
@@ -543,13 +543,13 @@ static gty_status gty_gl_enter(void *context) {
     r->context = modern;
     if (!wglMakeCurrent(r->dc, r->context)) goto failure;
 
-    AcquireSRWLockExclusive(&gty_gl_loader_lock);
+    AcquireSRWLockExclusive(&gl_loader_lock);
     if (gladLoadGL() && GLAD_GL_VERSION_4_3) {
 #define GTY_GL_COPY(type, name) r->gl.name = glad_gl##name;
         GTY_GL_FUNCTIONS(GTY_GL_COPY)
 #undef GTY_GL_COPY
     }
-    ReleaseSRWLockExclusive(&gty_gl_loader_lock);
+    ReleaseSRWLockExclusive(&gl_loader_lock);
     if (r->gl.GetError == NULL) goto failure;
 #define GTY_GL_REQUIRE(type, name) if (r->gl.name == NULL) goto failure;
     GTY_GL_FUNCTIONS(GTY_GL_REQUIRE)
@@ -558,35 +558,35 @@ static gty_status gty_gl_enter(void *context) {
     r->gl.GetIntegerv(GL_MINOR_VERSION, &minor);
     if (major < 4 || (major == 4 && minor < 3)) goto failure;
 
-    r->programs[0] = gty_gl_program(r, gty_fullscreen_vertex, (GLsizei)(sizeof(gty_background_fragment)/sizeof(*gty_background_fragment)), gty_background_fragment);
-    r->programs[1] = gty_gl_program(r, gty_fullscreen_vertex, (GLsizei)(sizeof(gty_grid_fragment)/sizeof(*gty_grid_fragment)), gty_grid_fragment);
-    r->programs[2] = gty_gl_program(r, gty_text_vertex, (GLsizei)(sizeof(gty_text_fragment)/sizeof(*gty_text_fragment)), gty_text_fragment);
-    r->image_program = gty_gl_program(r, gty_image_vertex, (GLsizei)(sizeof(gty_image_fragment)/sizeof(*gty_image_fragment)), gty_image_fragment);
-    r->present_program = gty_gl_program(r,gty_fullscreen_vertex,
-        (GLsizei)(sizeof(gty_present_fragment)/sizeof(*gty_present_fragment)),gty_present_fragment);
+    r->programs[0] = gl_program(r, fullscreen_vertex, (GLsizei)(sizeof(background_fragment)/sizeof(*background_fragment)), background_fragment);
+    r->programs[1] = gl_program(r, fullscreen_vertex, (GLsizei)(sizeof(grid_fragment)/sizeof(*grid_fragment)), grid_fragment);
+    r->programs[2] = gl_program(r, text_vertex, (GLsizei)(sizeof(text_fragment)/sizeof(*text_fragment)), text_fragment);
+    r->image_program = gl_program(r, image_vertex, (GLsizei)(sizeof(image_fragment)/sizeof(*image_fragment)), image_fragment);
+    r->present_program = gl_program(r,fullscreen_vertex,
+        (GLsizei)(sizeof(present_fragment)/sizeof(*present_fragment)),present_fragment);
     if (r->programs[0] == 0u || r->programs[1] == 0u || r->programs[2] == 0u || r->image_program == 0u || r->present_program == 0u)
         goto failure;
     r->gl.GenVertexArrays(1, &r->vao);
     r->gl.BindVertexArray(r->vao);
     r->gl.GenBuffers(1, &r->cells);
     r->gl.BindBuffer(GL_SHADER_STORAGE_BUFFER, r->cells);
-    if (gty_gl_buffer_storage(r,&r->cells_bytes,
+    if (gl_buffer_storage(r,&r->cells_bytes,
         r->cell_count*sizeof(gty_cell_text),NULL,GL_DYNAMIC_DRAW) != GTY_OK) goto failure;
     r->gl.GenBuffers(1, &r->backgrounds);
     r->gl.BindBuffer(GL_SHADER_STORAGE_BUFFER, r->backgrounds);
     gty_status cpu_status=gty_array_allocate(r->config.allocator,r->cell_count,sizeof(*empty_backgrounds),&empty_storage,&empty_bytes);
-    if (cpu_status!=GTY_OK) { gty_gl_fail(r,cpu_status); goto failure; }
+    if (cpu_status!=GTY_OK) { gl_fail(r,cpu_status); goto failure; }
     empty_backgrounds=empty_storage;
-    if (gty_gl_buffer_storage(r,&r->backgrounds_bytes,
+    if (gl_buffer_storage(r,&r->backgrounds_bytes,
         r->cell_count*sizeof(*empty_backgrounds),empty_backgrounds,GL_DYNAMIC_DRAW) != GTY_OK) goto failure;
     r->config.allocator.deallocate(r->config.allocator.context,empty_storage,empty_bytes);
     empty_backgrounds = NULL; empty_storage=NULL;
     r->gl.GenBuffers(1,&r->paint_buffer);
     r->gl.BindBuffer(GL_SHADER_STORAGE_BUFFER,r->paint_buffer);
-    if (gty_gl_buffer_storage(r,&r->paints_bytes,r->paint_count == 0u ? sizeof(gty_paint_instruction) :
+    if (gl_buffer_storage(r,&r->paints_bytes,r->paint_count == 0u ? sizeof(gty_paint_instruction) :
         (size_t)r->paint_count*sizeof(*r->paints),r->paints,GL_STATIC_DRAW) != GTY_OK) goto failure;
     r->gl.PixelStorei(GL_UNPACK_ALIGNMENT,1);
-    if (gty_gl_atlases_upload(r,r) != GTY_OK) goto failure;
+    if (gl_atlases_upload(r,r) != GTY_OK) goto failure;
     r->gl.GenTextures(1, &r->frame_texture);
     /* It is now also sampled by the native-output pass. No mip chain exists;
      * make level0 complete rather than relying on the default mipmap filter. */
@@ -601,21 +601,21 @@ static gty_status gty_gl_enter(void *context) {
 
 failure:
     if (empty_storage!=NULL) r->config.allocator.deallocate(r->config.allocator.context,empty_storage,empty_bytes);
-    gty_gl_fail(r, GTY_DEPENDENCY_ERROR);
-    gty_gl_release(r);
+    gl_fail(r, GTY_DEPENDENCY_ERROR);
+    gl_release(r);
     return gty_gl_renderer_last_status(r);
 }
 
-static void gty_gl_exit(void *context) {
+static void gl_exit(void *context) {
     gty_gl_renderer *r = (gty_gl_renderer *)context;
-    if (!gty_gl_owned(r)) { gty_gl_fail(r, GTY_INVALID_STATE); return; }
-    gty_gl_release(r);
+    if (!gl_owned(r)) { gl_fail(r, GTY_INVALID_STATE); return; }
+    gl_release(r);
 }
 
-static gty_status gty_gl_upload(void *context, const gty_cell_text *cells,
+static gty_status gl_upload(void *context, const gty_cell_text *cells,
                                 size_t count) {
     gty_gl_renderer *r = (gty_gl_renderer *)context;
-    if (!gty_gl_owned(r)) return GTY_INVALID_STATE;
+    if (!gl_owned(r)) return GTY_INVALID_STATE;
     gty_glyph_layout layout = {
         .cols = r->config.cols, .rows = r->config.rows,
         .cell_width = r->config.cell_width, .cell_height = r->config.cell_height,
@@ -623,7 +623,7 @@ static gty_status gty_gl_upload(void *context, const gty_cell_text *cells,
         .atlas_count = r->atlas_count, .paints = r->paints, .paint_count = r->paint_count
     };
     for (size_t i = 0u; i < r->atlas_count; ++i)
-        if (gty_gl_atlas_format(r,i) == GTY_ATLAS_RGBA8)
+        if (gl_atlas_format(r,i) == GTY_ATLAS_RGBA8)
             layout.rgba_mask |= UINT32_C(1) << i;
     uint64_t paint_work;
     gty_status status = gty_glyph_batch_validate(&layout, cells, count, &paint_work);
@@ -637,10 +637,10 @@ static gty_status gty_gl_upload(void *context, const gty_cell_text *cells,
     return GTY_OK;
 }
 
-static bool gty_gl_begin(void *context) {
+static bool gl_begin(void *context) {
     gty_gl_renderer *r = (gty_gl_renderer *)context;
     RECT rect;
-    if (!gty_gl_owned(r)) return false;
+    if (!gl_owned(r)) return false;
     if (gty_gl_renderer_last_status(r) != GTY_OK) return false;
     r->cursor_drawn = r->config.show_cursor && r->cursor_visible;
     if (r->cursor_drawn && r->config.cursor_blink_interval_ms != 0u &&
@@ -659,10 +659,10 @@ static bool gty_gl_begin(void *context) {
         r->gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &width);
         height = width;
         if (rect.right > width || rect.bottom > height) {
-            gty_gl_fail(r, GTY_CAPACITY_EXCEEDED); return false;
+            gl_fail(r, GTY_CAPACITY_EXCEEDED); return false;
         }
         r->gl.BindTexture(GL_TEXTURE_2D, r->frame_texture);
-        if (gty_gl_texture_storage(r,&r->frame_bytes,GL_SRGB8_ALPHA8,
+        if (gl_texture_storage(r,&r->frame_bytes,GL_SRGB8_ALPHA8,
             rect.right,rect.bottom,GL_RGBA,NULL) != GTY_OK) return false;
         r->viewport_width = rect.right;
         r->viewport_height = rect.bottom;
@@ -671,7 +671,7 @@ static bool gty_gl_begin(void *context) {
     r->gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
         GL_TEXTURE_2D, r->frame_texture, 0);
     if (r->gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        gty_gl_fail(r, GTY_DEPENDENCY_ERROR); return false;
+        gl_fail(r, GTY_DEPENDENCY_ERROR); return false;
     }
     r->gl.Enable(GL_FRAMEBUFFER_SRGB);
     r->gl.Viewport(0, 0, rect.right, rect.bottom);
@@ -687,18 +687,18 @@ static bool gty_gl_begin(void *context) {
     return gty_gl_check(r) == GTY_OK;
 }
 
-static void gty_gl_uniform2(gty_gl_renderer *r, GLuint program,
+static void gl_uniform2(gty_gl_renderer *r, GLuint program,
                              const char *name, float x, float y) {
     GLint location = r->gl.GetUniformLocation(program, name);
     if (location >= 0) r->gl.Uniform2f(location, x, y);
 }
 
-static int gty_gl_image_compare(const void *left, const void *right) {
+static int gl_image_compare(const void *left, const void *right) {
     const gty_image_draw *a = left, *b = right;
     if (a->z != b->z) return a->z < b->z ? -1 : 1;
     return a->image_id == b->image_id ? 0 : a->image_id < b->image_id ? -1 : 1;
 }
-static gty_status gty_gl_images_sync(gty_gl_renderer *r, const gty_image_draw_list *list) {
+static gty_status gl_images_sync(gty_gl_renderer *r, const gty_image_draw_list *list) {
     bool keep[GTY_IMAGE_MAX_DRAWS] = {false};
     gty_status status;
     if (list->count > GTY_IMAGE_MAX_DRAWS) return GTY_INVALID_DATA;
@@ -717,7 +717,7 @@ static gty_status gty_gl_images_sync(gty_gl_renderer *r, const gty_image_draw_li
     for (size_t j = 0u; j < GTY_IMAGE_MAX_DRAWS; ++j) if (!keep[j] && r->images[j].texture != 0u) {
         r->gl.DeleteTextures(1, &r->images[j].texture);
         if (gty_gl_check(r) != GTY_OK) return gty_gl_renderer_last_status(r);
-        gty_gl_uncharge(r,r->images[j].bytes); r->images[j] = (gty_gl_image){0};
+        gl_uncharge(r,r->images[j].bytes); r->images[j] = (gl_image){0};
     }
     for (size_t i = 0u; i < list->count; ++i) {
         size_t found = GTY_IMAGE_MAX_DRAWS, empty = GTY_IMAGE_MAX_DRAWS;
@@ -739,7 +739,7 @@ static gty_status gty_gl_images_sync(gty_gl_renderer *r, const gty_image_draw_li
         r->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         r->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         r->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        status = gty_gl_texture_storage(r,&r->images[empty].bytes,GL_SRGB8_ALPHA8,
+        status = gl_texture_storage(r,&r->images[empty].bytes,GL_SRGB8_ALPHA8,
             (GLsizei)width,(GLsizei)height,GL_RGBA,pixels);
         if (status != GTY_OK) return status;
         r->images[empty].pixels = list->draws[i].pixels;
@@ -751,14 +751,14 @@ static gty_status gty_gl_images_sync(gty_gl_renderer *r, const gty_image_draw_li
         status = gty_image_draw_append(&r->image_draws, &list->draws[i]);
         if (status != GTY_OK) return status;
     }
-    qsort(r->image_draws.draws, r->image_draws.count, sizeof(gty_image_draw), gty_gl_image_compare);
+    qsort(r->image_draws.draws, r->image_draws.count, sizeof(gty_image_draw), gl_image_compare);
     return GTY_OK;
 }
-static void gty_gl_images_draw(gty_gl_renderer *r, unsigned layer) {
+static void gl_images_draw(gty_gl_renderer *r, unsigned layer) {
     GLuint program = r->image_program;
     r->gl.UseProgram(program); r->gl.Enable(GL_BLEND);
-    gty_gl_uniform2(r, program, "viewport_size", (float)r->viewport_width, (float)r->viewport_height);
-    gty_gl_uniform2(r, program, "cell_size", (float)r->config.cell_width, (float)r->config.cell_height);
+    gl_uniform2(r, program, "viewport_size", (float)r->viewport_width, (float)r->viewport_height);
+    gl_uniform2(r, program, "cell_size", (float)r->config.cell_width, (float)r->config.cell_height);
     for (size_t i = 0u; i < r->image_draws.count; ++i) {
         const gty_image_draw *draw = &r->image_draws.draws[i];
         unsigned actual = draw->z < INT32_MIN / 2 ? 0u : draw->z < 0 ? 1u : 2u;
@@ -772,25 +772,25 @@ static void gty_gl_images_draw(gty_gl_renderer *r, unsigned layer) {
         r->gl.DrawArrays(GL_TRIANGLES, 0, 6);
     }
 }
-static void gty_gl_default_backgrounds(gty_gl_renderer *r) {
+static void gl_default_backgrounds(gty_gl_renderer *r) {
     /* Replace defaults exactly once, before images below the default background.
      * Flattened panes may resolve distinct OSC default colors. */
     GLuint grid = r->programs[1]; r->gl.UseProgram(grid); r->gl.Disable(GL_BLEND);
-    gty_gl_uniform2(r,grid,"viewport_size",(float)r->viewport_width,(float)r->viewport_height);
-    gty_gl_uniform2(r,grid,"cell_size",(float)r->config.cell_width,(float)r->config.cell_height);
-    gty_gl_uniform2(r,grid,"grid_size",(float)r->config.cols,(float)r->config.rows);
+    gl_uniform2(r,grid,"viewport_size",(float)r->viewport_width,(float)r->viewport_height);
+    gl_uniform2(r,grid,"cell_size",(float)r->config.cell_width,(float)r->config.cell_height);
+    gl_uniform2(r,grid,"grid_size",(float)r->config.cols,(float)r->config.rows);
     r->gl.Uniform1f(r->gl.GetUniformLocation(grid,"background_stage"),1.f);
     r->gl.Uniform1f(r->gl.GetUniformLocation(grid,"background_opacity"),1.f-r->config.background_transparency);
     r->gl.DrawArrays(GL_TRIANGLES,0,3);
     r->gl.Uniform1f(r->gl.GetUniformLocation(grid,"background_stage"),0.f);
 }
-static void gty_gl_submit(void *context, const gty_pass *pass) {
+static void gl_submit(void *context, const gty_pass *pass) {
     gty_gl_renderer *r = (gty_gl_renderer *)context;
     uint32_t i;
     uint64_t paint_work = GTY_GLYPH_PAINT_WORK_LIMIT;
-    if (!gty_gl_owned(r)) { gty_gl_fail(r, GTY_INVALID_STATE); return; }
+    if (!gl_owned(r)) { gl_fail(r, GTY_INVALID_STATE); return; }
     if (pass == NULL || pass->step_count > 8u) {
-        gty_gl_fail(r, GTY_INVALID_ARGUMENT); return;
+        gl_fail(r, GTY_INVALID_ARGUMENT); return;
     }
     /* Validate the entire pass before issuing GPU work. */
     for (i = 0u; i < pass->step_count; ++i) {
@@ -798,20 +798,20 @@ static void gty_gl_submit(void *context, const gty_pass *pass) {
         if ((unsigned)step->kind > (unsigned)GTY_STEP_CELL_TEXT || step->first != 0u ||
             (step->kind == GTY_STEP_CELL_TEXT && step->count > r->uploaded_cells) ||
             (step->kind != GTY_STEP_CELL_TEXT && step->count != 1u)) {
-            gty_gl_fail(r, GTY_INVALID_DATA); return;
+            gl_fail(r, GTY_INVALID_DATA); return;
         }
         if (step->kind == GTY_STEP_CELL_TEXT && step->count != 0u) {
-            if (r->uploaded_paint_work > paint_work) { gty_gl_fail(r,GTY_CAPACITY_EXCEEDED); return; }
+            if (r->uploaded_paint_work > paint_work) { gl_fail(r,GTY_CAPACITY_EXCEEDED); return; }
             paint_work -= r->uploaded_paint_work;
         }
     }
     for (i = 0u; i < pass->step_count; ++i) {
         const gty_step *step = &pass->steps[i];
         if (step->kind == GTY_STEP_CELL_BACKGROUND && r->config.background_transparency > 0.f)
-            gty_gl_default_backgrounds(r);
+            gl_default_backgrounds(r);
         if (r->image_draws.count != 0u) {
-            if (step->kind == GTY_STEP_CELL_BACKGROUND) gty_gl_images_draw(r, 0u);
-            if (step->kind == GTY_STEP_CELL_TEXT) gty_gl_images_draw(r, 1u);
+            if (step->kind == GTY_STEP_CELL_BACKGROUND) gl_images_draw(r, 0u);
+            if (step->kind == GTY_STEP_CELL_TEXT) gl_images_draw(r, 1u);
         }
         GLuint program = r->programs[(unsigned)step->kind];
         r->gl.UseProgram(program);
@@ -824,18 +824,18 @@ static void gty_gl_submit(void *context, const gty_pass *pass) {
                 (float)((c >> 8u) & 255u) / 255.0f, (float)(c & 255u) / 255.0f*(1.f-r->config.background_transparency));
         } else {
             r->gl.Enable(GL_BLEND);
-            gty_gl_uniform2(r, program, "viewport_size",
+            gl_uniform2(r, program, "viewport_size",
                 (float)r->viewport_width, (float)r->viewport_height);
-            gty_gl_uniform2(r, program, "cell_size",
+            gl_uniform2(r, program, "cell_size",
                 (float)r->config.cell_width, (float)r->config.cell_height);
-            gty_gl_uniform2(r, program, "grid_size",
+            gl_uniform2(r, program, "grid_size",
                 (float)r->config.cols, (float)r->config.rows);
-            gty_gl_uniform2(r, program, "atlas_size",
+            gl_uniform2(r, program, "atlas_size",
                 (float)r->config.atlas_width, (float)r->config.atlas_height);
-            gty_gl_uniform2(r, program, "cursor_cell",
+            gl_uniform2(r, program, "cursor_cell",
                 r->cursor_drawn ? (float)r->cursor_col : -1.0f,
                 r->cursor_drawn ? (float)r->cursor_row : -1.0f);
-            gty_gl_uniform2(r, program, "cursor_shape",
+            gl_uniform2(r, program, "cursor_shape",
                 (float)(((unsigned)r->cursor_style + 1u) / 2u), (float)r->cursor_span);
             uint32_t cursor = r->cursor_override ? r->cursor_color : r->config.cursor_color;
             r->gl.Uniform4f(r->gl.GetUniformLocation(program, "cursor_color"),
@@ -859,7 +859,7 @@ static void gty_gl_submit(void *context, const gty_pass *pass) {
             uint32_t c = r->background_override ?
                 (r->background_color & UINT32_C(0xffffff00)) | (pass->clear_rgba & 255u) : pass->clear_rgba;
             r->gl.Uniform1f(r->gl.GetUniformLocation(program, "min_contrast"), r->config.min_contrast);
-            r->gl.Uniform1ui(r->gl.GetUniformLocation(program,"atlas_formats"),gty_gl_atlases_bind(r));
+            r->gl.Uniform1ui(r->gl.GetUniformLocation(program,"atlas_formats"),gl_atlases_bind(r));
             r->gl.Uniform1f(r->gl.GetUniformLocation(program, "linear_correction"),
                 r->config.linear_correction ? 1.0f : 0.0f);
             r->gl.Uniform4f(r->gl.GetUniformLocation(program, "clear_color"),
@@ -871,15 +871,15 @@ static void gty_gl_submit(void *context, const gty_pass *pass) {
             /* Decorations belong above glyph ink (including opaque emoji),
              * below positive-z images. Keep the cursor's painted area intact. */
             program = r->programs[1]; r->gl.UseProgram(program);
-            gty_gl_uniform2(r,program,"viewport_size",(float)r->viewport_width,(float)r->viewport_height);
-            gty_gl_uniform2(r,program,"cell_size",(float)r->config.cell_width,(float)r->config.cell_height);
-            gty_gl_uniform2(r,program,"grid_size",(float)r->config.cols,(float)r->config.rows);
-            gty_gl_uniform2(r,program,"cursor_cell",r->cursor_drawn ? (float)r->cursor_col : -1.f,
+            gl_uniform2(r,program,"viewport_size",(float)r->viewport_width,(float)r->viewport_height);
+            gl_uniform2(r,program,"cell_size",(float)r->config.cell_width,(float)r->config.cell_height);
+            gl_uniform2(r,program,"grid_size",(float)r->config.cols,(float)r->config.rows);
+            gl_uniform2(r,program,"cursor_cell",r->cursor_drawn ? (float)r->cursor_col : -1.f,
                 r->cursor_drawn ? (float)r->cursor_row : -1.f);
-            gty_gl_uniform2(r,program,"cursor_shape",(float)(((unsigned)r->cursor_style+1u)/2u),(float)r->cursor_span);
+            gl_uniform2(r,program,"cursor_shape",(float)(((unsigned)r->cursor_style+1u)/2u),(float)r->cursor_span);
             r->gl.Uniform1f(r->gl.GetUniformLocation(program,"decoration_only"),1.f);
             r->gl.DrawArrays(GL_TRIANGLES,0,3);
-            if (r->image_draws.count != 0u) gty_gl_images_draw(r, 2u);
+            if (r->image_draws.count != 0u) gl_images_draw(r, 2u);
         }
     }
     (void)gty_gl_check(r);
@@ -893,9 +893,9 @@ static gty_status gty_gl_composite_present(gty_gl_renderer *r, GLuint target) {
     r->gl.DrawArrays(GL_TRIANGLES,0,3);
     return gty_gl_check(r);
 }
-static void gty_gl_present(void *context) {
+static void gl_present(void *context) {
     gty_gl_renderer *r = (gty_gl_renderer *)context;
-    if (!gty_gl_owned(r)) { gty_gl_fail(r, GTY_INVALID_STATE); return; }
+    if (!gl_owned(r)) { gl_fail(r, GTY_INVALID_STATE); return; }
     if (gty_gl_renderer_last_status(r) != GTY_OK) return;
     r->gl.BindFramebuffer(GL_READ_FRAMEBUFFER,r->framebuffer);
     if (r->config.background_transparency > 0.f) {
@@ -909,10 +909,10 @@ static void gty_gl_present(void *context) {
     }
     if (gty_gl_check(r) != GTY_OK) return;
     if (!SwapBuffers(r->dc))
-        gty_gl_fail(r, GTY_IO_ERROR);
+        gl_fail(r, GTY_IO_ERROR);
 }
 
-static gty_status gty_gl_frame_status(void *context) {
+static gty_status gl_frame_status(void *context) {
     return gty_gl_renderer_last_status((gty_gl_renderer *)context);
 }
 
@@ -1029,25 +1029,25 @@ gty_status gty_gl_renderer_create(const gty_gl_renderer_config *config,
     return GTY_OK;
 }
 
-static gty_status gty_gl_build_row(void *context, const gty_render_state *state,
+static gty_status gl_build_row(void *context, const gty_render_state *state,
                                    uint32_t row, gty_cell_text *cells,
                                    size_t capacity, size_t *out_count) {
     gty_gl_renderer *r = (gty_gl_renderer *)context;
-    if (!gty_gl_owned(r)) return GTY_INVALID_STATE;
+    if (!gl_owned(r)) return GTY_INVALID_STATE;
     return gty_font_build_row(r->config.font, state, row, cells, capacity, out_count);
 }
 
-static gty_status gty_gl_upload_grid(gty_gl_renderer *r) {
+static gty_status gl_upload_grid(gty_gl_renderer *r) {
     r->gl.BindBuffer(GL_SHADER_STORAGE_BUFFER, r->backgrounds);
     r->gl.BufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
         (GLsizeiptr)(r->cell_count * sizeof(*r->background_colors)), r->background_colors);
     return gty_gl_check(r);
 }
 
-static gty_status gty_gl_snapshot(void *context, const gty_render_state *state) {
+static gty_status gl_snapshot(void *context, const gty_render_state *state) {
     gty_gl_renderer *r = (gty_gl_renderer *)context;
     size_t index;
-    if (!gty_gl_owned(r)) return GTY_INVALID_STATE;
+    if (!gl_owned(r)) return GTY_INVALID_STATE;
     if (state == NULL || state->rows != r->config.rows || state->cols != r->config.cols)
         return GTY_INVALID_ARGUMENT;
     if (state->cursor_row >= state->rows || state->cursor_style < GTY_CURSOR_BLINK_BLOCK ||
@@ -1093,26 +1093,26 @@ static gty_status gty_gl_snapshot(void *context, const gty_render_state *state) 
         r->background_colors[index].foreground = (cell->attrs & GTY_ATTR_INVERSE) != 0u ? cell->background : cell->foreground;
     }
     {
-        gty_status status = gty_gl_images_sync(r, &state->images);
+        gty_status status = gl_images_sync(r, &state->images);
         if (status != GTY_OK) return status;
     }
-    return gty_gl_upload_grid(r);
+    return gl_upload_grid(r);
 }
 
-static gty_status gty_gl_grid_storage(gty_gl_renderer *r, size_t count, const gty_grid_color *backgrounds) {
+static gty_status gl_grid_storage(gty_gl_renderer *r, size_t count, const grid_color *backgrounds) {
     r->gl.BindBuffer(GL_SHADER_STORAGE_BUFFER, r->cells);
-    gty_status status = gty_gl_buffer_storage(r,&r->cells_bytes,count*sizeof(gty_cell_text),NULL,GL_DYNAMIC_DRAW);
+    gty_status status = gl_buffer_storage(r,&r->cells_bytes,count*sizeof(gty_cell_text),NULL,GL_DYNAMIC_DRAW);
     if (status != GTY_OK) return status;
     r->gl.BindBuffer(GL_SHADER_STORAGE_BUFFER, r->backgrounds);
-    return gty_gl_buffer_storage(r,&r->backgrounds_bytes,count*sizeof(*backgrounds),backgrounds,GL_DYNAMIC_DRAW);
+    return gl_buffer_storage(r,&r->backgrounds_bytes,count*sizeof(*backgrounds),backgrounds,GL_DYNAMIC_DRAW);
 }
 
-static gty_status gty_gl_resize(void *context, uint32_t cols, uint32_t rows) {
+static gty_status gl_resize(void *context, uint32_t cols, uint32_t rows) {
     gty_gl_renderer *r = context;
     size_t count;
-    gty_grid_color *backgrounds;
+    grid_color *backgrounds;
     gty_status status;
-    if (!gty_gl_owned(r)) return GTY_INVALID_STATE;
+    if (!gl_owned(r)) return GTY_INVALID_STATE;
     status = gty_gl_renderer_last_status(r);
     if (status != GTY_OK) return status;
     if (cols == 0u || rows == 0u || cols > 4096u || rows > 4096u) return GTY_INVALID_ARGUMENT;
@@ -1125,7 +1125,7 @@ static gty_status gty_gl_resize(void *context, uint32_t cols, uint32_t rows) {
     backgrounds=storage;
     /* Preserve object identity and immutable atlas/program state. GPU allocation
      * failure is terminal; never render against partially resized storage. */
-    status = gty_gl_grid_storage(r, count, backgrounds);
+    status = gl_grid_storage(r, count, backgrounds);
     if (status != GTY_OK) { r->config.allocator.deallocate(r->config.allocator.context,storage,bytes); return status; }
     r->config.allocator.deallocate(r->config.allocator.context,r->background_colors,r->cpu_background_bytes);
     r->background_colors = backgrounds;
@@ -1138,10 +1138,10 @@ static gty_status gty_gl_resize(void *context, uint32_t cols, uint32_t rows) {
     return GTY_OK;
 }
 
-static gty_status gty_gl_update(void *context, void *prepared, uint32_t cols, uint32_t rows) {
+static gty_status gl_update(void *context, void *prepared, uint32_t cols, uint32_t rows) {
     gty_gl_renderer *r = context, *candidate = prepared;
     gty_status status;
-    if (!gty_gl_owned(r)) return GTY_INVALID_STATE;
+    if (!gl_owned(r)) return GTY_INVALID_STATE;
     if (candidate == NULL || candidate == r || candidate->config.native_window != r->config.native_window ||
         candidate->config.cols != cols || candidate->config.rows != rows ||
         candidate->gpu_budget != r->gpu_budget) return GTY_INVALID_ARGUMENT;
@@ -1161,20 +1161,20 @@ static gty_status gty_gl_update(void *context, void *prepared, uint32_t cols, ui
     r->gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0u);
     r->gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
     r->gl.ActiveTexture(GL_TEXTURE0);
-    status = gty_gl_atlases_upload(r,candidate);
+    status = gl_atlases_upload(r,candidate);
     if (status != GTY_OK) return status;
     r->gl.BindBuffer(GL_SHADER_STORAGE_BUFFER,r->paint_buffer);
-    status = gty_gl_buffer_storage(r,&r->paints_bytes,candidate->paint_count == 0u ? sizeof(gty_paint_instruction) :
+    status = gl_buffer_storage(r,&r->paints_bytes,candidate->paint_count == 0u ? sizeof(gty_paint_instruction) :
         (size_t)candidate->paint_count*sizeof(*candidate->paints),candidate->paints,GL_STATIC_DRAW);
     if (status != GTY_OK) return status;
     r->gl.ActiveTexture(GL_TEXTURE0);
     status = gty_gl_check(r);
     if (status == GTY_OK && candidate->cell_count != r->cell_count)
-        status = gty_gl_grid_storage(r, candidate->cell_count, candidate->background_colors);
+        status = gl_grid_storage(r, candidate->cell_count, candidate->background_colors);
     if (status != GTY_OK) return status;
     /* Commit moves owned CPU buffers and the font borrow only after GPU success.
      * The caller keeps both fonts alive through acknowledgement. */
-    gty_gl_cpu_release(r);
+    gl_cpu_release(r);
     for (size_t i = 0u; i < (GTY_FONT_ATLAS_MAX-1); ++i) {
         r->extra_atlases[i] = candidate->extra_atlases[i];
         r->cpu_extra_bytes[i]=candidate->cpu_extra_bytes[i]; candidate->cpu_extra_bytes[i]=0u;
@@ -1201,17 +1201,17 @@ static gty_status gty_gl_update(void *context, void *prepared, uint32_t cols, ui
 
 gty_render_thread_backend gty_gl_renderer_backend(gty_gl_renderer *renderer) {
     gty_render_thread_backend result = {0};
-    result.frame = (gty_render_backend){renderer, gty_gl_begin, gty_gl_submit, gty_gl_present};
-    result.upload_cells = gty_gl_upload;
-    result.thread_enter = gty_gl_enter;
-    result.thread_exit = gty_gl_exit;
-    result.frame_status = gty_gl_frame_status;
+    result.frame = (gty_render_backend){renderer, gl_begin, gl_submit, gl_present};
+    result.upload_cells = gl_upload;
+    result.thread_enter = gl_enter;
+    result.thread_exit = gl_exit;
+    result.frame_status = gl_frame_status;
     if (renderer != NULL && renderer->config.font != NULL)
-        result.build_row = gty_gl_build_row;
-    result.upload_snapshot = gty_gl_snapshot;
-    result.resize = gty_gl_resize;
-    result.update = gty_gl_update;
-    result.next_frame_delay = gty_gl_next_frame_delay;
+        result.build_row = gl_build_row;
+    result.upload_snapshot = gl_snapshot;
+    result.resize = gl_resize;
+    result.update = gl_update;
+    result.next_frame_delay = gl_next_frame_delay;
     if (renderer != NULL) { result.cell_width = renderer->config.cell_width; result.cell_height = renderer->config.cell_height; }
     if (renderer != NULL && renderer->config.continuous_frames)
         result.idle_frame_interval_ms = GTY_GL_CONTINUOUS_WAIT_MS;
@@ -1220,18 +1220,18 @@ gty_render_thread_backend gty_gl_renderer_backend(gty_gl_renderer *renderer) {
 
 gty_status gty_gl_renderer_upload_backgrounds(gty_gl_renderer *r,
                                               const uint32_t *rgba, size_t count) {
-    if (!gty_gl_owned(r)) return GTY_INVALID_STATE;
+    if (!gl_owned(r)) return GTY_INVALID_STATE;
     if (rgba == NULL || count != r->cell_count) return GTY_INVALID_ARGUMENT;
     for (size_t i = 0u; i < count; ++i)
-        r->background_colors[i] = (gty_grid_color){rgba[i], 0u, GTY_ATTR_BACKGROUND_SET, 0u};
-    return gty_gl_upload_grid(r);
+        r->background_colors[i] = (grid_color){rgba[i], 0u, GTY_ATTR_BACKGROUND_SET, 0u};
+    return gl_upload_grid(r);
 }
 
 gty_status gty_gl_renderer_read_pixels(gty_gl_renderer *r, uint32_t x, uint32_t y,
                                        uint32_t width, uint32_t height,
                                        uint8_t *rgba, size_t capacity) {
     size_t required;
-    if (!gty_gl_owned(r)) return GTY_INVALID_STATE;
+    if (!gl_owned(r)) return GTY_INVALID_STATE;
     if (rgba == NULL || width == 0u || height == 0u ||
         x > (uint32_t)r->viewport_width || width > (uint32_t)r->viewport_width - x ||
         y > (uint32_t)r->viewport_height || height > (uint32_t)r->viewport_height - y)
@@ -1254,7 +1254,7 @@ gty_status gty_gl_renderer_destroy(gty_gl_renderer *r) {
     if (r == NULL) return GTY_OK;
     /* A live context must first be released by its owning thread. */
     if (r->context != NULL) return GTY_INVALID_STATE;
-    gty_gl_cpu_release(r);
+    gl_cpu_release(r);
     stl_allocator allocator=r->object_allocator;
     allocator.deallocate(allocator.context,r,sizeof(*r));
     return GTY_OK;

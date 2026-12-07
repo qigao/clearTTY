@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static gty_cell gty_blank_cell(const gty_screen *screen) {
+static gty_cell blank_cell(const gty_screen *screen) {
     gty_cell cell = screen->current;
     /* current carries a canonical blank, including an owned underline color. */
     cell.width = 1u;
@@ -18,7 +18,7 @@ static gty_cell gty_blank_cell(const gty_screen *screen) {
     return cell;
 }
 
-static void gty_set_wrap(gty_screen *screen, uint32_t row, uint32_t wrap_at);
+static void set_wrap(gty_screen *screen, uint32_t row, uint32_t wrap_at);
 
 gty_status gty_screen_set_synchronized_output(gty_screen *screen, bool enabled) {
     if (screen == NULL || screen->cells == NULL) return GTY_INVALID_ARGUMENT;
@@ -51,9 +51,9 @@ gty_status gty_screen_advance_time(gty_screen *screen, uint64_t now_ms, uint32_t
     *out_delay = delay; return GTY_OK;
 }
 
-static void gty_break_wrap(gty_screen *screen, uint32_t first, uint32_t last) {
+static void break_wrap(gty_screen *screen, uint32_t first, uint32_t last) {
     uint32_t row;
-    if (first != 0u) gty_set_wrap(screen, first - 1u, 0u);
+    if (first != 0u) set_wrap(screen, first - 1u, 0u);
     else if (!screen->alternate_active && screen->history_count != 0u) {
         uint32_t slot = (screen->history_start + screen->history_count - 1u) % screen->history_capacity;
         if (screen->history_row_states[slot].wrap_at != 0u) {
@@ -65,7 +65,7 @@ static void gty_break_wrap(gty_screen *screen, uint32_t first, uint32_t last) {
     for (row = first; row <= last; ++row) screen->row_states[row].wrap_at = 0u;
 }
 
-static void gty_mark_row(gty_screen *screen, uint32_t row) {
+static void mark_row(gty_screen *screen, uint32_t row) {
     if (screen->view_offset != 0u) { gty_screen_mark_all_dirty(screen); return; }
     screen->dirty_words[row / 64u] |= UINT64_C(1) << (row % 64u);
     ++screen->generation;
@@ -80,15 +80,15 @@ uint64_t gty_screen_issue_row_token(gty_screen *screen) {
 
 /* Soft/hard connection changes alter logical copy/search even when cells stay
  * identical. Retained selections must observe that row-version change. */
-static void gty_set_wrap(gty_screen *screen, uint32_t row, uint32_t wrap_at) {
+static void set_wrap(gty_screen *screen, uint32_t row, uint32_t wrap_at) {
     if (screen->row_states[row].wrap_at == wrap_at) return;
     screen->row_states[row].wrap_at = wrap_at;
     screen->row_tokens[row] = gty_screen_issue_row_token(screen);
-    gty_mark_row(screen, row);
+    mark_row(screen, row);
 }
 
-static void gty_clear_cells(gty_screen *screen, size_t first, size_t count) {
-    const gty_cell blank = gty_blank_cell(screen);
+static void clear_cells(gty_screen *screen, size_t first, size_t count) {
+    const gty_cell blank = blank_cell(screen);
     size_t index;
     /* Replacing either half removes the whole old wide glyph. */
     if (count == 0u) return;
@@ -239,8 +239,8 @@ void gty_screen_reset(gty_screen *screen) {
     count = (size_t)screen->rows * (size_t)screen->cols;
     memset(screen->row_states, 0, (size_t)screen->rows * sizeof(gty_row_state));
     memset(screen->other_row_states, 0, (size_t)screen->rows * sizeof(gty_row_state));
-    gty_clear_cells(screen, 0u, count);
-    for (index = 0u; index < count; ++index) screen->other_cells[index] = gty_blank_cell(screen);
+    clear_cells(screen, 0u, count);
+    for (index = 0u; index < count; ++index) screen->other_cells[index] = blank_cell(screen);
     for (index = 0u; index < screen->rows; ++index)
         screen->other_row_tokens[index] = gty_screen_issue_row_token(screen);
     screen->saved_cursor[0] = screen->saved_cursor[1] =
@@ -334,7 +334,7 @@ void gty_screen_clear_history(gty_screen *screen) {
     gty_screen_mark_all_dirty(screen);
 }
 
-static void gty_history_append(gty_screen *screen, const gty_cell *row, uint64_t token,
+static void history_append(gty_screen *screen, const gty_cell *row, uint64_t token,
                                gty_row_state state, const uint8_t *marks) {
     uint32_t slot;
     if (screen->history_capacity == 0u) return;
@@ -356,7 +356,7 @@ static void gty_history_append(gty_screen *screen, const gty_cell *row, uint64_t
         ++screen->view_offset;
 }
 
-static void gty_scroll_region(gty_screen *screen, uint32_t top, uint32_t bottom,
+static void scroll_region(gty_screen *screen, uint32_t top, uint32_t bottom,
                                uint32_t rows, bool down, bool retain, bool soft) {
     uint32_t row, height = bottom - top + 1u;
     size_t row_bytes = (size_t)screen->cols * sizeof(gty_cell);
@@ -367,11 +367,11 @@ static void gty_scroll_region(gty_screen *screen, uint32_t top, uint32_t bottom,
     uint32_t old_history = screen->alternate_active ? 0u : screen->history_count;
     bool full_retain = retain && !down && !screen->alternate_active && top == 0u && bottom+1u == screen->rows;
     gty_images_scroll(screen, top, bottom, rows, down, retain);
-    if (top != 0u) gty_set_wrap(screen, top - 1u, 0u);
-    if (!soft) gty_set_wrap(screen, bottom, 0u);
+    if (top != 0u) set_wrap(screen, top - 1u, 0u);
+    if (!soft) set_wrap(screen, bottom, 0u);
     if (full_retain)
         for (row = 0u; row < rows; ++row)
-            gty_history_append(screen, first + (size_t)row * screen->cols, screen->row_tokens[top + row],
+            history_append(screen, first + (size_t)row * screen->cols, screen->row_tokens[top + row],
                 screen->row_states[top + row],screen->semantic_marks+(size_t)(top+row)*(screen->cols+1u));
     if (screen->_browse.active) {
         uint32_t point = screen->_browse.point.row;
@@ -401,23 +401,23 @@ static void gty_scroll_region(gty_screen *screen, uint32_t top, uint32_t bottom,
     else memmove(screen->row_states + top, screen->row_states + top + rows,
         (size_t)(height - rows) * sizeof(gty_row_state));
     blank_start = (size_t)(down ? top : bottom + 1u - rows) * screen->cols;
-    gty_clear_cells(screen, blank_start, (size_t)rows * screen->cols);
+    clear_cells(screen, blank_start, (size_t)rows * screen->cols);
     for (row = (uint32_t)(blank_start / screen->cols); row < blank_start / screen->cols + rows; ++row)
         screen->row_states[row].wrap_at = 0u;
-    if (down) gty_set_wrap(screen, bottom, 0u);
+    if (down) set_wrap(screen, bottom, 0u);
     gty_screen_mark_all_dirty(screen);
 }
 
 void gty_screen_scroll_up(gty_screen *screen, uint32_t rows) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL || rows == 0u) return;
-    gty_scroll_region(screen, screen->scroll_top, screen->scroll_bottom, rows, false, true, false);
+    scroll_region(screen, screen->scroll_top, screen->scroll_bottom, rows, false, true, false);
 }
 
 void gty_screen_scroll_down(gty_screen *screen, uint32_t rows) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL || rows == 0u) return;
-    gty_scroll_region(screen, screen->scroll_top, screen->scroll_bottom, rows, true, false, false);
+    scroll_region(screen, screen->scroll_top, screen->scroll_bottom, rows, true, false, false);
 }
 
 void gty_screen_save_cursor(gty_screen *screen) {
@@ -462,8 +462,8 @@ void gty_screen_buffer_mode(gty_screen *screen, unsigned mode, bool enabled) {
     if (!enabled && mode == 1047u) {
         memset(screen->semantic_marks,0,(size_t)screen->rows*(screen->cols+1u));
         screen->shell_state[1] = (gty_shell_state){0};
-        gty_clear_cells(screen, 0u, (size_t)screen->rows * screen->cols);
-        gty_break_wrap(screen, 0u, screen->rows - 1u);
+        clear_cells(screen, 0u, (size_t)screen->rows * screen->cols);
+        break_wrap(screen, 0u, screen->rows - 1u);
     }
     swap = screen->cells;
     screen->cells = screen->other_cells;
@@ -485,7 +485,7 @@ void gty_screen_buffer_mode(gty_screen *screen, unsigned mode, bool enabled) {
     screen->view_offset = 0u;
     if (mode == 1049u) {
         if (enabled) {
-            gty_clear_cells(screen, 0u, (size_t)screen->rows * screen->cols);
+            clear_cells(screen, 0u, (size_t)screen->rows * screen->cols);
             memset(screen->semantic_marks,0,(size_t)screen->rows*(screen->cols+1u));
             screen->shell_state[1] = (gty_shell_state){0};
         }
@@ -523,7 +523,7 @@ void gty_screen_insert_lines(gty_screen *screen, uint32_t count) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL || screen->cursor_row < screen->scroll_top ||
         screen->cursor_row > screen->scroll_bottom) return;
-    gty_scroll_region(screen, screen->cursor_row, screen->scroll_bottom, count, true, false, false);
+    scroll_region(screen, screen->cursor_row, screen->scroll_bottom, count, true, false, false);
     screen->cursor_col = 0u;
 }
 
@@ -531,11 +531,11 @@ void gty_screen_delete_lines(gty_screen *screen, uint32_t count) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL || screen->cursor_row < screen->scroll_top ||
         screen->cursor_row > screen->scroll_bottom) return;
-    gty_scroll_region(screen, screen->cursor_row, screen->scroll_bottom, count, false, false, false);
+    scroll_region(screen, screen->cursor_row, screen->scroll_bottom, count, false, false, false);
     screen->cursor_col = 0u;
 }
 
-static void gty_copy_clipped_row(gty_cell *destination, const gty_cell *source, uint32_t cols) {
+static void copy_clipped_row(gty_cell *destination, const gty_cell *source, uint32_t cols) {
     memcpy(destination, source, (size_t)cols * sizeof(gty_cell));
     if (destination[cols - 1u].width == 2u) {
         destination[cols - 1u].codepoint = ' ';
@@ -606,9 +606,9 @@ gty_status gty_screen_copy_resized(const gty_screen *source, gty_screen *destina
             source->semantic_marks+(size_t)row*(source->cols+1u),cols+1u);
         memcpy(destination->other_semantic_marks+(size_t)row*(destination->cols+1u),
             source->other_semantic_marks+(size_t)row*(source->cols+1u),cols+1u);
-        gty_copy_clipped_row(destination->cells + (size_t)row * destination->cols,
+        copy_clipped_row(destination->cells + (size_t)row * destination->cols,
                              source->cells + (size_t)row * source->cols, cols);
-        gty_copy_clipped_row(destination->other_cells + (size_t)row * destination->cols,
+        copy_clipped_row(destination->other_cells + (size_t)row * destination->cols,
                              source->other_cells + (size_t)row * source->cols, cols);
         destination->row_states[row] = source->row_states[row];
         destination->other_row_states[row] = source->other_row_states[row];
@@ -637,10 +637,10 @@ gty_status gty_screen_copy_resized(const gty_screen *source, gty_screen *destina
     for (row = 0u; row < history; ++row) {
         uint32_t slot = (source->history_start + first + row) % source->history_capacity;
         gty_cell *target = destination->history_cells + (size_t)row * destination->cols;
-        gty_cell blank = gty_blank_cell(destination);
+        gty_cell blank = blank_cell(destination);
         uint32_t col;
         for (col = 0u; col < destination->cols; ++col) target[col] = blank;
-        gty_copy_clipped_row(target, source->history_cells + (size_t)slot * source->cols, cols);
+        copy_clipped_row(target, source->history_cells + (size_t)slot * source->cols, cols);
         destination->history_row_tokens[row] = gty_screen_issue_row_token(destination);
         destination->history_row_states[row] = source->history_row_states[slot];
         memcpy(destination->history_semantic_marks+(size_t)row*(destination->cols+1u),
@@ -678,25 +678,25 @@ bool gty_screen_row_dirty(const gty_screen *screen, uint32_t row) {
     return (screen->dirty_words[row / 64u] & (UINT64_C(1) << (row % 64u))) != 0u;
 }
 
-static const gty_cell *gty_selection_cell(const gty_screen *screen, uint32_t row, uint32_t col, bool logical) {
+static const gty_cell *selection_cell(const gty_screen *screen, uint32_t row, uint32_t col, bool logical) {
     return logical ? gty_screen_logical_cell(screen, row, col) : gty_screen_view_cell(screen, row, col);
 }
 
-static uint32_t gty_text_row_end(const gty_screen *screen, uint32_t row, bool logical) {
+static uint32_t text_row_end(const gty_screen *screen, uint32_t row, bool logical) {
     uint32_t end = screen->cols;
     while (end != 0u) {
-        const gty_cell *cell = gty_selection_cell(screen, row, end - 1u, logical);
+        const gty_cell *cell = selection_cell(screen, row, end - 1u, logical);
         if (!gty_cell_is_continuation(cell) && !gty_grapheme_is_plain_space(screen->graphemes, &cell->codepoint)) break;
         --end;
     }
     return end;
 }
 
-static size_t gty_text_scalar(uint32_t value, char *bytes) {
+static size_t text_scalar(uint32_t value, char *bytes) {
     return gty_grapheme_utf8(value == 0u ? ' ' : value, bytes);
 }
 
-static gty_status gty_selection_set_range(gty_selection *selection, const gty_screen *screen,
+static gty_status selection_set_range(gty_selection *selection, const gty_screen *screen,
                               uint32_t anchor_row, uint32_t anchor_col,
                               uint32_t extent_row, uint32_t extent_col, bool logical) {
     gty_selection candidate;
@@ -707,9 +707,9 @@ static gty_status gty_selection_set_range(gty_selection *selection, const gty_sc
     if (anchor_row > extent_row || (anchor_row == extent_row && anchor_col > extent_col))
         candidate = (gty_selection){extent_row, extent_col, anchor_row, anchor_col, true, false};
     else candidate = (gty_selection){anchor_row, anchor_col, extent_row, extent_col, true, false};
-    if (gty_cell_is_continuation(gty_selection_cell(screen, candidate.first_row, candidate.first_col, logical)) &&
+    if (gty_cell_is_continuation(selection_cell(screen, candidate.first_row, candidate.first_col, logical)) &&
         candidate.first_col != 0u) --candidate.first_col;
-    if (gty_selection_cell(screen, candidate.last_row, candidate.last_col, logical)->width == 2u &&
+    if (selection_cell(screen, candidate.last_row, candidate.last_col, logical)->width == 2u &&
         candidate.last_col + 1u < screen->cols) ++candidate.last_col;
     *selection = candidate;
     return GTY_OK;
@@ -717,7 +717,7 @@ static gty_status gty_selection_set_range(gty_selection *selection, const gty_sc
 
 gty_status gty_selection_set(gty_selection *selection, const gty_screen *screen,
     uint32_t anchor_row, uint32_t anchor_col, uint32_t extent_row, uint32_t extent_col) {
-    return gty_selection_set_range(selection, screen, anchor_row, anchor_col, extent_row, extent_col, false);
+    return selection_set_range(selection, screen, anchor_row, anchor_col, extent_row, extent_col, false);
 }
 
 unsigned gty_screen_word_class(uint32_t c) {
@@ -736,7 +736,7 @@ unsigned gty_screen_word_class(uint32_t c) {
     }
 }
 
-static gty_status gty_selection_word_span(const gty_grapheme_store *store, const gty_cell *cells, uint32_t cols, uint32_t col,
+static gty_status selection_word_span(const gty_grapheme_store *store, const gty_cell *cells, uint32_t cols, uint32_t col,
                                     uint32_t *first, uint32_t *last) {
     unsigned kind;
     gty_grapheme_view text;
@@ -762,7 +762,7 @@ static gty_status gty_selection_word_span(const gty_grapheme_store *store, const
     return GTY_OK;
 }
 
-static gty_status gty_selection_set_domain(gty_selection *selection, const gty_screen *screen,
+static gty_status selection_set_domain(gty_selection *selection, const gty_screen *screen,
                                   uint32_t anchor_row, uint32_t anchor_col,
                                   uint32_t extent_row, uint32_t extent_col,
                                   gty_selection_unit unit, bool logical) {
@@ -772,7 +772,7 @@ static gty_status gty_selection_set_domain(gty_selection *selection, const gty_s
     if (selection == NULL || (unit != GTY_SELECT_CHARACTER && unit != GTY_SELECT_WORD &&
         unit != GTY_SELECT_LINE && unit != GTY_SELECT_RECTANGLE))
         return GTY_INVALID_ARGUMENT;
-    status = gty_selection_set_range(&candidate, screen, anchor_row, anchor_col, extent_row, extent_col, logical);
+    status = selection_set_range(&candidate, screen, anchor_row, anchor_col, extent_row, extent_col, logical);
     if (status != GTY_OK) return status;
     if (unit == GTY_SELECT_RECTANGLE) {
         candidate.first_col = anchor_col < extent_col ? anchor_col : extent_col;
@@ -781,10 +781,10 @@ static gty_status gty_selection_set_domain(gty_selection *selection, const gty_s
     } else if (unit == GTY_SELECT_LINE) {
         candidate.first_col = 0u; candidate.last_col = screen->cols - 1u;
     } else if (unit == GTY_SELECT_WORD) {
-        status = gty_selection_word_span(screen->graphemes, gty_selection_cell(screen, candidate.first_row, 0u, logical), screen->cols,
+        status = selection_word_span(screen->graphemes, selection_cell(screen, candidate.first_row, 0u, logical), screen->cols,
             candidate.first_col, &candidate.first_col, &unused);
         if (status != GTY_OK) return status;
-        status = gty_selection_word_span(screen->graphemes, gty_selection_cell(screen, candidate.last_row, 0u, logical), screen->cols,
+        status = selection_word_span(screen->graphemes, selection_cell(screen, candidate.last_row, 0u, logical), screen->cols,
             candidate.last_col, &unused, &candidate.last_col);
         if (status != GTY_OK) return status;
     }
@@ -795,13 +795,13 @@ static gty_status gty_selection_set_domain(gty_selection *selection, const gty_s
 gty_status gty_selection_set_unit(gty_selection *selection, const gty_screen *screen,
     uint32_t anchor_row, uint32_t anchor_col, uint32_t extent_row, uint32_t extent_col,
     gty_selection_unit unit) {
-    return gty_selection_set_domain(selection, screen, anchor_row, anchor_col, extent_row, extent_col, unit, false);
+    return selection_set_domain(selection, screen, anchor_row, anchor_col, extent_row, extent_col, unit, false);
 }
 
 gty_status gty_selection_set_logical_unit(gty_selection *selection, const gty_screen *screen,
     uint32_t anchor_row, uint32_t anchor_col, uint32_t extent_row, uint32_t extent_col,
     gty_selection_unit unit) {
-    return gty_selection_set_domain(selection, screen, anchor_row, anchor_col, extent_row, extent_col, unit, true);
+    return selection_set_domain(selection, screen, anchor_row, anchor_col, extent_row, extent_col, unit, true);
 }
 
 bool gty_selection_contains(const gty_selection *selection, uint32_t row, uint32_t col) {
@@ -812,10 +812,10 @@ bool gty_selection_contains(const gty_selection *selection, uint32_t row, uint32
             (row != selection->last_row || col <= selection->last_col));
 }
 
-static gty_status gty_selection_export_columns(const gty_screen *screen, const gty_selection *range,
+static gty_status selection_export_columns(const gty_screen *screen, const gty_selection *range,
     uint32_t row, bool logical, bool join_wraps, uint32_t *first, uint32_t *end, bool *soft) {
     *first = range->rectangular || row == range->first_row ? range->first_col : 0u;
-    *end = gty_text_row_end(screen, row, logical);
+    *end = text_row_end(screen, row, logical);
     *soft = false;
     if (join_wraps && !range->rectangular) {
         const gty_cell *cells; gty_row_state state;
@@ -825,12 +825,12 @@ static gty_status gty_selection_export_columns(const gty_screen *screen, const g
         if (state.wrap_at != 0u) { *end = state.wrap_at; *soft = true; }
     }
     if ((range->rectangular || row == range->last_row) && *end > range->last_col + 1u) *end = range->last_col + 1u;
-    if (gty_cell_is_continuation(gty_selection_cell(screen, row, *first, logical)) && *first != 0u) --*first;
-    if (*end != 0u && *end < screen->cols && gty_selection_cell(screen, row, *end - 1u, logical)->width == 2u) ++*end;
+    if (gty_cell_is_continuation(selection_cell(screen, row, *first, logical)) && *first != 0u) --*first;
+    if (*end != 0u && *end < screen->cols && selection_cell(screen, row, *end - 1u, logical)->width == 2u) ++*end;
     return GTY_OK;
 }
 
-static gty_status gty_screen_export_range(const gty_screen *screen,
+static gty_status screen_export_range(const gty_screen *screen,
                                           const gty_selection *range, char *destination,
                                           size_t capacity, size_t *out_length, bool logical, bool join_wraps) {
     uint32_t row, col;
@@ -840,18 +840,18 @@ static gty_status gty_screen_export_range(const gty_screen *screen,
     for (row = range->first_row; row <= range->last_row; ++row) {
         uint32_t first, end;
         bool soft;
-        gty_status status = gty_selection_export_columns(screen, range, row, logical, join_wraps, &first, &end, &soft);
+        gty_status status = selection_export_columns(screen, range, row, logical, join_wraps, &first, &end, &soft);
         if (status != GTY_OK) return status;
         if (row != range->first_row && !previous_soft && !gty_size_add(length, 2u, &length)) return GTY_CAPACITY_EXCEEDED;
         previous_soft = soft;
         for (col = first; col < end; ++col) {
-            const gty_cell *cell = gty_selection_cell(screen, row, col, logical);
+            const gty_cell *cell = selection_cell(screen, row, col, logical);
             gty_grapheme_view text;
             size_t scalar;
             if (gty_cell_is_continuation(cell)) continue;
             if (gty_grapheme_decode(screen->graphemes, &cell->codepoint, &text) != GTY_OK) return GTY_INVALID_DATA;
             for (scalar = 0u; scalar < text.length; ++scalar)
-                if (!gty_size_add(length, gty_text_scalar(text.scalars[scalar], NULL), &length)) return GTY_CAPACITY_EXCEEDED;
+                if (!gty_size_add(length, text_scalar(text.scalars[scalar], NULL), &length)) return GTY_CAPACITY_EXCEEDED;
         }
     }
     *out_length = length;
@@ -860,18 +860,18 @@ static gty_status gty_screen_export_range(const gty_screen *screen,
     for (row = range->first_row; row <= range->last_row; ++row) {
         uint32_t first, end;
         bool soft;
-        gty_status status = gty_selection_export_columns(screen, range, row, logical, join_wraps, &first, &end, &soft);
+        gty_status status = selection_export_columns(screen, range, row, logical, join_wraps, &first, &end, &soft);
         if (status != GTY_OK) return status;
         if (row != range->first_row && !previous_soft) { destination[offset++] = '\r'; destination[offset++] = '\n'; }
         previous_soft = soft;
         for (col = first; col < end; ++col) {
-            const gty_cell *cell = gty_selection_cell(screen, row, col, logical);
+            const gty_cell *cell = selection_cell(screen, row, col, logical);
             gty_grapheme_view text;
             size_t scalar;
             if (gty_cell_is_continuation(cell)) continue;
             if (gty_grapheme_decode(screen->graphemes, &cell->codepoint, &text) != GTY_OK) return GTY_INVALID_DATA;
             for (scalar = 0u; scalar < text.length; ++scalar)
-                offset += gty_text_scalar(text.scalars[scalar], destination + offset);
+                offset += text_scalar(text.scalars[scalar], destination + offset);
         }
     }
     destination[offset] = '\0';
@@ -885,17 +885,17 @@ gty_status gty_screen_copy_text(const gty_screen *screen, char *destination,
     if (screen == NULL || screen->cells == NULL || out_length == NULL ||
         (capacity != 0u && destination == NULL)) return GTY_INVALID_ARGUMENT;
     rows = screen->rows;
-    while (rows != 0u && gty_text_row_end(screen, rows - 1u, false) == 0u) --rows;
+    while (rows != 0u && text_row_end(screen, rows - 1u, false) == 0u) --rows;
     if (rows == 0u) {
         *out_length = 0u;
         if (capacity == 0u) return GTY_CAPACITY_EXCEEDED;
         destination[0] = '\0'; return GTY_OK;
     }
     range = (gty_selection){0u, 0u, rows - 1u, screen->cols - 1u, true, false};
-    return gty_screen_export_range(screen, &range, destination, capacity, out_length, false, false);
+    return screen_export_range(screen, &range, destination, capacity, out_length, false, false);
 }
 
-static gty_status gty_transcript_bank(const gty_screen *screen, char *destination,
+static gty_status transcript_bank(const gty_screen *screen, char *destination,
     size_t *offset) {
     uint32_t history = screen->alternate_active ? 0u : screen->history_count;
     uint32_t live = screen->rows;
@@ -926,10 +926,10 @@ static gty_status gty_transcript_bank(const gty_screen *screen, char *destinatio
             for (size_t i = 0u; i < text.length; ++i) {
                 uint32_t scalar = text.scalars[i] == 0u ? ' ' : text.scalars[i];
                 if (scalar < 0x20u || (scalar >= 0x7fu && scalar <= 0x9fu)) return GTY_INVALID_DATA;
-                size_t bytes = gty_text_scalar(scalar, NULL), next;
+                size_t bytes = text_scalar(scalar, NULL), next;
                 if (bytes == 0u) return GTY_INVALID_DATA;
                 if (!gty_size_add(*offset, bytes, &next)) return GTY_CAPACITY_EXCEEDED;
-                if (destination != NULL) (void)gty_text_scalar(scalar, destination + *offset);
+                if (destination != NULL) (void)text_scalar(scalar, destination + *offset);
                 *offset = next;
             }
         }
@@ -942,15 +942,15 @@ static gty_status gty_transcript_bank(const gty_screen *screen, char *destinatio
     }
     return GTY_OK;
 }
-static gty_status gty_transcript_export(const gty_screen *screen, char *destination, size_t *length) {
+static gty_status transcript_export(const gty_screen *screen, char *destination, size_t *length) {
     gty_screen primary = *screen;
     if (screen->alternate_active) {
         primary.alternate_active = false; primary.cells = screen->other_cells;
         primary.row_states = screen->other_row_states;
     }
     size_t offset = 0u;
-    gty_status status = gty_transcript_bank(&primary, destination, &offset);
-    if (status == GTY_OK && screen->alternate_active) status = gty_transcript_bank(screen, destination, &offset);
+    gty_status status = transcript_bank(&primary, destination, &offset);
+    if (status == GTY_OK && screen->alternate_active) status = transcript_bank(screen, destination, &offset);
     if (status == GTY_OK) *length = offset;
     return status;
 }
@@ -961,43 +961,43 @@ gty_status gty_screen_copy_transcript(const gty_screen *screen, char *destinatio
     if (screen->rows == 0u || screen->rows > GTY_MAX_SCREEN_ROWS || screen->cols == 0u || screen->cols > GTY_MAX_SCREEN_COLS ||
         screen->history_count > screen->history_capacity || screen->history_capacity > GTY_HISTORY_MAX_ROWS) return GTY_INVALID_STATE;
     size_t length;
-    gty_status status = gty_transcript_export(screen, NULL, &length);
+    gty_status status = transcript_export(screen, NULL, &length);
     if (status != GTY_OK) return status;
     *out_length = length;
     if (length >= capacity) return GTY_CAPACITY_EXCEEDED;
-    status = gty_transcript_export(screen, destination, &length);
+    status = transcript_export(screen, destination, &length);
     if (status == GTY_OK) destination[length] = '\0';
     return status;
 }
 
-static gty_status gty_screen_copy_selection_domain(const gty_screen *screen,
+static gty_status screen_copy_selection_domain(const gty_screen *screen,
                                      const gty_selection *selection,
                                      char *destination, size_t capacity, size_t *out_length, bool logical, bool join_wraps) {
     gty_selection range;
     gty_status status;
     if (selection == NULL || !selection->active || out_length == NULL ||
         (capacity != 0u && destination == NULL)) return GTY_INVALID_ARGUMENT;
-    status = gty_selection_set_domain(&range, screen, selection->first_row, selection->first_col,
+    status = selection_set_domain(&range, screen, selection->first_row, selection->first_col,
         selection->last_row, selection->last_col,
         selection->rectangular ? GTY_SELECT_RECTANGLE : GTY_SELECT_CHARACTER, logical);
     if (status != GTY_OK) return status;
-    return gty_screen_export_range(screen, &range, destination, capacity, out_length, logical, join_wraps);
+    return screen_export_range(screen, &range, destination, capacity, out_length, logical, join_wraps);
 }
 
 gty_status gty_screen_copy_selection(const gty_screen *screen, const gty_selection *selection,
     char *destination, size_t capacity, size_t *out_length) {
-    return gty_screen_copy_selection_domain(screen, selection, destination, capacity, out_length, false, false);
+    return screen_copy_selection_domain(screen, selection, destination, capacity, out_length, false, false);
 }
 
 gty_status gty_screen_copy_logical_selection(const gty_screen *screen, const gty_selection *selection,
     char *destination, size_t capacity, size_t *out_length) {
-    return gty_screen_copy_selection_domain(screen, selection, destination, capacity, out_length, true, false);
+    return screen_copy_selection_domain(screen, selection, destination, capacity, out_length, true, false);
 }
 
 gty_status gty_screen_copy_logical_lines(const gty_screen *screen, const gty_selection *selection,
     char *destination, size_t capacity, size_t *out_length) {
     if (selection != NULL)
-        return gty_screen_copy_selection_domain(screen, selection, destination, capacity, out_length, true, true);
+        return screen_copy_selection_domain(screen, selection, destination, capacity, out_length, true, true);
     if (screen == NULL || screen->cells == NULL || out_length == NULL ||
         (capacity != 0u && destination == NULL)) return GTY_INVALID_ARGUMENT;
     uint32_t top = screen->alternate_active ? 0u : screen->history_count - screen->view_offset;
@@ -1006,7 +1006,7 @@ gty_status gty_screen_copy_logical_lines(const gty_screen *screen, const gty_sel
         const gty_cell *cells; gty_row_state state;
         gty_status status = gty_screen_text_row(screen, top + rows - 1u, &cells, &state);
         if (status != GTY_OK) return status;
-        if (state.wrap_at != 0u || gty_text_row_end(screen, top + rows - 1u, true) != 0u) break;
+        if (state.wrap_at != 0u || text_row_end(screen, top + rows - 1u, true) != 0u) break;
         --rows;
     }
     if (rows == 0u) {
@@ -1015,7 +1015,7 @@ gty_status gty_screen_copy_logical_lines(const gty_screen *screen, const gty_sel
         destination[0] = '\0'; return GTY_OK;
     }
     gty_selection range = {top, 0u, top + rows - 1u, screen->cols - 1u, true, false};
-    return gty_screen_export_range(screen, &range, destination, capacity, out_length, true, true);
+    return screen_export_range(screen, &range, destination, capacity, out_length, true, true);
 }
 
 void gty_screen_mark_all_dirty(gty_screen *screen) {
@@ -1034,17 +1034,17 @@ void gty_screen_clear_row_dirty(gty_screen *screen, uint32_t row) {
     screen->dirty_words[row / 64u] &= ~(UINT64_C(1) << (row % 64u));
 }
 
-static void gty_advance_line(gty_screen *screen, bool soft) {
+static void advance_line(gty_screen *screen, bool soft) {
     uint32_t wrap_at = soft ?
         (screen->cursor_col < screen->cols ? screen->cursor_col : screen->cols) : 0u;
     if (soft && screen->row_states[screen->cursor_row].used > wrap_at)
         wrap_at = screen->row_states[screen->cursor_row].used;
     if (screen->cursor_row != screen->scroll_bottom && screen->cursor_row + 1u == screen->rows) wrap_at = 0u;
-    gty_set_wrap(screen, screen->cursor_row, wrap_at);
+    set_wrap(screen, screen->cursor_row, wrap_at);
     if (soft) screen->cursor_col = 0u;
     else if (screen->cursor_col == screen->cols) --screen->cursor_col;
     if (screen->cursor_row == screen->scroll_bottom)
-        gty_scroll_region(screen, screen->scroll_top, screen->scroll_bottom, 1u, false, true, soft);
+        scroll_region(screen, screen->scroll_top, screen->scroll_bottom, 1u, false, true, soft);
     else if (screen->cursor_row + 1u < screen->rows) ++screen->cursor_row;
 }
 
@@ -1091,8 +1091,8 @@ gty_status gty_screen_put(gty_screen *screen, uint32_t codepoint) {
                     screen->row_states[screen->cursor_row].used = screen->grapheme_col;
                 screen->cursor_col = screen->grapheme_col;
                 if (width > screen->cols - screen->cursor_col && screen->auto_wrap) {
-                    gty_clear_cells(screen, (size_t)screen->cursor_row * screen->cols + screen->cursor_col, previous->width);
-                    gty_mark_row(screen, screen->cursor_row);
+                    clear_cells(screen, (size_t)screen->cursor_row * screen->cols + screen->cursor_col, previous->width);
+                    mark_row(screen, screen->cursor_row);
                 }
             }
         }
@@ -1108,7 +1108,7 @@ gty_status gty_screen_put(gty_screen *screen, uint32_t codepoint) {
     }
     if (screen->cursor_col >= screen->cols || width > screen->cols - screen->cursor_col) {
         if (screen->auto_wrap) {
-            gty_advance_line(screen, true);
+            advance_line(screen, true);
         } else {
             if (screen->cursor_col >= screen->cols) screen->cursor_col = screen->cols - 1u;
             if (width > screen->cols - screen->cursor_col) return GTY_CAPACITY_EXCEEDED;
@@ -1120,7 +1120,7 @@ gty_status gty_screen_put(gty_screen *screen, uint32_t codepoint) {
         if (screen->cursor_row != 0u) screen->row_states[screen->cursor_row - 1u].wrap_at = incoming_wrap;
     }
     index = (size_t)screen->cursor_row * screen->cols + screen->cursor_col;
-    gty_clear_cells(screen, index, width);
+    clear_cells(screen, index, width);
     screen->cells[index] = incoming;
     screen->cells[index].width = width;
     screen->cells[index].flags &= (uint8_t)~GTY_CELL_CONTINUATION;
@@ -1136,7 +1136,7 @@ gty_status gty_screen_put(gty_screen *screen, uint32_t codepoint) {
     if (screen->row_states[screen->cursor_row].wrap_at != 0u &&
         screen->row_states[screen->cursor_row].wrap_at < screen->row_states[screen->cursor_row].used)
         screen->row_states[screen->cursor_row].wrap_at = screen->row_states[screen->cursor_row].used;
-    gty_mark_row(screen, screen->cursor_row);
+    mark_row(screen, screen->cursor_row);
     screen->grapheme_row = screen->cursor_row; screen->grapheme_col = screen->cursor_col;
     screen->grapheme_row_token = screen->row_tokens[screen->cursor_row]; screen->grapheme_pending = true;
     screen->cursor_col += width;
@@ -1152,7 +1152,7 @@ void gty_screen_carriage_return(gty_screen *screen) {
 void gty_screen_line_feed(gty_screen *screen) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL) return;
-    gty_advance_line(screen, false);
+    advance_line(screen, false);
 }
 
 void gty_screen_reverse_index(gty_screen *screen) {
@@ -1246,9 +1246,9 @@ void gty_screen_erase_display(gty_screen *screen, unsigned mode) {
     else if (mode == 2u) { first = 0u; length = count; gty_images_clear(screen, false); }
     else if (mode == 3u) { gty_screen_clear_history(screen); return; }
     else return;
-    gty_clear_cells(screen, first, length);
+    clear_cells(screen, first, length);
     gty_screen_semantic_erase(screen,first,length,mode == 2u);
-    gty_break_wrap(screen, (uint32_t)(first / screen->cols),
+    break_wrap(screen, (uint32_t)(first / screen->cols),
         (uint32_t)((first + length - 1u) / screen->cols));
     gty_screen_mark_all_dirty(screen);
 }
@@ -1261,31 +1261,31 @@ void gty_screen_erase_line(gty_screen *screen, unsigned mode) {
     row_start = (size_t)screen->cursor_row * screen->cols;
     col = screen->cursor_col < screen->cols ? screen->cursor_col : screen->cols - 1u;
     if (mode == 0u)
-        gty_clear_cells(screen, row_start + col, screen->cols - col);
+        clear_cells(screen, row_start + col, screen->cols - col);
     else if (mode == 1u)
-        gty_clear_cells(screen, row_start, col + 1u);
+        clear_cells(screen, row_start, col + 1u);
     else if (mode == 2u)
-        gty_clear_cells(screen, row_start, screen->cols);
+        clear_cells(screen, row_start, screen->cols);
     else return;
     gty_screen_semantic_erase(screen,row_start+(mode == 0u ? col : 0u),
         mode == 0u ? screen->cols-col : mode == 1u ? col+1u : screen->cols,mode == 2u);
-    gty_break_wrap(screen, screen->cursor_row, screen->cursor_row);
-    gty_mark_row(screen, screen->cursor_row);
+    break_wrap(screen, screen->cursor_row, screen->cursor_row);
+    mark_row(screen, screen->cursor_row);
 }
 
 /* Repair only glyphs split by a column edit; complete moved pairs survive. */
-static void gty_repair_row(gty_screen *screen, uint32_t row) {
+static void repair_row(gty_screen *screen, uint32_t row) {
     uint32_t col;
     gty_cell *cells = screen->cells + (size_t)row * screen->cols;
     for (col = 0u; col < screen->cols; ++col) {
         if (cells[col].width == 2u) {
             if (col + 1u < screen->cols && gty_cell_is_continuation(&cells[col + 1u])) ++col;
-            else cells[col] = gty_blank_cell(screen);
-        } else if (gty_cell_is_continuation(&cells[col])) cells[col] = gty_blank_cell(screen);
+            else cells[col] = blank_cell(screen);
+        } else if (gty_cell_is_continuation(&cells[col])) cells[col] = blank_cell(screen);
     }
 }
 
-static void gty_edit_chars(gty_screen *screen, uint32_t count, bool insert) {
+static void edit_chars(gty_screen *screen, uint32_t count, bool insert) {
     uint32_t col, remaining, index, blank_col, used;
     gty_cell *row;
     if (screen == NULL || screen->cells == NULL || count == 0u) return;
@@ -1305,26 +1305,26 @@ static void gty_edit_chars(gty_screen *screen, uint32_t count, bool insert) {
     }
     if (insert) {
         if (gty_cell_is_continuation(&row[col]))
-            gty_clear_cells(screen, (size_t)screen->cursor_row * screen->cols + col, 1u);
+            clear_cells(screen, (size_t)screen->cursor_row * screen->cols + col, 1u);
         memmove(row + col + count, row + col, (size_t)(remaining - count) * sizeof(gty_cell));
         blank_col = col;
     } else {
-        gty_clear_cells(screen, (size_t)screen->cursor_row * screen->cols + col, count);
+        clear_cells(screen, (size_t)screen->cursor_row * screen->cols + col, count);
         memmove(row + col, row + col + count, (size_t)(remaining - count) * sizeof(gty_cell));
         blank_col = screen->cols - count;
     }
-    for (index = 0u; index < count; ++index) row[blank_col + index] = gty_blank_cell(screen);
-    gty_repair_row(screen, screen->cursor_row);
+    for (index = 0u; index < count; ++index) row[blank_col + index] = blank_cell(screen);
+    repair_row(screen, screen->cursor_row);
     if (insert && used > col) used = used > screen->cols - count ? screen->cols : used + count;
     else if (!insert && used > col) used = used > col + count ? used - count : col;
     screen->row_states[screen->cursor_row].used = used;
-    gty_break_wrap(screen, screen->cursor_row, screen->cursor_row);
+    break_wrap(screen, screen->cursor_row, screen->cursor_row);
     screen->row_tokens[screen->cursor_row] = gty_screen_issue_row_token(screen);
-    gty_mark_row(screen, screen->cursor_row);
+    mark_row(screen, screen->cursor_row);
 }
 
-void gty_screen_insert_chars(gty_screen *screen, uint32_t count) { gty_edit_chars(screen, count, true); }
-void gty_screen_delete_chars(gty_screen *screen, uint32_t count) { gty_edit_chars(screen, count, false); }
+void gty_screen_insert_chars(gty_screen *screen, uint32_t count) { edit_chars(screen, count, true); }
+void gty_screen_delete_chars(gty_screen *screen, uint32_t count) { edit_chars(screen, count, false); }
 
 void gty_screen_erase_chars(gty_screen *screen, uint32_t count) {
     if (screen != NULL) screen->grapheme_pending = false;
@@ -1333,8 +1333,8 @@ void gty_screen_erase_chars(gty_screen *screen, uint32_t count) {
     col = screen->cursor_col < screen->cols ? screen->cursor_col : screen->cols - 1u;
     screen->cursor_col = col;
     if (count > screen->cols - col) count = screen->cols - col;
-    gty_clear_cells(screen, (size_t)screen->cursor_row * screen->cols + col, count);
+    clear_cells(screen, (size_t)screen->cursor_row * screen->cols + col, count);
     gty_screen_semantic_erase(screen,(size_t)screen->cursor_row*screen->cols+col,count,false);
-    gty_break_wrap(screen, screen->cursor_row, screen->cursor_row);
-    gty_mark_row(screen, screen->cursor_row);
+    break_wrap(screen, screen->cursor_row, screen->cursor_row);
+    mark_row(screen, screen->cursor_row);
 }

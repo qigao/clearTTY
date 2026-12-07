@@ -11,10 +11,10 @@ version-selection mechanism. Data-only imports are identified separately below.
 | Dependency | Resolved version | Source | License |
 | --- | --- | --- | --- |
 | glad | 0.1.36 | https://github.com/Dav1dde/glad | MIT; generated Khronos material also carries Apache-2.0/Khronos notices |
+| gCanvas desktop SDK and Font Discovery | v0.0.9 | https://github.com/qigao/gCanvas/releases/tag/v0.0.9 | See the SDK license bundle and upstream notices |
 | FreeType | 2.13.3, upstream vcpkg port revision0 | https://gitlab.freedesktop.org/freetype/freetype | FreeType License (FTL), selected from its dual-license offer |
 | libpng | 1.6.59 | https://github.com/pnggroup/libpng/tree/v1.6.59 | PNG Reference Library License v2 |
 | libjpeg-turbo | 3.2.0, local port revision1 | https://github.com/libjpeg-turbo/libjpeg-turbo/tree/3.2.0 | IJG License; BSD-3-Clause (see installed notices) |
-| aklomp/base64 | 0.5.2, port revision1; commit9e8ed65048ff0f703fad3deb03bf66ac7f78a4d7 | https://github.com/aklomp/base64 | BSD-2-Clause |
 | zlib | 1.3.2, port revision2 | https://www.zlib.net/ | Zlib License |
 | bzip2 | 1.0.8, port revision6 | https://sourceware.org/bzip2/ | bzip2-1.0.6 (BSD-style) |
 | GNU libiconv | 1.19 | https://www.gnu.org/software/libiconv/ | LGPL-2.1-or-later (library/headers) |
@@ -23,7 +23,6 @@ version-selection mechanism. Data-only imports are identified separately below.
 | TRE | 0.9.0, local port revision1; commit71bfcaf0af3994384987c6c2679ed7d078ffe189 | https://github.com/laurikari/tre | BSD-2-Clause |
 | iniparser | 4.3.2, local port revision1 | https://gitlab.com/iniparser/iniparser | MIT; bounded-line patch recorded below |
 | vcpkg Meson helper | 1.9.0, local port revision1 | https://github.com/microsoft/vcpkg/tree/b1b19307e2d2ec1eefbdb7ea069de7d4bcd31f01/ports/vcpkg-tool-meson | MIT (vcpkg scripts); Meson itself Apache-2.0 |
-| Microsoft ConPTY / OpenConsole | Microsoft.Windows.Console.ConPTY1.25.260930003 | https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.260930003 | MIT |
 | JetBrains Mono Nerd Font Regular/Bold | bundled assets from the reference checkout below | https://github.com/JetBrains/JetBrainsMono and https://github.com/ryanoasis/nerd-fonts | SIL Open Font License 1.1 |
 
 This software is based in part on the work of the FreeType Team.
@@ -105,16 +104,6 @@ unmodified upstream source and normal port patches are used; licenses install to
 share/cleartty/licenses/libjpeg-turbo. Maintenance/release history:
 https://github.com/libjpeg-turbo/libjpeg-turbo/releases.
 This software is based in part on the work of the Independent JPEG Group.
-
-The project-owned ports/cleartty-conpty adapter installs unchanged Microsoft
-NuGet headers, import libraries, conpty.dll and matching architecture OpenConsole.exe.
-Package SHA512 is pinned in its portfile. The MIT license is separately downloaded
-from Microsoft's upstream repository with a pinned SHA512 and installed unchanged.
-ClearTTY uses the redistributable Conpty* APIs consistently, requires the loaded
-DLL and host beside its executable, and does not select the system ConPTY as an
-alternate path. Both DLL and host are required redistribution files. There are no
-Microsoft implementation patches. The adapter's source/version/license are owned
-by this manifest and local overlay, not by modifications to the shared cache.
 
 Salts is consumed from the separately installed SDK selected by `SALTS_ROOT`; preserve that SDK's
 license and notices when redistributing its runtime. Microsoft Windows fonts are read from the
@@ -252,18 +241,16 @@ linker wrapper for Autotools capability probes, so requested shared libraries
 are actually built. A missing shared library fails the port. Source conversion
 algorithms, encoding selection and the version are unchanged.
 
-The pinned Salts SDK commit `6cf093dc053db98bb21b1788eb2fc1ada4df195e` is built
-locally with `cmake/sdk-patches/salts-windows-alignment.patch`: Windows aligned
-allocation is selected by OS, GNU Clang uses TinyTest's GNU constructor path,
-optional generated Interface/atomic helpers are annotated without changing
-their ABI, and existing C/C++ reflection suites include alignment regressions. Original
-Salts SDK license payload is preserved in the portable runtime component.
+The earlier Salts SDK build used commit `6cf093dc053db98bb21b1788eb2fc1ada4df195e`.
+The patch selects aligned allocation by OS, enables TinyTest's GNU constructor
+path for GNU Clang, annotates optional Interface and atomic helpers without
+changing their ABI, and adds tests for C and C++ reflection alignment.
+[Windows alignment patch](docs/patches/salts-windows-alignment.patch)
 
-The llvm-mingw portable profile includes the selected installation's libc++,
-libunwind and winpthreads runtime DLLs. LLVM's Apache-2.0 license with LLVM
-exceptions, the MinGW runtime notice and winpthreads notice are installed under
-`share/cleartty/licenses/llvm-mingw`. These are compiler runtime dependencies;
-they do not replace a configured product library after an error.
+The llvm-mingw portable profile includes the selected installation's libc++
+and libunwind runtime DLLs. LLVM's Apache-2.0 license with LLVM exceptions
+and the MinGW runtime notice are installed under
+`share/cleartty/licenses/llvm-mingw`.
 
 ## iniparser
 
@@ -616,14 +603,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Base64 decode uses the same aklomp/base64 implementation as the installed Salts
-Core wrapper, linked directly because that SDK exposes only malloc-owned decode
-results. The existing vcpkg-cache port builds a static library, CLI/OpenMP off,
-with no ClearTTY changes to upstream sources. Its pinned commit archive SHA512
-and build options are recorded by the cache recipe. The unchanged copyright
-installs under `share/cleartty/licenses/aklomp-base64/copyright`. This adds an
-explicit build/export dependency; there is no additional runtime DLL. See the
-selected payload ownership protocol in docs/IMPLEMENTATION.md.
+Base64 encoding and decoding use the installed Salts Core SDK. ClearTTY
+supplies the decoded payload buffer through its selected allocator.
 
 ClearTTY's libjpeg-turbo3.2.0 local overlay adds an explicit per-instance
 allocator constructor, copied callbacks for the private manager/pools and

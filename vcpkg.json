@@ -3,7 +3,6 @@
   "version-semver": "0.1.0",
   "license": "Apache-2.0",
   "dependencies": [
-    "aklomp-base64",
     {
       "name": "bzip2",
       "default-features": false,
@@ -14,10 +13,6 @@
     {
       "name": "libiconv",
       "version>=": "1.19#2"
-    },
-    {
-      "name": "cleartty-conpty",
-      "platform": "windows"
     },
     "tre",
     {

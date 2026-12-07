@@ -14,7 +14,7 @@ gty_status gty_gpu_budget_usage(const gty_gpu_budget *budget, uint64_t *bytes) {
     if (gty_gpu_counter_load(&budget->used, memory_order_relaxed, bytes) != SALTS_OK) abort();
     return GTY_OK;
 }
-static gty_status gty_gpu_budget_change(gty_gpu_budget *budget, uint64_t bytes, bool acquire) {
+static gty_status gpu_budget_change(gty_gpu_budget *budget, uint64_t bytes, bool acquire) {
     uint64_t current;
     gty_status status = gty_gpu_budget_usage(budget, &current);
     if (status != GTY_OK) return status;
@@ -30,10 +30,10 @@ static gty_status gty_gpu_budget_change(gty_gpu_budget *budget, uint64_t bytes, 
 }
 gty_status gty_gpu_budget_acquire(gty_gpu_budget *budget, uint64_t bytes) {
     if (bytes == 0u) return GTY_INVALID_ARGUMENT;
-    return gty_gpu_budget_change(budget, bytes, true);
+    return gpu_budget_change(budget, bytes, true);
 }
 gty_status gty_gpu_budget_release(gty_gpu_budget *budget, uint64_t bytes) {
-    return gty_gpu_budget_change(budget, bytes, false);
+    return gpu_budget_change(budget, bytes, false);
 }
 gty_status gty_gpu_budget_destroy(gty_gpu_budget *budget) {
     uint64_t used;

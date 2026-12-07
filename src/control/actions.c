@@ -2,11 +2,11 @@
 
 #include <string.h>
 
-static uint64_t gty_keybind_key(const gty_keybind *entry) {
+static uint64_t keybind_key(const gty_keybind *entry) {
     return ((uint64_t)entry->key << 32u) | entry->mods;
 }
 
-static gty_status gty_action_status(cmeta_status status) {
+static gty_status action_status(cmeta_status status) {
     if (status == CMETA_OK) return GTY_OK;
     if (status == CMETA_INVALID_ARGUMENT) return GTY_INVALID_ARGUMENT;
     if (status == CMETA_CAPACITY_EXCEEDED) return GTY_CAPACITY_EXCEEDED;
@@ -57,7 +57,7 @@ gty_status gty_action_chain_dispatch(gty_action_chain *chain,
         *response = candidate;
         return GTY_OK;
     }
-    if (status != CMETA_OK) return gty_action_status(status);
+    if (status != CMETA_OK) return action_status(status);
     *response = candidate;
     return GTY_OK;
 }
@@ -96,15 +96,15 @@ gty_status gty_keybind_table_init(gty_keybind_table *table,
         const gty_keybind value = table->entries[index];
         size_t insert = index;
         while (insert != 0u &&
-               gty_keybind_key(&table->entries[insert - 1u]) > gty_keybind_key(&value)) {
+               keybind_key(&table->entries[insert - 1u]) > keybind_key(&value)) {
             table->entries[insert] = table->entries[insert - 1u];
             --insert;
         }
         table->entries[insert] = value;
     }
     for (index = 1u; index < count; ++index)
-        if (gty_keybind_key(&table->entries[index - 1u]) ==
-            gty_keybind_key(&table->entries[index])) {
+        if (keybind_key(&table->entries[index - 1u]) ==
+            keybind_key(&table->entries[index])) {
             *table = (gty_keybind_table){0};
             return GTY_INVALID_DATA;
         }
@@ -114,7 +114,7 @@ gty_status gty_keybind_table_init(gty_keybind_table *table,
 bool gty_keybind_table_lookup(const gty_keybind_table *table, uint32_t key,
                               uint32_t mods, gty_action *out_action) {
     const gty_keybind wanted = {key, mods, GTY_ACTION_NONE};
-    const uint64_t wanted_key = gty_keybind_key(&wanted);
+    const uint64_t wanted_key = keybind_key(&wanted);
     size_t left = 0u;
     size_t right;
     if (table == NULL || out_action == NULL || table->count > GTY_KEYBIND_MAX_ENTRIES)
@@ -122,7 +122,7 @@ bool gty_keybind_table_lookup(const gty_keybind_table *table, uint32_t key,
     right = table->count;
     while (left < right) {
         const size_t middle = left + (right - left) / 2u;
-        const uint64_t candidate = gty_keybind_key(&table->entries[middle]);
+        const uint64_t candidate = keybind_key(&table->entries[middle]);
         if (candidate < wanted_key) left = middle + 1u;
         else if (candidate > wanted_key) right = middle;
         else {

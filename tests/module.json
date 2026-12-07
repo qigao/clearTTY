@@ -1,0 +1,3138 @@
+{
+  "forEach": [
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "actions_test.c",
+        "bootstrap_test.c",
+        "config_watch_test.c",
+        "count_budget_test.c",
+        "hints_test.c",
+        "input_test.c",
+        "palette_test.c",
+        "process_test.c",
+        "quick_terminal_test.c",
+        "session_registry_test.c",
+        "split_layout_test.c",
+        "tab_registry_test.c",
+        "tab_topology_test.c",
+        "vi_input_test.c",
+        "window_reaper_test.c",
+        "window_registry_test.c",
+        "window_tabs_test.c",
+        "window_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_control"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "workspace_capture_test.c",
+        "workspace_restore_test.c",
+        "workspace_save_test.c",
+        "workspace_storage_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_control"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression",
+            "portable-ci"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "config_diagnostic_test.c",
+        "config_file_owner_test.c",
+        "config_storage_test.c",
+        "control_test.c",
+        "session_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_control"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression",
+            "native-ci",
+            "portable-ci"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "link_snapshot_test.c",
+        "link_table_allocation_test.c",
+        "notification_test.c",
+        "osc52_test.c",
+        "preedit_test.c",
+        "progress_test.c",
+        "search_test.c",
+        "shell_semantics_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_term"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "browse_cursor_test.c",
+        "history_test.c",
+        "reflow_test.c",
+        "regex_matches_test.c",
+        "regex_snapshot_test.c",
+        "screen_allocation_test.c",
+        "selection_test.c",
+        "text_navigation_test.c",
+        "transcript_test.c",
+        "vt_charset_test.c",
+        "vt_modes_test.c",
+        "vt_reply_test.c",
+        "vt_tab_reset_test.c",
+        "vt_test.c",
+        "vt_title_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_term"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression",
+            "native-ci",
+            "portable-ci"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "font_bdf_test.c",
+        "font_chain_test.c",
+        "font_svg_bounds_test.c",
+        "font_svg_color_test.c",
+        "font_svg_linear_test.c",
+        "font_svg_marker_test.c",
+        "font_svg_math_test.c",
+        "font_svg_tiles_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "includeDirs": [
+            "$vcpkg/include/harfbuzz"
+          ],
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_font",
+            "harfbuzz"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "font_colrv1_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "includeDirs": [
+            "$vcpkg/include/harfbuzz"
+          ],
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_font",
+            "harfbuzz"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression",
+            "native-ci",
+            "portable-ci"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "font_svg_allocation_test.c",
+        "font_svg_join_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "includeDirs": [
+            "$vcpkg/include/harfbuzz"
+          ],
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_font",
+            "harfbuzz",
+            "zlib"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "font_svg_arcs_test.c",
+        "font_svg_vector_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "includeDirs": [
+            "$vcpkg/include/harfbuzz"
+          ],
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_font",
+            "harfbuzz",
+            "zlib"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression",
+            "native-ci",
+            "portable-ci"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "hyperlink_test.c",
+        "image_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_render"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "render_allocation_test.c",
+        "render_barrier_test.c",
+        "render_frame_test.c",
+        "render_pipeline_test.c",
+        "render_request_test.c",
+        "render_scene_test.c",
+        "render_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_render"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression",
+            "portable-ci"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "grapheme_test.c",
+        "render_worker_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_render"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression",
+            "native-ci",
+            "portable-ci"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    },
+    {
+      "namePrefix": "cleartty_",
+      "files": [
+        "hb_aat_owner_test.c",
+        "hb_arabic_owner_test.c",
+        "hb_cff_blend_owner_test.c",
+        "hb_cff_dict_owner_test.c",
+        "hb_cmap_owner_test.c",
+        "hb_context_owner_test.c",
+        "hb_gdef_owner_test.c",
+        "hb_kern_owner_test.c",
+        "hb_lookup_owner_test.c",
+        "hb_ot_cache_allocator_test.c",
+        "hb_plan_storage_test.c",
+        "hb_script_plan_owner_test.c",
+        "hb_shaping_storage_allocator_test.c",
+        "hb_unicode_owner_test.c"
+      ],
+      "target": {
+        "kind": "executable",
+        "private": {
+          "includeDirs": [
+            "$vcpkg/include/harfbuzz"
+          ],
+          "deps": [
+            "cleartty_test_warnings",
+            "salts_tinytest",
+            "cleartty_common",
+            "salts_core",
+            "harfbuzz"
+          ]
+        },
+        "test": {
+          "labels": [
+            "regression"
+          ],
+          "timeout": 30,
+          "environment": [
+            "HB_FONT_FUNCS=ft",
+            "HB_SHAPER_LIST=fallback"
+          ]
+        },
+        "when": {
+          "config": "release"
+        }
+      }
+    }
+  ],
+  "targets": {
+    "cleartty_pty_posix_child": {
+      "kind": "executable",
+      "testOnly": true,
+      "when": {"os": ["linux", "macos"], "config": "release"},
+      "sources": {"files": ["pty_posix_child.c"]},
+      "private": {"deps": ["cleartty_test_warnings"]},
+      "variants": [
+        {"when": {"os": "linux"}, "private": {"defines": {"_GNU_SOURCE": null}}},
+        {"when": {"os": "macos"}, "private": {"defines": {"_DARWIN_C_SOURCE": null}}}
+      ]
+    },
+    "cleartty_pty_posix_test": {
+      "kind": "executable",
+      "when": {"os": ["linux", "macos"], "config": "release"},
+      "sources": {"files": ["pty_posix_test.c"]},
+      "private": {
+        "defines": {"CLEARTTY_POSIX_PTY_CHILD": "\"$builddir/bin/cleartty_pty_posix_child\""},
+        "deps": ["cleartty_test_warnings", "salts_tinytest", "cleartty_posix_pty"]
+      },
+      "variants": [
+        {
+          "when": {"os": "linux"},
+          "private": {"defines": {"_GNU_SOURCE": null}, "flags": ["-pthread"], "linkFlags": ["-pthread"]}
+        },
+        {"when": {"os": "macos"}, "private": {"defines": {"_DARWIN_C_SOURCE": null}}}
+      ],
+      "runtimeDeps": ["cleartty_pty_posix_child"],
+      "test": {"labels": ["regression", "portable-ci"], "timeout": 30}
+    },
+    "cleartty_termio_posix_test": {
+      "kind": "executable",
+      "when": {"os": ["linux", "macos"], "config": "release"},
+      "sources": {"files": ["termio_posix_test.c"]},
+      "private": {
+        "defines": {"CLEARTTY_POSIX_PTY_CHILD": "\"$builddir/bin/cleartty_pty_posix_child\""},
+        "deps": [
+          "cleartty_test_warnings", "salts_tinytest", "cleartty_posix_termio",
+          "cleartty_control", "cleartty_render", "salts_core"
+        ]
+      },
+      "variants": [
+        {"when": {"os": "linux"}, "private": {"defines": {"_GNU_SOURCE": null}}},
+        {"when": {"os": "macos"}, "private": {"defines": {"_DARWIN_C_SOURCE": null}}}
+      ],
+      "runtimeDeps": ["cleartty_pty_posix_child"],
+      "test": {"labels": ["regression", "portable-ci"], "timeout": 30}
+    },
+    "cleartty_gcanvas_tabs_test": {
+      "kind": "executable",
+      "testOnly": true,
+      "when": {"config": "gcanvas", "os": ["windows", "linux"]},
+      "sources": {
+        "files": ["gcanvas_tabs_test.cpp", "../src/apprt/font_config.c", "../src/apprt/gcanvas/settings_menu_win32.cpp", "../src/apprt/gcanvas/settings_config.cpp", "../src/apprt/gcanvas/settings_page.cpp", "../src/apprt/gcanvas/shortcut_text.cpp", "../src/apprt/gcanvas/shortcuts.c", "../src/apprt/gcanvas/startup.c", "../src/apprt/gcanvas/tab_name.cpp", "../src/apprt/gcanvas/tabs.cpp", "../src/apprt/gcanvas/terminal.c"]
+      },
+      "private": {
+        "includeDirs": ["$root/src/apprt/gcanvas"],
+        "deps": ["salts_tinytest", "salts_unicode", "salts_ini_parser", "cleartty_gcanvas_render", "cleartty_control", "cleartty_native_config_file"]
+      },
+      "variants": [
+        {
+          "when": {"os": "windows"},
+          "private": {
+            "deps": ["cleartty_transport", "cleartty_platform"],
+            "defines": {"CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\""},
+            "libs": ["comctl32"]
+          },
+          "runtimeDeps": ["cleartty_pty_child"],
+          "runtimeBins": ["$builddir/bin/cleartty_pty_child.exe"]
+        },
+        {"when": {"os": "linux"}, "private": {"deps": ["cleartty_posix_termio", "cleartty_platform_posix"]}}
+      ],
+      "test": {"labels": ["desktop", "gpu"], "timeout": 30, "workingDirectory": "$root"}
+    },
+    "cleartty_gcanvas_color_fixture": {
+      "kind": "executable",
+      "testOnly": true,
+      "when": {
+        "config": "gcanvas",
+        "os": ["windows", "linux"]
+      },
+      "sources": {
+        "files": ["gcanvas_bitmap_font_fixture.c"]
+      },
+      "private": {
+        "deps": ["gcanvas_harfbuzz"]
+      }
+    },
+    "cleartty_gcanvas_color_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {"config": "gcanvas", "os": ["windows", "linux"]},
+      "runtimeDeps": ["cleartty", "cleartty_gcanvas_color_fixture"],
+      "test": {
+        "tool": "gcanvas-color-smoke",
+        "args": ["${artifact:cleartty}", "${artifact:cleartty_gcanvas_color_fixture}"],
+        "labels": ["desktop", "gpu"],
+        "timeout": 60
+      }
+    },
+    "cleartty_gcanvas_image_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {"config": "gcanvas", "os": "windows"},
+      "runtimeDeps": ["cleartty", "cleartty-icat"],
+      "runtimeBins": ["$builddir/bin/cleartty-icat.exe"],
+      "test": {
+        "tool": "gcanvas-image-smoke",
+        "args": ["${artifact:cleartty}", "${artifact:cleartty-icat}"],
+        "labels": ["desktop", "gpu"],
+        "timeout": 30
+      }
+    },
+    "cleartty_backdrop_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "backdrop_win32_test.c",
+          "native_runner.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "TINYTEST_NO_MAIN": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "libs": [
+          "dwmapi"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform"
+        ]
+      },
+      "test": {
+        "labels": [
+          "desktop",
+          "e2e"
+        ],
+        "timeout": 20,
+        "args": [
+          "--junit",
+          "$builddir/cleartty_backdrop_test.xml"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_base64_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "base64_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "salts_core"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_checkpoint_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "checkpoint_win32_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_TEST_DUMP_DIR": "\"$builddir/.\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null,
+          "WINVER": "0x0A00",
+          "_WIN32_WINNT": "0x0A00"
+        },
+        "libs": [
+          "advapi32"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 20
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_clipboard_win32_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "clipboard_win32_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_app_settings"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_config_check_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "config_check_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "defines": {
+          "CLEARTTY_CONFIG_CHECK_PATH": "\"$builddir/bin/cleartty-config.exe\"",
+          "CLEARTTY_TEST_DUMP_DIR": "\"$builddir/.\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_app_settings",
+          "salts_unicode",
+          "harfbuzz",
+          "zlib"
+        ]
+      },
+      "runtimeDeps": [
+        "cleartty-config"
+      ],
+      "runtimeBins": [
+        "$builddir/bin/cleartty-config.exe"
+      ],
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 90
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_config_source_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "config_source_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_HINTS_PATH": "\"$root/examples/hints.ini\"",
+          "CLEARTTY_THEME_DIR": "\"$root/themes\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_control"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_config_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "config_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_EXAMPLE_CONFIG_PATH": "\"$root/examples/cleartty.ini\"",
+          "CLEARTTY_EXAMPLE_KEYS_PATH": "\"$root/examples/cleartty.keys\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_control"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_drop_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "drop_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_drop_win32_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "drop_win32_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null,
+          "WINVER": "0x0A00",
+          "_WIN32_WINNT": "0x0A00"
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_file_watch_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "file_watch_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_WATCH_TEST_DIR": "\"$builddir/.\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 20
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_axes_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_axes_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "defines": {
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "cleartty_control",
+          "harfbuzz"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 30
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_bitmap_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_bitmap_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "defines": {
+          "CLEARTTY_TEST_DUMP_DIR": "\"$builddir/.\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "harfbuzz",
+          "zlib",
+          "bzip2"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_cache_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_cache_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "salts_cstl"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_font_charset_allocation_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_charset_allocation_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "defines": {
+          "CLEARTTY_TEST_DUMP_DIR": "\"$builddir/.\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "harfbuzz",
+          "zlib",
+          "bzip2"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_charset_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_charset_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_font_discovery_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_discovery_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_CHAIN_PRIMARY_PATH": "\"$root/assets/fonts/JetBrainsMonoNerdFont-Regular.ttf\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_emoji_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_emoji_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "defines": {
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "harfbuzz",
+          "salts_core"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 30
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_golden_test": {
+      "kind": "executable",
+      "preTasks": [
+        {
+          "name": "prepare_font_golden_output",
+          "program": "slate",
+          "args": [
+            "fs",
+            "mkdir",
+            "$builddir/nf-golden"
+          ],
+          "outputs": [
+            "$builddir/nf-golden"
+          ]
+        }
+      ],
+      "sources": {
+        "files": [
+          "font_golden_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_GOLDEN_OUTPUT": "\"$builddir/nf-golden\"",
+          "CLEARTTY_GOLDEN_PATH": "\"$root/tests/data/golden\"",
+          "CLEARTTY_NERD_FONT_PATH": "\"$root/assets/fonts/JetBrainsMonoNerdFont-Regular.ttf\"",
+          "CLEARTTY_SYMBOLS_FONT_PATH": "\"$root/assets/fonts/SymbolsOnly/SymbolsNerdFont-Regular.ttf\"",
+          "CLEARTTY_UNPATCHED_FONT_PATH": "\"$root/tests/data/JetBrainsMonoNoNF-Regular.ttf\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "libs": [
+          "ole32",
+          "windowscodecs",
+          "uuid",
+          "bcrypt"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "salts_core"
+        ]
+      },
+      "test": {
+        "labels": [
+          "golden",
+          "regression"
+        ],
+        "timeout": 30
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_language_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_language_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "cleartty_term",
+          "cleartty_vt",
+          "salts_core",
+          "harfbuzz"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 30,
+        "environment": [
+          "HB_FONT_FUNCS=ft",
+          "HB_SHAPER_LIST=fallback"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_font_raster_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_raster_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_BOLD_FONT_PATH": "\"$root/assets/fonts/JetBrainsMonoNerdFont-Bold.ttf\"",
+          "CLEARTTY_NERD_FONT_PATH": "\"$root/assets/fonts/JetBrainsMonoNerdFont-Regular.ttf\"",
+          "CLEARTTY_SYMBOLS_FONT_PATH": "\"$root/assets/fonts/SymbolsOnly/SymbolsNerdFont-Regular.ttf\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "salts_core"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 30
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_shared_blob_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_shared_blob_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "harfbuzz"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "environment": [
+          "HB_SHAPER_LIST=fallback"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_font_source_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_source_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "zlib",
+          "bzip2"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_font_svg_mask_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_svg_mask_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "harfbuzz",
+          "zlib",
+          "jpeg"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_font_svg_region_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_svg_region_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "harfbuzz",
+          "salts_cmeta"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_font_svg_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_svg_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "harfbuzz",
+          "zlib",
+          "jpeg"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_font_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_gl_allocation_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "gl_allocation_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "defines": {
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "harfbuzz",
+          "cleartty_win32_render"
+        ]
+      },
+      "test": {
+        "labels": [
+          "headless",
+          "regression"
+        ],
+        "timeout": 20
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_gl_golden_test": {
+      "kind": "executable",
+      "preTasks": [
+        {
+          "name": "prepare_gl_golden_output",
+          "program": "slate",
+          "args": [
+            "fs",
+            "mkdir",
+            "$builddir/gl-golden"
+          ],
+          "outputs": [
+            "$builddir/gl-golden"
+          ]
+        }
+      ],
+      "sources": {
+        "files": [
+          "gl_golden_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_GPU_FONT": "\"$root/tests/data/JetBrainsMonoNoNF-Regular.ttf\"",
+          "CLEARTTY_GPU_GOLDEN": "\"$root/tests/data/golden\"",
+          "CLEARTTY_GPU_OUTPUT": "\"$builddir/gl-golden\"",
+          "CLEARTTY_GPU_SYMBOLS": "\"$root/assets/fonts/SymbolsOnly/SymbolsNerdFont-Regular.ttf\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "libs": [
+          "ole32",
+          "windowscodecs",
+          "uuid",
+          "opengl32"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "cleartty_win32_render"
+        ]
+      },
+      "test": {
+        "labels": [
+          "golden",
+          "gpu",
+          "regression"
+        ],
+        "timeout": 30
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_gl_gpu_budget_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "gl_gpu_budget_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "glad",
+          "cleartty_win32_render"
+        ]
+      },
+      "test": {
+        "labels": [
+          "gpu",
+          "regression"
+        ],
+        "timeout": 45
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_gl_renderer_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "gl_renderer_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "defines": {
+          "CLEARTTY_NERD_FONT_PATH": "\"$root/assets/fonts/JetBrainsMonoNerdFont-Regular.ttf\"",
+          "CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\"",
+          "CLEARTTY_SYMBOLS_FONT_PATH": "\"$root/assets/fonts/SymbolsOnly/SymbolsNerdFont-Regular.ttf\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "glad",
+          "harfbuzz",
+          "zlib",
+          "bzip2",
+          "jpeg",
+          "cleartty_win32_render"
+        ]
+      },
+      "runtimeDeps": [
+        "cleartty_pty_child"
+      ],
+      "runtimeBins": [
+        "$builddir/bin/cleartty_pty_child.exe"
+      ],
+      "test": {
+        "labels": [
+          "gpu"
+        ],
+        "timeout": 240
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_gl_transparency_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "gl_transparency_test.c",
+          "native_runner.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "TINYTEST_NO_MAIN": null,
+          "WIN32_LEAN_AND_MEAN": null,
+          "WINVER": "0x0A00",
+          "_WIN32_WINNT": "0x0A00"
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "glad",
+          "cleartty_win32_render"
+        ]
+      },
+      "test": {
+        "labels": [
+          "gpu",
+          "regression"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "alpha raster and native-output pixels:",
+          "--junit",
+          "$builddir/cleartty_gl_transparency_test.xml"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_gpu_budget_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "gpu_budget_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "salts_core"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_hb_blob_allocator_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "hb_blob_allocator_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "salts_core",
+          "harfbuzz"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_hb_buffer_allocator_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "hb_buffer_allocator_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "salts_core",
+          "harfbuzz"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_hb_face_allocator_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "hb_face_allocator_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "salts_core",
+          "harfbuzz"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 30
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_hb_font_plan_allocator_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "hb_font_plan_allocator_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "harfbuzz"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 30,
+        "environment": [
+          "HB_FONT_FUNCS=ft"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_hb_language_owner_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "hb_language_owner_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "salts_core",
+          "harfbuzz"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "selected process language storage"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_hb_set_owner_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "hb_set_owner_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "salts_core",
+          "harfbuzz"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 30
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_hint_command_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "hint_command_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "cleartty_control"
+        ]
+      },
+      "runtimeDeps": [
+        "cleartty_pty_child"
+      ],
+      "runtimeBins": [
+        "$builddir/bin/cleartty_pty_child.exe"
+      ],
+      "test": {
+        "labels": [
+          "headless",
+          "regression"
+        ],
+        "timeout": 20
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_hotkeys_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "hotkeys_win32_test.c",
+          "native_runner.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "TINYTEST_NO_MAIN": null,
+          "WIN32_LEAN_AND_MEAN": null,
+          "WINVER": "0x0A00",
+          "_WIN32_WINNT": "0x0A00"
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform"
+        ]
+      },
+      "test": {
+        "labels": [
+          "desktop",
+          "e2e"
+        ],
+        "timeout": 20,
+        "args": [
+          "--junit",
+          "$builddir/cleartty_hotkeys_test.xml"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_image_media_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "image_media_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_ICAT_PATH": "\"$builddir/bin/cleartty-icat.exe\"",
+          "CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\"",
+          "CLEARTTY_TEST_DUMP_DIR": "\"$builddir/.\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "cleartty_transport"
+        ]
+      },
+      "runtimeDeps": [
+        "cleartty-icat",
+        "cleartty_pty_child"
+      ],
+      "runtimeBins": [
+        "$builddir/bin/cleartty-icat.exe",
+        "$builddir/bin/cleartty_pty_child.exe"
+      ],
+      "test": {
+        "environment": ["CLEARTTY_KITTY_OSC=1"],
+        "labels": [
+          "regression"
+        ],
+        "timeout": 15
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_image_sender_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "image_sender_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_render",
+          "jpeg",
+          "zlib"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_jpeg_allocator_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "jpeg_allocator_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "jpeg",
+          "zlib"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_keybindings_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "keybindings_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_KEYS_DIR": "\"$root/keybindings\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_control",
+          "salts_core"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_keyboard_modes_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "keyboard_modes_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_term"
+        ]
+      },
+      "test": {
+        "labels": [
+          "headless",
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_keyboard_protocol_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "keyboard_protocol_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_control"
+        ]
+      },
+      "test": {
+        "labels": [
+          "headless",
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_keyboard_win32_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "keyboard_win32_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_app_settings"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_media_allocation_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "media_allocation_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_render",
+          "jpeg",
+          "zlib"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_native_runner_fixture": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "native_runner_fixture.c",
+          "native_runner.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "TINYTEST_NO_MAIN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest"
+        ]
+      },
+      "testOnly": true,
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_native_runner_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "native_runner_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_NATIVE_RUNNER_FIXTURE": "\"$builddir/bin/cleartty_native_runner_fixture.exe\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "salts_core"
+        ]
+      },
+      "runtimeDeps": [
+        "cleartty_native_runner_fixture"
+      ],
+      "runtimeBins": [
+        "$builddir/bin/cleartty_native_runner_fixture.exe"
+      ],
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 30
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_native_text_scratch_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "native_text_scratch_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "libs": [
+          "user32"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_control"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_notification_queue_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "notification_queue_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "cleartty_transport"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_notification_session_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "notification_session_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "cleartty_transport"
+        ]
+      },
+      "runtimeDeps": [
+        "cleartty_pty_child"
+      ],
+      "runtimeBins": [
+        "$builddir/bin/cleartty_pty_child.exe"
+      ],
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 10
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_notification_win32_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "notification_win32_test.c",
+          "native_runner.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "TINYTEST_NO_MAIN": null,
+          "WIN32_LEAN_AND_MEAN": null,
+          "WINVER": "0x0A00",
+          "_WIN32_WINNT": "0x0A00"
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform"
+        ]
+      },
+      "test": {
+        "labels": [
+          "desktop",
+          "e2e"
+        ],
+        "timeout": 20,
+        "args": [
+          "--junit",
+          "$builddir/cleartty_notification_win32_test.xml"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_owned_bytes_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "owned_bytes_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_powershell_test": {
+      "kind": "executable",
+      "preTasks": [
+        {
+          "name": "prepare_powershell_output",
+          "program": "slate",
+          "args": [
+            "fs",
+            "mkdir",
+            "$builddir/powershell-test"
+          ],
+          "outputs": [
+            "$builddir/powershell-test"
+          ]
+        }
+      ],
+      "sources": {
+        "files": [
+          "powershell_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_POWERSHELL_FIXTURE": "\"$root/tests/data/powershell_bootstrap.ps1\"",
+          "CLEARTTY_POWERSHELL_INTEGRATION": "\"$root/shell-integration/powershell/cleartty.ps1\"",
+          "CLEARTTY_POWERSHELL_OUTPUT": "\"$builddir/powershell-test\"",
+          "CLEARTTY_TEST_PWSH": "\"pwsh.exe\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "cleartty_control",
+          "cleartty_transport"
+        ]
+      },
+      "test": {
+        "labels": [
+          "headless",
+          "shell",
+          "regression"
+        ],
+        "timeout": 60
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_progress_session_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "progress_session_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "cleartty_transport"
+        ]
+      },
+      "runtimeDeps": [
+        "cleartty_pty_child"
+      ],
+      "runtimeBins": [
+        "$builddir/bin/cleartty_pty_child.exe"
+      ],
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 10
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_progress_win32_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "progress_win32_test.c",
+          "native_runner.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "TINYTEST_NO_MAIN": null,
+          "WIN32_LEAN_AND_MEAN": null,
+          "WINVER": "0x0A00",
+          "_WIN32_WINNT": "0x0A00"
+        },
+        "libs": [
+          "ole32",
+          "uuid"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform"
+        ]
+      },
+      "test": {
+        "labels": [
+          "e2e"
+        ],
+        "timeout": 20,
+        "args": [
+          "--junit",
+          "$builddir/cleartty_progress_win32_test.xml"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_pty_child": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "pty_child.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "libs": [
+          "shell32"
+        ],
+        "deps": [
+          "cleartty_warnings"
+        ]
+      },
+      "testOnly": true,
+      "when": {
+        "os": "windows",
+        "config": ["release", "gcanvas"]
+      }
+    },
+    "cleartty_pty_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "pty_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "cleartty_transport"
+        ]
+      },
+      "runtimeDeps": [
+        "cleartty_pty_child"
+      ],
+      "runtimeBins": [
+        "$builddir/bin/cleartty_pty_child.exe"
+      ],
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci"
+        ],
+        "timeout": 15
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_raster_codec_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "raster_codec_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "jpeg",
+          "zlib"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_render_golden_test": {
+      "kind": "executable",
+      "preTasks": [
+        {
+          "name": "prepare_render_golden_output",
+          "program": "slate",
+          "args": [
+            "fs",
+            "mkdir",
+            "$builddir/render-golden"
+          ],
+          "outputs": [
+            "$builddir/render-golden"
+          ]
+        }
+      ],
+      "sources": {
+        "files": [
+          "render_golden_test.c"
+        ]
+      },
+      "private": {
+        "includeDirs": [
+          "$vcpkg/include/harfbuzz"
+        ],
+        "defines": {
+          "CLEARTTY_RENDER_FONT": "\"$root/tests/data/JetBrainsMonoNoNF-Regular.ttf\"",
+          "CLEARTTY_RENDER_GOLDEN": "\"$root/tests/data/golden\"",
+          "CLEARTTY_RENDER_OUTPUT": "\"$builddir/render-golden\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "libs": [
+          "ole32",
+          "windowscodecs",
+          "uuid",
+          "bcrypt"
+        ],
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_render",
+          "freetype",
+          "harfbuzz",
+          "salts_core"
+        ]
+      },
+      "test": {
+        "labels": [
+          "golden",
+          "headless",
+          "regression"
+        ],
+        "timeout": 30
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_render_thread_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "render_thread_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "cleartty_transport"
+        ]
+      },
+      "runtimeDeps": [
+        "cleartty_pty_child"
+      ],
+      "runtimeBins": [
+        "$builddir/bin/cleartty_pty_child.exe"
+      ],
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci"
+        ],
+        "timeout": 15
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_shell_directory_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "shell_directory_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_vt"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_synchronized_output_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "synchronized_output_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_term"
+        ]
+      },
+      "test": {
+        "labels": [
+          "headless",
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_termio_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "termio_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform",
+          "cleartty_control",
+          "cleartty_transport"
+        ]
+      },
+      "runtimeDeps": [
+        "cleartty_pty_child"
+      ],
+      "runtimeBins": [
+        "$builddir/bin/cleartty_pty_child.exe"
+      ],
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci"
+        ],
+        "timeout": 30
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_tre_allocator_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "tre_allocator_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_common",
+          "tre"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_vt_color_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "vt_color_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_X11_COLORS_PATH": "\"$root/assets/colors/x11-rgb.txt\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_term",
+          "salts_core"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_vt_fuzz_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "fuzz/vt_fuzz_test.c",
+          "fuzz/vt_fuzz_oracle.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_FUZZ_CORPUS_PATH": "\"$root/tests/data/vt_fuzz\""
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_vt",
+          "salts_core"
+        ]
+      },
+      "test": {
+        "labels": [
+          "fuzz",
+          "headless",
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ],
+        "timeout": 60
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_vt_coverage_fuzz": {
+      "kind": "executable",
+      "when": {"os": "windows", "config": "vt-fuzz"},
+      "sources": {"files": ["fuzz/vt_fuzz_entry.c", "fuzz/vt_fuzz_oracle.c"]},
+      "private": {
+        "deps": ["cleartty_test_warnings", "cleartty_vt", "salts_core"],
+        "libs": ["clang_rt.fuzzer-x86_64", "c++"]
+      },
+      "runtimeBins": ["${envPath:LLVM_MINGW_ROOT}/bin/libclang_rt.asan_dynamic-x86_64.dll"],
+      "preTasks": [
+        {
+          "name": "seed-vt-fuzz-corpus",
+          "builtin": "copy_if_different",
+          "inputs": ["$root/tests/data/vt_fuzz/unicode"],
+          "outputs": ["$builddir/vt-fuzz-corpus/unicode"]
+        }
+      ],
+      "test": {
+        "name": "cleartty_vt_coverage_fuzz_test",
+        "args": [
+          "-runs=4096", "-max_len=4096", "-seed=424242", "-timeout=5", "-rss_limit_mb=1024",
+          "-print_final_stats=1", "-artifact_prefix=$builddir/vt-fuzz-artifact-",
+          "$builddir/vt-fuzz-corpus", "$root/tests/data/vt_fuzz"
+        ],
+        "labels": ["coverage", "fuzz", "headless"],
+        "timeout": 180
+      }
+    },
+    "cleartty_win32_file_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "file_win32_test.c"
+        ]
+      },
+      "private": {
+        "defines": {
+          "CLEARTTY_TEST_DUMP_DIR": "\"$builddir/.\"",
+          "NOMINMAX": null,
+          "WIN32_LEAN_AND_MEAN": null
+        },
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_platform"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression"
+        ]
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_workspace_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "workspace_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_control",
+          "zlib"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_hb_language_standard_test": {
+      "kind": "header_only",
+      "test": {
+        "labels": [
+          "regression"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "independent process language storage"
+        ],
+        "program": "${artifact:cleartty_hb_language_owner_test}"
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_desktop_transparency_test": {
+      "kind": "header_only",
+      "test": {
+        "labels": [
+          "desktop",
+          "e2e",
+          "gpu"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "desktop alpha composition:",
+          "--junit",
+          "$builddir/cleartty_desktop_transparency_test.xml"
+        ],
+        "program": "${artifact:cleartty_gl_transparency_test}"
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_styles_gpu_test": {
+      "kind": "header_only",
+      "test": {
+        "labels": [
+          "gpu",
+          "regression"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "extended SGR"
+        ],
+        "program": "${artifact:cleartty_gl_renderer_test}"
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_dynamic_colors_gpu_test": {
+      "kind": "header_only",
+      "test": {
+        "labels": [
+          "gpu",
+          "regression"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "dynamic OSC"
+        ],
+        "program": "${artifact:cleartty_gl_renderer_test}"
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_live_theme_gpu_test": {
+      "kind": "header_only",
+      "test": {
+        "labels": [
+          "gpu",
+          "regression"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "live configured theme"
+        ],
+        "program": "${artifact:cleartty_gl_renderer_test}"
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_synchronized_output_gpu_test": {
+      "kind": "header_only",
+      "test": {
+        "labels": [
+          "gpu",
+          "regression"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "synchronized output pixels"
+        ],
+        "program": "${artifact:cleartty_gl_renderer_test}"
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_coverage_gpu_test": {
+      "kind": "header_only",
+      "test": {
+        "labels": [
+          "gpu",
+          "regression"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "replaces the Chinese primary atlas"
+        ],
+        "program": "${artifact:cleartty_gl_renderer_test}"
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_image_layers_gpu_test": {
+      "kind": "header_only",
+      "test": {
+        "labels": [
+          "gpu",
+          "regression"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "Kitty"
+        ],
+        "program": "${artifact:cleartty_gl_renderer_test}"
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_cursor_theme_test": {
+      "kind": "header_only",
+      "test": {
+        "labels": [
+          "gpu",
+          "regression"
+        ],
+        "timeout": 30,
+        "args": [
+          "--filter",
+          "configured cursor"
+        ],
+        "program": "${artifact:cleartty_gl_renderer_test}"
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_svg_math_gpu_test": {
+      "kind": "header_only",
+      "test": {
+        "labels": [
+          "gpu",
+          "regression"
+        ],
+        "timeout": 120,
+        "args": [
+          "--filter",
+          "renders SVG constant and used length math"
+        ],
+        "program": "${artifact:cleartty_gl_renderer_test}"
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_font_asset_file_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "font_asset_file_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_font",
+          "cleartty_term"
+        ],
+        "defines": {
+          "CLEARTTY_FONT_REGULAR_PATH": "\"$root/assets/fonts/JetBrainsMonoNerdFont-Regular.ttf\"",
+          "CLEARTTY_FONT_BOLD_PATH": "\"$root/assets/fonts/JetBrainsMonoNerdFont-Bold.ttf\"",
+          "CLEARTTY_FONT_DIRECTORY": "\"$root/assets/fonts\""
+        }
+      },
+      "variants": [
+        {
+          "when": {"os": "windows"},
+          "private": {"deps": ["cleartty_platform"]}
+        },
+        {
+          "when": {"os": ["linux", "macos"]},
+          "private": {"deps": ["cleartty_platform_posix"]}
+        }
+      ],
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    },
+    "cleartty_native_session_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "native_session_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_transport",
+          "cleartty_control"
+        ],
+        "defines": {
+          "WIN32_LEAN_AND_MEAN": null,
+          "NOMINMAX": null,
+          "CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\""
+        }
+      },
+      "test": {
+        "labels": [
+          "headless",
+          "conpty",
+          "native-ci"
+        ],
+        "timeout": 20
+      },
+      "runtimeDeps": [
+        "cleartty_pty_child"
+      ],
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty_glyph_batch_test": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "glyph_batch_test.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_test_warnings",
+          "salts_tinytest",
+          "cleartty_render"
+        ]
+      },
+      "test": {
+        "labels": [
+          "regression",
+          "native-ci",
+          "portable-ci"
+        ]
+      },
+      "when": {
+        "config": "release"
+      }
+    }
+  }
+}

@@ -4,8 +4,6 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <windows.h>
-#include <conpty.h>
-#include <wchar.h>
 #include <string.h>
 
 struct gty_pty {
@@ -17,43 +15,21 @@ struct gty_pty {
     HANDLE job;
 };
 
-static void gty_close_handle(HANDLE *handle) {
+static void close_handle(HANDLE *handle) {
     if (*handle != NULL && *handle != INVALID_HANDLE_VALUE) {
         if (!CloseHandle(*handle)) abort();
         *handle = NULL;
     }
 }
 
-/* The redistributable otherwise searches for another host internally. Require
- * its matching adjacent host and pin the file through console creation. */
-static HANDLE gty_conpty_host(void) {
-    wchar_t path[32768];
-    wchar_t executable[32768];
-    wchar_t *leaf;
-    HMODULE module = GetModuleHandleW(L"conpty.dll");
-    DWORD length = module == NULL ? 0u : GetModuleFileNameW(module, path, 32768u);
-    if (length == 0u || length >= 32768u) return INVALID_HANDLE_VALUE;
-    leaf = wcsrchr(path, L'\\');
-    if (leaf == NULL || (size_t)(leaf + 1 - path) + 16u >= 32768u) return INVALID_HANDLE_VALUE;
-    length = GetModuleFileNameW(NULL, executable, 32768u);
-    if (length == 0u || length >= 32768u) return INVALID_HANDLE_VALUE;
-    wchar_t *executable_leaf = wcsrchr(executable, L'\\');
-    if (executable_leaf == NULL || leaf - path != executable_leaf - executable ||
-        CompareStringOrdinal(path, (int)(leaf - path), executable,
-            (int)(executable_leaf - executable), TRUE) != CSTR_EQUAL) return INVALID_HANDLE_VALUE;
-    memcpy(leaf + 1, L"OpenConsole.exe", sizeof(L"OpenConsole.exe"));
-    return CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL, NULL);
-}
-
-static void gty_close_console(HPCON *console) {
+static void close_console(HPCON *console) {
     if (*console != NULL && *console != INVALID_HANDLE_VALUE) {
-        ConptyClosePseudoConsole(*console);
+        ClosePseudoConsole(*console);
         *console = NULL;
     }
 }
 
-static gty_status gty_command_line_wide(stl_allocator allocator, vstr command_line,
+static gty_status command_line_wide(stl_allocator allocator, vstr command_line,
                                         wchar_t **out_wide, size_t *out_bytes) {
     int source_length;
     int wide_length;
@@ -100,7 +76,6 @@ gty_status gty_pty_launch(stl_allocator allocator, const gty_pty_launch_options 
     gty_pty *pty = NULL;
     HANDLE input_read = NULL;
     HANDLE output_write = NULL;
-    HANDLE host = INVALID_HANDLE_VALUE;
     SIZE_T attributes_size = 0u;
     size_t attributes_bytes = 0u, wide_command_bytes = 0u, wide_directory_bytes = 0u;
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
@@ -121,10 +96,10 @@ gty_status gty_pty_launch(stl_allocator allocator, const gty_pty_launch_options 
         return GTY_INVALID_ARGUMENT;
     }
     *out_pty = NULL;
-    status = gty_command_line_wide(allocator, options->command_line, &wide_command, &wide_command_bytes);
+    status = command_line_wide(allocator, options->command_line, &wide_command, &wide_command_bytes);
     if (status != GTY_OK) return status;
     if (options->directory.len != 0u) {
-        status = gty_command_line_wide(allocator, options->directory, &wide_directory, &wide_directory_bytes);
+        status = command_line_wide(allocator, options->directory, &wide_directory, &wide_directory_bytes);
         if (status != GTY_OK) goto cleanup;
     }
     void *storage = NULL; size_t allocated;
@@ -132,8 +107,6 @@ gty_status gty_pty_launch(stl_allocator allocator, const gty_pty_launch_options 
     if (status != GTY_OK) goto cleanup;
     pty = storage; pty->allocator = allocator;
     status = GTY_DEPENDENCY_ERROR;
-    host = gty_conpty_host();
-    if (host == INVALID_HANDLE_VALUE) goto cleanup;
     pty->job = CreateJobObjectW(NULL, NULL);
     if (pty->job == NULL) goto cleanup;
     job_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -148,9 +121,7 @@ gty_status gty_pty_launch(stl_allocator allocator, const gty_pty_launch_options 
 
     size.X = (SHORT)options->cols;
     size.Y = (SHORT)options->rows;
-    result = ConptyCreatePseudoConsole(size, input_read, output_write, 0u,
-                                 &pty->console);
-    gty_close_handle(&host);
+    result = CreatePseudoConsole(size, input_read, output_write, 0u, &pty->console);
     if (FAILED(result)) {
         status = GTY_DEPENDENCY_ERROR;
         goto cleanup;
@@ -196,36 +167,28 @@ gty_status gty_pty_launch(stl_allocator allocator, const gty_pty_launch_options 
         goto cleanup;
     }
     pty->process = process_info.hProcess;
-    gty_close_handle(&process_info.hThread);
+    close_handle(&process_info.hThread);
 
     DeleteProcThreadAttributeList(attributes);
     allocator.deallocate(allocator.context, attributes, attributes_bytes);
     attributes = NULL;
-    gty_close_handle(&input_read);
-    gty_close_handle(&output_write);
+    close_handle(&input_read);
+    close_handle(&output_write);
     allocator.deallocate(allocator.context, wide_command, wide_command_bytes);
     if (wide_directory != NULL) allocator.deallocate(allocator.context, wide_directory, wide_directory_bytes);
     *out_pty = pty;
     return GTY_OK;
 
 cleanup:
-    gty_close_handle(&host);
     if (attributes != NULL) {
         if (attributes_initialized) DeleteProcThreadAttributeList(attributes);
         allocator.deallocate(allocator.context, attributes, attributes_bytes);
     }
-    gty_close_handle(&process_info.hThread);
-    gty_close_handle(&process_info.hProcess);
-    gty_close_handle(&input_read);
-    gty_close_handle(&output_write);
-    if (pty != NULL) {
-        gty_close_handle(&pty->input_write);
-        gty_close_console(&pty->console);
-        gty_close_handle(&pty->output_read);
-        gty_close_handle(&pty->process);
-        gty_close_handle(&pty->job);
-        allocator.deallocate(allocator.context, pty, sizeof(*pty));
-    }
+    close_handle(&process_info.hThread);
+    close_handle(&process_info.hProcess);
+    close_handle(&input_read);
+    close_handle(&output_write);
+    gty_pty_destroy(pty);
     if (wide_command != NULL) allocator.deallocate(allocator.context, wide_command, wide_command_bytes);
     if (wide_directory != NULL) allocator.deallocate(allocator.context, wide_directory, wide_directory_bytes);
     return status;
@@ -287,20 +250,20 @@ gty_status gty_pty_resize(gty_pty *pty, uint16_t cols, uint16_t rows) {
         return GTY_INVALID_ARGUMENT;
     size.X = (SHORT)cols;
     size.Y = (SHORT)rows;
-    result = ConptyResizePseudoConsole(pty->console, size);
+    result = ResizePseudoConsole(pty->console, size);
     return SUCCEEDED(result) ? GTY_OK : GTY_IO_ERROR;
 }
 
 gty_status gty_pty_close_input(gty_pty *pty) {
     if (pty == NULL) return GTY_INVALID_ARGUMENT;
-    gty_close_handle(&pty->input_write);
+    close_handle(&pty->input_write);
     return GTY_OK;
 }
 
 gty_status gty_pty_close(gty_pty *pty) {
     if (pty == NULL) return GTY_INVALID_ARGUMENT;
-    gty_close_handle(&pty->job);
-    gty_close_console(&pty->console);
+    close_handle(&pty->job);
+    close_console(&pty->console);
     return GTY_OK;
 }
 
@@ -321,10 +284,10 @@ gty_status gty_pty_wait(gty_pty *pty, uint32_t timeout_ms,
 void gty_pty_destroy(gty_pty *pty) {
     if (pty == NULL) return;
     /* Quiescent destruction does not need the final ConPTY output frame. */
-    gty_close_handle(&pty->output_read);
+    close_handle(&pty->output_read);
     (void)gty_pty_close(pty);
-    gty_close_handle(&pty->input_write);
-    gty_close_handle(&pty->process);
+    close_handle(&pty->input_write);
+    close_handle(&pty->process);
     stl_allocator allocator = pty->allocator;
     allocator.deallocate(allocator.context, pty, sizeof(*pty));
 }

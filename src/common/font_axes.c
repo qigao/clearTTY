@@ -2,10 +2,10 @@
 #include <math.h>
 #include <stdbool.h>
 
-static bool gty_axis_character(unsigned c) {
+static bool axis_character(unsigned c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
 }
-static bool gty_axis_coordinate(float value) {
+static bool axis_coordinate(float value) {
     double fixed = (double)value * 65536.0;
     return isfinite(value) && fixed >= -2147483648.0 && fixed <= 2147483647.0;
 }
@@ -14,8 +14,8 @@ gty_status gty_font_axes_validate(const gty_font_axes *axes) {
     if (axes == NULL || axes->count > GTY_FONT_MAX_AXES) return GTY_INVALID_ARGUMENT;
     for (i = 0u; i < axes->count; ++i) {
         for (j = 0u; j < 4u; ++j)
-            if (!gty_axis_character((axes->values[i].tag >> (j * 8u)) & 255u)) return GTY_INVALID_ARGUMENT;
-        if (!gty_axis_coordinate(axes->values[i].value)) return GTY_INVALID_ARGUMENT;
+            if (!axis_character((axes->values[i].tag >> (j * 8u)) & 255u)) return GTY_INVALID_ARGUMENT;
+        if (!axis_coordinate(axes->values[i].value)) return GTY_INVALID_ARGUMENT;
         for (j = 0u; j < i; ++j)
             if (axes->values[i].tag == axes->values[j].tag) return GTY_INVALID_ARGUMENT;
     }
@@ -37,7 +37,7 @@ gty_status gty_font_axes_parse(vstr text, gty_font_axes *out) {
         if (item.len < 6u || item.data[4] != ':') return GTY_INVALID_DATA;
         for (; index < 4u; ++index) {
             unsigned c = (unsigned char)item.data[index];
-            if (!gty_axis_character(c)) return GTY_INVALID_DATA;
+            if (!axis_character(c)) return GTY_INVALID_DATA;
             axis.tag = (axis.tag << 8u) | c;
         }
         item = vstr_trim(vstr_sub(item, 5u, item.len - 5u), " \t");
@@ -56,7 +56,7 @@ gty_status gty_font_axes_parse(vstr text, gty_font_axes *out) {
         }
         if (!digit) return GTY_INVALID_DATA;
         axis.value = (float)(negative ? -number : number);
-        if (!gty_axis_coordinate(axis.value)) return GTY_CAPACITY_EXCEEDED;
+        if (!axis_coordinate(axis.value)) return GTY_CAPACITY_EXCEEDED;
         for (uint32_t i = 0u; i < candidate.count; ++i)
             if (candidate.values[i].tag == axis.tag) return GTY_INVALID_DATA;
         candidate.values[candidate.count++] = axis;

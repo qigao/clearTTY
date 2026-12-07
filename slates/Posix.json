@@ -1,0 +1,46 @@
+{
+  "platforms": {
+    "linux-x64": {
+      "os": "linux",
+      "arch": "x64",
+      "toolchains": [
+        {
+          "id": "desktop-clang",
+          "vcpkgTriplet": "x64-linux",
+          "vcpkgRoot": "vcpkg_installed/slate-desktop"
+        }
+      ]
+    },
+    "linux-arm64": {
+      "os": "linux",
+      "arch": "arm64",
+      "toolchains": [
+        {
+          "id": "desktop-clang",
+          "vcpkgTriplet": "arm64-linux",
+          "vcpkgRoot": "vcpkg_installed/slate-desktop"
+        }
+      ]
+    },
+    "macos-arm64": {
+      "os": "macos",
+      "arch": "arm64",
+      "toolchains": [
+        {
+          "id": "desktop-clang",
+          "vcpkgTriplet": "arm64-osx",
+          "vcpkgRoot": "vcpkg_installed/slate-desktop"
+        }
+      ]
+    }
+  },
+  "toolchains": {
+    "desktop-clang": {
+      "driver": "clang",
+      "cc": "clang",
+      "cxx": "clang++",
+      "ar": "ar",
+      "ld": "clang++"
+    }
+  }
+}

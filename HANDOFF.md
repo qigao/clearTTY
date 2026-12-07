@@ -19568,3 +19568,666 @@ substitution, defensive success paths or automatic retries.
   install-win-release-user passed, refreshing cleartty.exe, Control library and actions/input/
   palette/split_layout headers. CodeGraph synced after the failure-diagnostic test change.
   Only documentation changed after final passing ordinary/debug verification.
+
+## Slate Windows migration, gCanvas v0.0.5
+
+- The older Slate branch consumed monolithic Salts and gCanvas 0.0.1.
+  The Windows Slate graph now follows the split SaltsBase 0.1.8/CMeta 0.1.7
+  SDK and the checked gCanvas v0.0.5 source commit
+  6947fd603eb1ce00151ccbb58de799632dfa0a05. Compile font discovery with
+  the product's FreeType and LLVM-MinGW triplet. The adapter transfers the
+  original allocation and stores no borrow of the callback's stack context.
+- Slate 0.1.26 rejects the old manifest kind `prebuilt`. Raw
+  `provider.root` targets express include paths, explicit archive/import
+  libraries and runtime files. SDK dev mappings use explicit provider-root
+  paths because install mapping sources resolve from the module, while
+  provider usage resolves from the SDK root. The
+  current base64 port installs libbase64.dll.a and libbase64.dll on the
+  Qigao dynamic triplet.
+- A stale vcpkg checkout can fail with `Operation REMOVE_DUPLICATES not
+  recognized` inside vcpkg-cmake, even after finding the Qigao triplet.
+  Use the checkout and LLVM-MinGW host toolchain from the cache setup action.
+  A separate stale cache checkout on this machine lacked the required
+  Qigao triplet entirely. The v0.1.9 cache checkout supplies that triplet.
+- Slate's Windows test list includes the CMake Windows registrations,
+  including native Session and the font-asset and glyph-batch tests.
+  The Windows CI selection is marked `native-ci`. The portable CMake
+  profiles remain available while their Slate equivalents are pending.
+- MED compatibility: gCanvas v0.0.5 rejects the packaged SimSun startup
+  case with INVALID_DATA. ClearTTY reuses its pre-existing exact native
+  candidate and name-table check after discovery rejects the family; the
+  package test still requires the actual selected profile to exit 23.
+  Keep allocator, capacity and dependency errors on their original exit
+  paths. Retire this compatibility path when the upstream native
+  face-name check covers the same localized family cases.
+- Windows verification with the published Slate 0.1.26 binary and the
+  selected LLVM-MinGW dependency graph: full build with tests, 42/42
+  native-ci, 50/50 cases in font discovery, and standalone ZIP startup
+  passed. Runtime/dev install and a separate Slate consumer importing the
+  installed platform `pkg.json` also passed.
+- HIGH wider regression selection: 164 passed, 4 access violations.
+  `config_check`, `font_charset_allocation`, `font_shared_blob` and
+  `font_chain` reproduced all four crashes under CTest with the same
+  compiler and split SDK/vcpkg binaries and the original Windows discovery
+  path. Keep these test registrations and their fault injection intact.
+  The exact underlying allocator failure site remains unverified.
+- This checkout has a local CMakeUserPresets.json that duplicates a
+  tracked preset name. For the baseline comparison, direct CMake
+  configuration with the same inputs avoided the duplicate preset.
+
+## gCanvas desktop host
+
+- New app entry is `cleartty-gcanvas` under the gCanvas Slate presets.
+  The gCanvas Window and OpenGL Context are real v0.0.5 desktop SDK
+  objects. The C bridge directly opens managed native TermIO, owns one
+  render snapshot, and feeds existing input/resize admission. Window
+  subscriptions are removed before the borrowed TermIO is destroyed.
+- The Windows gCanvas SDK archive includes its own FreeType, PNG and zlib
+  DLLs. Do not stage these alongside ClearTTY's vendor copies. The Windows
+  app uses the published gCanvas static archives and smaller desktop
+  dependency closure with the existing FreeType ABI and runtime.
+- Windows whole gCanvas graph and runtime install passed. The installed
+  executable was run in hidden smoke mode against real ConPTY output.
+  gCanvas readback found nonblack terminal glyph pixels with cursor drawing
+  disabled, and the fixture child exited 23.
+- Linux x64 and macOS ARM64 gCanvas archives and split SDKs were restored
+  and checksum-verified on this Windows workstation. No native Linux
+  distribution or macOS host is available here. Native CI wiring builds
+  Linux x64/ARM64 and macOS ARM64, and exercises Linux pixels plus native
+  PTY exit under Xvfb. These CI steps have not run.
+- This host is one live terminal surface. Explicit font file and executable
+  arguments are required. Positioned glyph shaping, terminal graphics,
+  complete keyboard/IME behavior, and the application shell are still
+  separate migration work. Use `release-mingw` for the existing Windows
+  UI during migration.
+- The default Slate preset now selects the native gCanvas profile.
+  Windows default full build and pixel/ConPTY smoke passed after carrying
+  the existing SDK system-include flags into that preset. The legacy
+  renderer and Win32 shell targets are excluded from the gCanvas graph.
+  After platform-variant changes, the compatibility profile still passed
+  all 42 selected native CI suites.
+
+## Retired the old Win32 desktop application
+
+- Removed the legacy GUI sources, Windows resources, app-only tests and
+  CPack release path. The standalone Windows utilities, ConPTY transport,
+  and independent platform/renderer regressions remain. Move only the
+  shared font request type into settings.h for the config utility.
+- Slate Windows packaging selects cleartty-gcanvas. The new ZIP contains
+  cleartty-gcanvas.exe; extraction and the real pixel/ConPTY smoke passed
+  with child exit 23. The remaining Windows CI selection passed 41/41.
+  Direct CMake baseline reconfiguration also passed.
+
+## Shared RenderScene with gCanvas presentation
+
+- The gCanvas desktop host now binds the existing native RenderSource and
+  RenderScene. It owns one bounded snapshot, resizes through RenderScene,
+  and borrows graphics data synchronously in src/render/gcanvas. The
+  window thread owns the frame and all gCanvas calls; no worker, queue
+  protocol or public API changed.
+- Windows full gCanvas build, ConPTY text/readback smoke (exit 23),
+  no-text negative smoke, shared render_scene and native_session
+  regressions passed. Linux and macOS native execution remains unverified.
+- The desktop graph uses the gCanvas renderer; the existing exported WGL
+  implementation still serves its own fixtures and SDK users. Pinned
+  gCanvas images are Context-owned, so any future terminal media cache
+  needs bounded reusable storage.
+
+## Monochrome shaped text on gCanvas
+
+- The desktop --shaped option reuses ClearTTY's bounded C font and
+  HarfBuzz row path. Use the shared native exact-file reader, one
+  4096-square R8 atlas per font, the existing glyph geometry validator
+  and gCanvas CoverageR8 source rectangles with terminal foreground tint.
+  Atlas creation copies bytes once. Per-row records are bounded by the
+  existing 240-column desktop limit. Keep Color/RGBA atlas admission
+  explicit until the gCanvas renderer handles color and paint programs.
+- The desktop default text mode remains available. The font and the
+  gCanvas Context each keep their own lifetime on the window owner thread.
+  The Win32 font file reader now has a separate source from GDI family
+  discovery. Slate shares the native reader target across its legacy
+  platform library and desktop renderer, while CMake builds it in Platform.
+- Verified Windows normal and shaped pixel smoke, shaped no-text
+  rejection, font asset/core/golden and Win32 file tests, and 41/41
+  native CI regressions. Rebuilt the ZIP and ran the extracted shaped
+  application with an OS-only PATH; the child exited 23 after pixel
+  readback. Windows CMake Platform build and Slate SDK staging passed.
+  Linux CI is wired to exercise both text paths; native Linux and macOS
+  execution have not been verified locally.
+
+## Inline Kitty images on gCanvas
+
+- The desktop renderer uses the same image geometry and retained payloads
+  as RenderScene. Clip the destination and source together, and put
+  default cell backgrounds before deep-negative images, explicit cell
+  backgrounds after those images, then ordinary negative images, text
+  and nonnegative images.
+- gCanvas 0.0.5 copies pixel data and updates a fixed-extent texture.
+  Allocate at most one RGBA8 atlas at each of 256, 1024 and 4096 square,
+  lazily. Retain cached pixel identities through the image draw list to
+  prevent pointer reuse. Upload only when the visible image set changes.
+  A full padded 4096-square atlas reports capacity explicitly. Nominal
+  texture storage is at most 68.25 MiB, with retained CPU copies and at
+  most 64 MiB temporary upload storage.
+- Windows gCanvas full build, both text modes, real ConPTY image pixel
+  readback and no-image rejection passed. The fresh ZIP also passed using
+  an OS-only PATH. The fixture replaces black pixels with visible color
+  and moves between small and larger atlas sizes. The image model and
+  RenderScene suites passed. Linux CI includes the fixture; Linux and
+  macOS native execution were not available locally.
+- HIGH legacy WGL regression scope: the additional gl_renderer suite had
+  1976 passing and 12 failing cases. The existing CMake WGL build
+  reproduced the same case names, assertions and lines (1464 and 1816).
+  No WGL implementations or assertions were changed in this slice.
+
+## Intrinsic color glyphs on gCanvas
+
+- The `--shaped` desktop path now accepts R8 and RGBA8 atlases.
+  ClearTTY stores single-plane sRGB color glyphs with premultiplied alpha.
+  The gCanvas image pipeline consumes straight RGBA. Convert once at font
+  startup before uploading with nearest filtering. Coverage in an RGBA
+  atlas repeats the alpha value in each channel, so conversion yields white
+  coverage for the existing foreground tint. Intrinsic RGB uses a white
+  tint with terminal opacity. Layered, linear and paint-tape instances
+  are rejected before recording their row.
+- The window thread owns shaping and presentation. The font owns its
+  immutable atlas, the Context owns one uploaded image, and the transient
+  RGBA conversion buffer is released when `create_image` returns. The
+  4096 × 4096 limit bounds staging at 64 MiB. Frames allocate no font
+  textures. Failed startup unwinds the font and Context owners.
+- `slate test --preset gcanvas-mingw --filter cleartty_gcanvas_color_test`
+  uses the authored sbix and CBDT fixtures through a real ConPTY and checks
+  for chromatic framebuffer pixels. The monochrome fixture must fail the
+  color check. All three checks also passed against the extracted Windows
+  ZIP with an OS-only `PATH`. Both text modes and the Kitty image smoke
+  passed. `cleartty_font_bitmap_test` passed all 8588 cases.
+- Linux CI runs the same color test under Xvfb. The Windows host has no
+  Linux distribution installed. Linux and macOS native results remain open.
+
+## gCanvas 0.0.9 SDK upgrade
+
+- Desktop archive names contain the producer commit `212b70b71fce`.
+  The Font Discovery source restore verifies the release tag commit
+  `3c1a6a58b14b6156f85c220ceac83322e73b3c1f`. These are distinct commit IDs.
+- The new Shader Runtime SDK embeds SaltsBase 0.1.8 and CMeta 0.1.7,
+  matching the ClearTTY split SDK checksums. Slate 0.1.26 rejects runtime
+  staging from two sources with the same filename, including byte-identical
+  files. The restore script derives local consumer metadata from the
+  producer packages. It preserves the graphics library order, flags and
+  renderer ABI define. Both consumers link the existing split Salts SDKs.
+- The desktop preset uses the release archive's exact FreeType, libpng and
+  zlib binaries. This preserves the upstream FreeType ABI without requiring
+  a new vcpkg build for the desktop. The standalone `release-mingw` graph
+  continues to use the product's existing vcpkg providers. Mark the gCanvas
+  include directories as system headers because the archive bundles CMeta
+  headers that would otherwise trigger ClearTTY's `-Werror` policy.
+- All four SDK archives passed SHA-256 verification. Windows passed the full
+  Slate desktop build, the color glyph test, both text smoke tests, the Kitty
+  image readback, the standalone Font Discovery file-asset tests, and all
+  41 `native-ci` suites. The
+  extracted Windows ZIP passed the color test with an OS-only `PATH` and its
+  three codec DLL hashes matched the release archive. Linux and macOS SDK
+  restores passed, with native application builds and runs still to verify.
+- The upgraded SDK exposes the Shader Runtime. Layered glyph rendering still
+  needs a consumer implementation and pixel tests for terminal foreground,
+  layer order, and group opacity.
+
+## Slate vcpkg port providers
+
+- `slates/Dependencies.json` declares vcpkg ports through `provider.root`
+  and `provider.port`. Slate 0.1.26 reads the active triplet's pkg-config and
+  installed file metadata. It locates headers, links libraries and stages
+  runtime DLLs and SDK files. `OpenConsole.exe` remains an explicit runtime
+  file because the provider collects DLLs but skips helper executables.
+- Slate follows vcpkg transitive runtime dependencies through the installed
+  package metadata, even when a `.pc` file only links one library. The gCanvas
+  desktop uses a direct HarfBuzz declaration so its FreeType, PNG and zlib
+  come from gCanvas 0.0.9. The standalone `release-mingw` graph uses vcpkg
+  for the same libraries. Automatic staging adds `libturbojpeg.dll` from the
+  JPEG port to the desktop package.
+- The render golden test calls FreeType directly and declares that dependency
+  itself. The old HarfBuzz declaration supplied its link indirectly.
+  Commands that read `.pc` files require `pkgconf` on `PATH`. Windows CI
+  uses the published vcpkg action's host tool; Linux and macOS make pkgconf
+  available before the Slate build.
+- Windows passed the full release test build, 41 `native-ci` suites, five
+  render golden cases, the packaged SDK consumer, the gCanvas color test,
+  and the Kitty image smoke. Linux and macOS native execution remains open.
+
+## gCanvas INI startup
+
+- `cleartty-gcanvas --shaped --config cleartty.ini` uses the repository INI
+  to launch the configured shell. The startup path reuses the existing bounded
+  parser and resolves font and profile directory paths relative to their
+  defining files. A default profile supplies the command and working directory.
+  Otherwise the application command runs in the inherited directory. POSIX INI
+  commands go through `/bin/sh -c`; the positional interface passes argv directly.
+- The source owner releases all INI snapshots after the loader copies the
+  selected startup strings. The GUI thread keeps that independent owner alive
+  through window and terminal shutdown. Windows uses the existing exact UTF-8
+  native source reader. POSIX reuses bounded reads and obtains device and inode
+  from the file descriptor that supplies the bytes.
+- Windows verified a visible ClearTTY window and the actual `cmd.exe /d`
+  child from the root INI, plus the Slate color and Kitty image regressions.
+  The color test also exercises an included font, a case-insensitive profile,
+  and a working directory containing spaces. Six configuration suites passed;
+  the known `cleartty_config_check_test` allocator test crashed and reproduced in
+  the existing CMake baseline. Linux and macOS native startup remain unverified.
+
+## gCanvas desktop tabs
+
+- The window thread owns ordered `Tabs` and one native PTY per tab.
+  The existing `gty_window_tabs` model determines selection, wrapped cycling,
+  and the survivor selected on close. A new tab commits only after successful
+  PTY launch and owner insertion. The configured `tabs_max` bounds live tabs.
+  Unselected sessions keep their I/O workers. Only the selected snapshot and
+  cell grid are presented. Closing or reaping a tab synchronously retires its
+  resources, so no render or input borrow outlives it.
+- The tab strip and terminal share one gCanvas Context. The terminal origin
+  moves below the strip for cell glyphs, cursor and Kitty media. The native
+  keyboard listener consumes the four tab chords before terminal input and
+  uses the gCanvas key-input ID to suppress an associated text commit.
+  New tabs use the same startup command and configured directory.
+- Windows verified keyboard open, wrapped next/previous, and close with two
+  distinct ConPTY children. Closing the active second tab left the original
+  child running. Clicking the plus and an existing tab also worked, and a
+  child typing `exit` retired its tab only. The Slate tab model, INI/color
+  desktop test, and Kitty image smoke passed. Linux and macOS native keyboard
+  and pointer delivery were not exercised in this checkout.
+
+## Tab close buttons, reordering and placement
+
+- `[window] tab_bar_position = top|bottom` is a startup setting. Omission
+  uses the existing top placement. The shared INI validator rejects invalid
+  values at their source line. Both the strip hit region and the terminal's
+  clipped viewport use the configured placement.
+- The right-side `×` acts on release over the same button. Dragging a label
+  marks its target position and reorders the existing session on release in
+  the strip. Focus loss, resize, Escape and tab mutations cancel the current
+  gesture. Ctrl+Shift+Left/Right move the selected tab. The shared model
+  preserves selected identity while the window owner rotates its PTY handles.
+- The Windows Slate configuration suite passed all 42 cases, and the GPU
+  label passed the hidden gCanvas placement, drag and close tests and the
+  existing INI and color smoke. The model's five regression cases passed.
+  Linux CI runs the GPU label under Xvfb. Physical input delivery was not
+  exercised for this change.
+- On a clean Slate 0.1.26 build tree, passing another executable as a test
+  argument did not build that executable for the old executable test target.
+  The color smoke now uses a header-only runner with runtime edges to both
+  its fixture generator and the desktop app.
+
+## gCanvas tmux-style panes
+
+- `Tabs` owns one `gty_tab_topology` and a bounded table of native PTYs per tab.
+  A split projects a candidate and opens the new PTY at its target dimensions
+  before publishing the tree. It uses the configured startup command and
+  directory. `[limits] panes_per_tab_max` bounds admission. Closing or reaping
+  a pane synchronously releases just its PTY. The last pane closes the tab.
+- The shared `gty_input` controller consumes the `Ctrl+B` prefix. Its action
+  hook must return `CMETA_BUSY` for commands queued for desktop dispatch, which
+  the action chain maps to a consumed shortcut. Returning `CMETA_OK` while
+  stopping the hook produces a dependency error. Escape, focus loss and mouse
+  presses can cancel the prefix. `Ctrl+B`, `Ctrl+B` sends one literal byte.
+- Projected cells determine both input hit regions and terminal clips. When a
+  window cannot fit the topology minimum, it shows the focused pane until the
+  layout fits again. The renderer records all visible panes before the frame
+  swap. Each visible ordinal has a reusable, lazily populated image atlas so
+  a subsequent pane cannot overwrite pixels already referenced by the frame.
+- Windows Slate passed the gCanvas tab and pane suite (7 cases), INI/color
+  smoke, portable topology suite (7 cases) and input suite (61 cases). The
+  pane suite covers native PTY independence and exit, prefix dispatch, limits,
+  nested layouts and framebuffer isolation. Native keyboard and mouse event
+  delivery and Linux/macOS execution were not exercised for this change.
+
+## Configurable gCanvas shortcuts
+
+- `[app] keybinds` resolves against its defining INI, including assignments
+  from included files. The desktop reads the selected table before it creates
+  a window or launches a PTY. Editing a table takes effect on restart.
+- `Salts::IniParser` reads the bounded `.ini` shortcut snapshot. Its lexer
+  excludes `+` from property names, so `[keybindings]` uses action names as
+  properties and comma-separated chords as values. The shared chord parser
+  and table validator still enforce prefix, capacity and duplicate-chord
+  rules. Both desktop startup and `cleartty-config` call the same parser.
+  Legacy `.keys` keeps its existing chord-first format. The desktop passes
+  unprefixed bindings for unsupported legacy actions to normal input.
+- The repository INI selects `keybindings/gcanvas.ini` with the previous tmux
+  chords. Packaged desktop assets include that editable table. If the setting
+  is omitted, both positional and INI startup use the built-in defaults.
+- Windows Slate passed nine gCanvas tab and pane cases, and the startup smoke
+  loaded a BOM-prefixed shortcut table relative to an included file. It
+  rejected duplicate chords and a missing key file before shell launch.
+  `cleartty-config` validated the repository INI with the selected table.
+
+## gCanvas font settings and Unicode commits
+
+- `--config` constructs a shaped font from the shared app font configuration
+  and exact native family/file selection. It honors primary identity, the
+  ordered family chain, physical styles, size, weight, ligatures, axes, icon
+  scale and atlas size. The existing `cleartty-config` checker shares the
+  preparation code. Positional launches keep their explicit `--shaped` choice.
+- The startup owner keeps the shaped font alive through window and PTY
+  shutdown. Construction copies the prepared assets, so the source file
+  snapshots and temporary font assets retire before the first frame.
+  gCanvas uploads one texture per admitted atlas slot and submits each glyph
+  from the slot selected by the shared shaping engine. The color smoke renders
+  a configured color bold face with a monochrome regular face to prove that
+  the second slot supplies the rendered glyph.
+- Native discovery stays behind the shared font asset API. The Windows Slate
+  desktop links the existing exact native resolver without pulling in the
+  vcpkg FreeType used by the release checker. Linux and macOS use the
+  existing Fontconfig and CoreText implementations.
+- `Salts::Unicode` validates the complete native commit before the PTY queue
+  receives its UTF-8 bytes. The VT already uses the library for grapheme
+  boundaries and emoji properties. Raw key/control packets keep their byte
+  path. Tests submit CJK, a combining sequence and a supplementary scalar.
+- Windows passed the gCanvas GPU suites, 21 grapheme cases and the settings
+  checker. A local native run also drew bold and CJK fallback from the daily
+  INI. The known `font_chain` allocation fault reproduced at the same case in
+  the existing CMake baseline. Linux and macOS native runs remain unverified.
+- When the configured Chinese fallback appears ineffective on Windows, check
+  the running process path first. The older `build/gcanvas-keybindings`
+  executable ignored `fallback_families`. With the same daily INI and a
+  Chinese-only smoke child, that executable drew no glyphs and the rebuilt
+  `build/gcanvas-font-config` executable rendered the Chinese output. Launch
+  the newer executable in a separate window to preserve live shell sessions.
+
+## gCanvas glyph sampling at fractional DPI
+
+- FreeType rasterizes scalable terminal glyphs with grayscale coverage. The
+  previous gCanvas adapter uploaded those glyph atlases with nearest sampling,
+  which repeated individual coverage texels when Windows scaled the window to
+  125%. The adapter now bilinearly samples both R8 and RGBA glyph atlases. The
+  existing one-texel guard between glyphs prevents neighboring glyph bleed.
+- The gCanvas pixel regression uses a shaped outline glyph and compares the
+  125% framebuffer readback against bilinear interpolation of its actual R8
+  tile. It observed partial coverage in the source atlas and a maximum error
+  of 123/255 before the change. Afterward it passed with a tolerance of 3/255
+  alongside the color-font smoke under Windows Slate.
+
+## Consumed shortcuts and text commits
+
+- gCanvas 0.0.9 provides scoped key IDs on macOS. Windows and X11 can deliver
+  a shortcut press and its printable commit with zero IDs. The prior ID-only
+  gate sent the characters from `Ctrl+B` `%` and `Ctrl+B` `"` to the newly
+  selected PTY.
+- `ShortcutText` is window-thread state. Tagged standalone commits match the
+  native scope until its completion. For zero IDs it copies up to 64 printable
+  scalar predictions per pump and matches in key order, including unconsumed
+  presses so an identical ordinary character can still pass. Native Shift
+  translation takes priority. The US fallback is used only when the supplied
+  key name agrees or is unavailable. Focus loss, composition start and the
+  end of an event pump retire the predictions; IME commits pass through.
+  If the metadata bound is exceeded, untagged commits pass through for that
+  pump. No queue owns, delays or replays actual terminal input.
+- Windows Slate passed both desktop GPU suites. The shortcut regression feeds
+  zero-ID commits after actual pane creation, verifies held-key repeats and
+  preserves ordinary typing and composed text. Native keyboard delivery and
+  Linux/macOS runtime behavior were not manually exercised.
+
+## gCanvas divider dragging and tab names
+
+- Divider hit testing and highlight use the shared split tree's separator
+  cells. The window thread holds the grabbed node and the pointer's offset
+  within its cell. It moves that divider through `gty_split_resize`, so the
+  existing subtree minimums and the live PTY resize path apply. Window resize,
+  focus loss, pane/tab mutation and lost native capture retire the gesture.
+  gCanvas pointer capture is used when available. Other providers use their
+  delivered drag events. The keyboard resize actions remain available.
+- Double-clicking the tab label or invoking `rename_tab` opens the editor.
+  The selected tab owns its validated name independently of the editor's
+  bounded draft. The draft accepts text commits and uses Salts Unicode
+  grapheme boundaries for caret/erase. Enter saves after the current event
+  pump drains, so an already queued text commit can reach the draft. Escape
+  cancels. An empty name restores the automatic label. Reordering moves the
+  tab, its name and its existing PTYs together.
+- Custom names and the editor use the configured shaped font chain through a
+  reusable caption row. The SDK's built-in Open Sans lacks CJK coverage. The
+  default tab chrome still uses the SDK face.
+- Windows Slate passed 17 gCanvas tab/pane cases and the INI/color smoke,
+  including nested divider clamps, Unicode editing, session identity after
+  reorder, and framebuffer coverage of a shaped tab label. Native drag and
+  IME delivery on the three desktop platforms remain to be exercised.
+
+## gCanvas PTY terminal type
+
+- A desktop process started with `TERM=dumb` passed it to every PTY child.
+  Windows ConPTY launches with the native process environment. POSIX passes
+  `environ` through the launch options. Set `TERM=xterm-256color` once during
+  desktop startup, before either path can start workers. Initial sessions,
+  tabs and splits use the same launch path and inherit the desktop's value.
+- The Slate desktop tests passed on Windows. The INI smoke checks absent,
+  `dumb` and `screen-256color` parent values and an unrelated inherited
+  variable. In a ConPTY launched from `TERM=dumb`, Git's `tput colors`
+  reported 256 after the fix. Vim reported `xterm-256color`, drew a buffer
+  and exited successfully. Linux and macOS runtime checks are pending.
+
+## gCanvas terminal theme at startup
+
+- The INI loader already composes a fixed theme and the main INI's color
+  overrides. Desktop startup now copies those values into its launch owner
+  before releasing the config source. Initial tabs, later tabs and split
+  panes get the same baseline, and each PTY keeps its own OSC color changes.
+- The gCanvas viewport uses the snapshot's background for its margins and
+  the snapshot's cursor color for the caret. Windows TinyTest exercises the
+  startup theme across three PTYs and reads back a colored caret. This review
+  also found that the SDK 0.0.9 clipboard API supports Windows and macOS.
+  Linux needs a provider before that API can serve as a cross-platform
+  clipboard for ClearTTY.
+
+## gCanvas terminal selection and clipboard
+
+- The window owns the pointer gesture and retires its pane borrow on resize,
+  capture loss, focus loss and pane/tab changes. TermIO owns the logical
+  selection and paints it into the themed snapshot. A private selection-only
+  export decides and copies under the same terminal owner. An intervening
+  parser update can invalidate the selection without copying the viewport.
+- Only explicit clipboard actions run on the window thread. Windows and
+  macOS use the gCanvas API. Linux uses the GLFW clipboard already linked by
+  gCanvas 0.0.9. This avoids duplicating native window or selection ownership
+  and adds no library dependency. The Linux adapter copies GLFW's borrowed
+  result synchronously. Clipboard bytes are limited to 1 MiB for copy and
+  64 KiB for paste before PTY framing and queue admission. Invalid UTF-8 and
+  terminal control bytes reject the entire paste. Line-ending conversion
+  borrows the GUI's owned buffer, and TermIO copies the complete framed or
+  unframed paste into the existing queue before returning. Backpressure is
+  reported on the window title. No clipboard queue survives shutdown.
+- Windows qualifications cover the INI chords, selection versus an empty
+  range, snapshot highlight, Unicode and line endings, and paste in both
+  modes of a real ConPTY. Slate runtime dependencies select the native test
+  child, but the filtered test also needs its executable in `runtimeBins` to
+  pull its Ninja edge into the requested test build. Both Windows desktop
+  suites and all 237 native TermIO cases passed. Linux and macOS native
+  interaction remain to be exercised.
+
+## gCanvas default startup INI
+
+- With only launch flags or no arguments, the desktop opens `cleartty.ini`
+  from its working directory. The same loader handles explicit `--config`,
+  including relative resource paths and missing-file diagnostics. Positional
+  font and shell invocations take their existing route.
+- The Windows Slate desktop suites passed. The smoke launches the executable
+  by absolute path from a temporary working directory and verifies default
+  startup, the missing-default diagnostic and explicit path precedence.
+
+## gCanvas graphical settings
+
+- The startup owner copies the canonical root INI path. The cross-platform
+  tab-bar menu and Win32 native title menu enter the same gCanvas page. The
+  Win32 subclass records the request and retires before its borrowed HWND.
+- The window thread owns the settings page, a fresh INI snapshot and a small
+  draft of settings selectors. Theme previews replay the draft through the same
+  configuration loader as startup, including theme and root color precedence.
+  Cancel releases the draft. Saved values take effect on restart.
+- Publishing validates the candidate and checks the original root bytes and
+  file identity under a writer lock for cooperating ClearTTY instances. It
+  stages a sibling file and replaces the destination atomically. Windows keeps
+  the existing security descriptor through the shared file adapter. POSIX
+  preserves permission bits. The GUI coalesces its own canonical footer while
+  retaining the root's comments, `include` order and line endings. Salts
+  IniParser exposes raw value tokens, including quotes, so footer reuse must
+  preserve those tokens and quote only the newly selected values. A footer
+  containing edits or entries that fail the round trip stays in the file.
+- Windows desktop tests check the rendered theme preview, keyboard and mouse
+  widgets, cancellation, consecutive saves, stale root rejection and native
+  menu delivery. Linux and macOS desktop execution remain pending.
+
+## gCanvas graphical font setup
+
+- Fonts discovers suggested monospace and CJK families on first entry to the
+  page through the native-backed font resolver already used at startup. Only
+  the names remain in the settings page. Each temporary asset is released
+  before the next query. The current file or ordered fallback list is shown as
+  the initial selection. A new fallback family replaces the list and None
+  writes the existing `fallback_families=none` value.
+- Changing the primary family writes empty overrides for inherited primary and
+  style files and resets variable axes. The INI schema accepts these empty
+  optional fields after includes and still requires one effective primary
+  identity. The GUI validates the complete proposed font chain before saving.
+- Windows desktop tests verified a file-based configuration switching to
+  Courier New with SimSun fallback, drawing a Chinese glyph and retaining
+  cleared style paths across a second save. The native config-source suite
+  passed all 81 cases, including cleared identities and origins. The separate
+  native config suite passed all 42 cases.
+
+## Slate desktop executable name
+
+- Slate 0.1.26 derives an executable filename from its target name. The
+  desktop target is `cleartty` and installs as `bin/cleartty.exe` on Windows
+  and `bin/cleartty` on POSIX. Smoke tests use `${artifact:cleartty}` and the
+  Windows packaging workflow selects `--target cleartty`.
+- Incremental builds leave superseded artifacts on disk. The renamed build
+  and both desktop suites passed on Windows. The portable ZIP contains the
+  new executable with a matching checksum.
+
+## Windows system ConPTY
+
+- The Windows PTY imports `CreatePseudoConsole`, `ResizePseudoConsole` and
+  `ClosePseudoConsole` from Kernel32. The Slate and CMake graphs use the
+  system SDK, and the vcpkg manifest, runtime staging and notices have dropped
+  the Microsoft redistributable. Use a fresh build or staging directory to
+  verify the package because incremental outputs can retain old runtime files.
+- Before Windows 11 24H2, closing a system HPCON can wait for its output pipe.
+  The TermIO reader now drains during stop without feeding the parser. Failed
+  launch and quiescent destruction close the output pipe before the HPCON.
+  The controller joins both workers before freeing their borrowed storage.
+- On Windows build 26300.9974, the direct desktop image smoke and the strict
+  `cleartty_image_media_test` could not render Kitty APC sent by a child.
+  The system host also handles some classic VT queries itself and can filter
+  OSC 52 replies. Test Kitty rendering at the parser boundary, keep supported
+  query and ordinary input exchanges on actual ConPTY, and use the strict
+  image test to qualify end-to-end APC forwarding on other Windows builds.
+- Slate passed all 41 `native-ci` suites and both desktop suites on this host.
+  The freshly packaged executable imports the three system APIs and passed the
+  color and INI smoke test from an extracted ZIP without the old runtime files.
+  No Windows build earlier than 26300.9974 was tested for this migration.
+
+## Kitty images over Windows system ConPTY
+
+- A raw Kernel32 PTY probe on Windows 26300.9974 discarded APC and tmux DCS
+  envelopes and preserved OSC 5555 with a full 4096-byte Base64 payload.
+  The desktop advertises the OSC carrier to child processes. Its packaged
+  `cleartty-icat` uses OSC for console output and retains APC for redirection.
+  The existing Kitty parser and image store handle both carriers.
+- The host can emit its initial erase-display after forwarding the first
+  unknown OSC. Reapplying the current native cursor before sending places the
+  initial clear before the image. A timeout alone did not change that order.
+  Use a UTF-8 INI to test a Unicode command line through the desktop. The
+  Windows positional entry point still receives a narrow argument vector.
+- On Windows 26300.9974, Slate passed 41 native CI suites, 4 selected image
+  suites and 3 gCanvas desktop suites. The extracted portable ZIP passed the
+  image smoke with a multi-packet PNG at a Unicode path and included no
+  ConPTY redistributables. Raw APC from third-party programs still depends
+  on the system console host.
+
+## Windows portable startup INI
+
+- The portable ZIP originally had the executable and its resources in
+  `share/cleartty`, but lacked the `cleartty.ini` required for a no-argument
+  launch. Slate now installs the dedicated example at the ZIP root. Its
+  paths refer to the installed theme and keybindings, and the root workspace
+  INI remains available for local preferences.
+- The extracted ZIP started a visible ClearTTY window and a real `cmd.exe`
+  child with zero CLI arguments from the archive root. The extracted Kitty
+  image smoke also passed. Kitty OSC transport requires no INI setting.
+
+## Windows dependency deduplication
+
+- SaltsBase 0.1.8 exposes counted Base64 decode into a caller-owned buffer.
+  The Common wrapper uses it and keeps its selected allocation, byte cap,
+  whitespace rejection and legacy treatment of unused padded bits. The
+  separate vcpkg Base64 target and the Windows winpthread staging entry
+  were removed. The derived Windows gCanvas manifest drops its unused
+  pthread linker flag. The POSIX manifest retains its threading requirements.
+- The Windows ZIP has exactly one `libz.dll` from gCanvas and one
+  `libbz2.dll` from vcpkg. libpng imports the same zlib ClearTTY uses.
+  The font source module separately supports bzip2-compressed fonts.
+- The new Windows build passed 41 native CI suites, 3 desktop suites and
+  the focused Base64 suite. ZIP inspection and a smoke test of the extracted
+  Kitty image path confirmed that neither removed DLL is imported or staged.
+- The pinned `Salts::XmlParser` DOM and SAX entry points own their scratch
+  allocations internally. The existing SVG parser charges actual XML scratch
+  to the selected font allocator. Replacing Expat requires an allocator-aware
+  Salts entry point that preserves the SVG parser's XML validation behavior.
+
+## Slate-only ClearTTY build
+
+- Slate 0.1.26 and Ninja now build ClearTTY on all supported hosts. The
+  Linux x64, Linux ARM64 and macOS ARM64 headless presets share the POSIX vcpkg
+  tree with the gCanvas presets. The workflows restore it once per job.
+  CMake files under `ports/` belong to vcpkg recipes. Personal presets and
+  prior build outputs stay in the local workspace.
+- The `portable-ci` label selects the same 51 existing suites on all three
+  POSIX profiles, including two suites that use the native PTY child fixture.
+  The `native-ci` label still selects the 41 Windows suites. Both workflows
+  retain Slate logs and compiler command evidence.
+- Windows uses the pinned LLVM-MinGW SDK ABI. The ASan regression and VT
+  coverage run replace the old MSVC-only sanitizer presets. Clang rejects
+  `-fsanitize=fuzzer-no-link` for Windows GNU targets. The coverage preset
+  uses `-fsanitize-coverage=inline-8bit-counters,pc-table,trace-cmp` and links
+  the pinned toolchain's libFuzzer and libc++.
+- Windows verification passed 41 native suites, 49 shared portable suites,
+  3 desktop suites, the ASan VT corpus and 4096 libFuzzer inputs. A downstream
+  Slate project imported the installed platform SDK and loaded the bundled
+  font via its public API. The rebuilt desktop ZIP passed archive integrity
+  checks and the extracted Kitty image smoke test. It includes the startup
+  INI at the archive root. Linux and macOS
+  test selection and CI syntax were checked on Windows. Native runs require
+  their CI runners.
+
+## Windows Explorer folder launch
+
+- The portable ZIP includes `ExplorerMenu.ps1` and the Windows-only
+  `cleartty-open.exe` launcher. The script manages current-user verbs for
+  folders and folder backgrounds. The launcher starts the gCanvas executable
+  without allocating a console window. It forwards an explicit INI and the
+  selected shell working directory to the existing terminal launch path.
+- Explorer hides a background verb when `MultiSelectModel` is `Single`.
+  Set that value only for the folder verb and notify Explorer of changes
+  after registration and removal. Use the launcher path literally in the
+  command's executable field, escape percent signs in the INI argument, and
+  append a dot component to the folder placeholder to protect a drive root's
+  trailing backslash at the closing quote.
+- The desktop regression verifies a Unicode INI and a directory override
+  that supersedes the selected profile's directory. Windows Shell invoked
+  the folder verb from a package with spaces, Unicode and a literal percent
+  sequence in its path. The live Explorer background menu opened a visible
+  ClearTTY prompt in the selected folder. The local registration uses a
+  side-by-side install and the existing `C:/tools/ClearTTY/cleartty.ini`.
+
+## C identifier naming
+
+- The public SDK uses `gty_` for its C namespace. File-scoped helpers and
+  data use names that describe the operation or role. The private desktop
+  C adapter uses `canvas_`. Use scope and linkage when renaming. A blanket
+  replacement would change SDK symbols and reflected declarations, and some
+  shorter names already belong to local variables or third-party members.
+- The rename covers 526 file-scoped names and 48 private desktop names.
+  The 84 SDK headers matched byte for byte and the 767 `gty_` names in
+  the rebuilt Windows static archives matched their prior names and kinds.
+  Windows passed all 41 native-CI, 49 shared portable, and 3 desktop suites.
+- The broader Windows regression run passed 159 of 163 suites.
+  `cleartty_config_check_test`, `cleartty_font_charset_allocation_test`,
+  `cleartty_font_shared_blob_test` and `cleartty_font_chain_test` also
+  exited with `0xc0000005` in the pre-rename Windows build.
+  The logs and baseline comparison are in `build/private-prefix-refactor`.

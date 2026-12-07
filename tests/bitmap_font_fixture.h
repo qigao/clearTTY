@@ -21,7 +21,7 @@ static bool test_bitmap_table(hb_face_t *face, hb_tag_t tag, const void *data, u
  * were generated from known2x2 RGBA pixels with Python stdlib zlib, not a font
  * asset or a decoder-produced oracle. EBDT rows explicitly encode1/2/4/8 bits.
  * sbix includes empty outline tables to prove missing strikes cannot use them. */
-static hb_blob_t *test_bitmap_font(unsigned kind, bool omit_a, bool duplicate_strike) {
+static hb_blob_t *test_bitmap_font_weight(unsigned kind, bool omit_a, bool duplicate_strike, unsigned weight) {
     static const uint8_t color[] = {137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,
         8,6,0,0,0,114,182,13,36,0,0,0,22,73,68,65,84,120,156,99,248,207,192,240,31,8,27,24,128,244,
         127,32,135,1,0,62,216,6,123,141,224,50,142,0,0,0,0,73,69,78,68,174,66,96,130};
@@ -43,10 +43,12 @@ static hb_blob_t *test_bitmap_font(unsigned kind, bool omit_a, bool duplicate_st
     test_bitmap_u32(head, 0x00010000u); test_bitmap_u32(head + 4u, 0x00010000u);
     test_bitmap_u32(head + 12u, 0x5f0f3cf5u); test_bitmap_u16(head + 18u, 1024u);
     test_bitmap_u16(head + 40u, 1024u); test_bitmap_u16(head + 42u, 1024u); test_bitmap_u16(head + 46u, 8u);
+    if (weight == 700u) test_bitmap_u16(head + 44u, 1u);
     test_bitmap_u32(hhea, 0x00010000u); test_bitmap_u16(hhea + 4u, 768u);
     test_bitmap_u16(hhea + 6u, 0xff00u); test_bitmap_u16(hhea + 10u, 512u); test_bitmap_u16(hhea + 34u, 5u);
     test_bitmap_u32(maxp, 0x00010000u); test_bitmap_u16(maxp + 4u, 5u);
-    test_bitmap_u16(os2, 4u); test_bitmap_u16(os2 + 4u, 400u); test_bitmap_u16(os2 + 6u, 5u);
+    test_bitmap_u16(os2, 4u); test_bitmap_u16(os2 + 4u, weight); test_bitmap_u16(os2 + 6u, 5u);
+    if (weight == 700u) test_bitmap_u16(os2 + 62u, 32u);
     test_bitmap_u16(os2 + 68u, 768u); test_bitmap_u16(os2 + 70u, 0xff00u);
     test_bitmap_u16(os2 + 74u, 768u); test_bitmap_u16(os2 + 76u, 256u);
     for (unsigned i = 0u; i < 5u; ++i) test_bitmap_u16(hmtx + i * 4u, 512u);
@@ -128,6 +130,9 @@ static hb_blob_t *test_bitmap_font(unsigned kind, bool omit_a, bool duplicate_st
     if (hb_blob_get_length(result) == 0u) { hb_blob_destroy(result); result = NULL; }
 cleanup:
     hb_face_destroy(builder); return result;
+}
+static hb_blob_t *test_bitmap_font(unsigned kind, bool omit_a, bool duplicate_strike) {
+    return test_bitmap_font_weight(kind, omit_a, duplicate_strike, 400u);
 }
 /* Authored alternate EBLC layouts: fixed metrics2/5, short offsets3 and sparse
  * pairs4. The image data remains independent known mono rows. */

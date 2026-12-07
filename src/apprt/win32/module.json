@@ -1,0 +1,118 @@
+{
+  "targets": {
+    "cleartty_app_settings": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "../font_config.c",
+          "settings.c",
+          "keyboard_win32.c",
+          "clipboard_win32.c"
+        ]
+      },
+      "public": {
+        "deps": [
+          "cleartty_platform",
+          "cleartty_control"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_warnings"
+        ],
+        "libs": [
+          "user32"
+        ],
+        "defines": {
+          "WIN32_LEAN_AND_MEAN": null,
+          "NOMINMAX": null
+        }
+      },
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    },
+    "cleartty-icat": {
+      "kind": "executable",
+      "sources": {
+        "files": [
+          "icat.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_platform",
+          "cleartty_warnings"
+        ],
+        "defines": {
+          "WIN32_LEAN_AND_MEAN": null,
+          "NOMINMAX": null,
+          "_WIN32_WINNT": "0x0A00",
+          "WINVER": "0x0A00"
+        }
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "private": {
+            "linkFlags": [
+              "-municode"
+            ]
+          }
+        }
+      ],
+      "when": {
+        "os": "windows",
+        "config": ["release", "gcanvas"]
+      },
+      "install": {
+        "assets": [
+          {"from": "${envPath:LLVM_MINGW_ROOT}/LICENSE.TXT", "to": "share/cleartty/licenses/llvm-mingw"},
+          {
+            "from": "${envPath:LLVM_MINGW_ROOT}/x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt",
+            "to": "share/cleartty/licenses/llvm-mingw"
+          }
+        ]
+      }
+    },
+    "cleartty-config": {
+      "kind": "executable",
+      "install": {},
+      "sources": {
+        "files": [
+          "config_check.c"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_app_settings",
+          "salts_unicode",
+          "cleartty_warnings"
+        ],
+        "defines": {
+          "WIN32_LEAN_AND_MEAN": null,
+          "NOMINMAX": null
+        }
+      },
+      "variants": [
+        {
+          "when": {
+            "driver": "llvm-mingw"
+          },
+          "private": {
+            "linkFlags": [
+              "-municode"
+            ]
+          }
+        }
+      ],
+      "when": {
+        "os": "windows",
+        "config": "release"
+      }
+    }
+  }
+}

@@ -38,6 +38,25 @@ static gty_status config_load_text(vstr input, int generation, gty_config *out,
 }
 
 suite("reflected immutable configuration") {
+    it("accepts only top and bottom tab bar positions at startup") {
+        gty_config config;
+        gty_config_diagnostic error;
+        gty_config_defaults(&config);
+        check_true(vstr_empty(config.window.tab_bar_position));
+        check_equal(config_load_text(vstr_from_cstr("[font]\nfamily=Consolas\n[window]\ntab_bar_position=top\n"),
+            1, &config, &error), GTY_OK);
+        gty_config top = config;
+        check_equal(config_load_text(vstr_from_cstr("[font]\nfamily=Consolas\n[window]\ntab_bar_position=Bottom\n"),
+            2, &config, &error), GTY_OK);
+        check_true(vstr_eq(config.window.tab_bar_position, vstr_from_cstr("Bottom")));
+        vstr field = {0};
+        check_equal(gty_config_check_reload(&top, &config, &field), GTY_INVALID_STATE);
+        check_true(vstr_eq(field, vstr_from_cstr("window.tab_bar_position")));
+        check_equal(config_load_text(vstr_from_cstr("[font]\nfamily=Consolas\n[window]\ntab_bar_position=left\n"),
+            3, &config, &error), GTY_INVALID_DATA);
+        check_equal(error.line, (size_t)4u);
+        check_equal(config.generation, 2);
+    }
     it("validates explicit startup-only file-drop quoting with atomic reload rejection") {
         gty_config config; gty_config_diagnostic error;
         check_equal(config_load_text(vstr_from_cstr("[font]\nfamily=Consolas\n[window]\ndrop_quoting=powershell\n"),1,&config,&error),GTY_OK);

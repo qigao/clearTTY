@@ -1,0 +1,39 @@
+{
+  "targets": {
+    "cleartty_native_config_file": {
+      "kind": "static",
+      "when": {"config": "gcanvas"},
+      "sources": {"files": ["config_file.c"]},
+      "private": {"deps": ["cleartty_common", "cleartty_native_font_file", "cleartty_warnings"]}
+    },
+    "cleartty_native_font_file": {
+      "kind": "static",
+      "when": { "os": ["windows", "linux", "macos"] },
+      "private": { "deps": ["cleartty_common", "cleartty_warnings"] },
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "sources": { "files": ["win32/file_win32.c", "win32/font_file_win32.c"] },
+          "private": {
+            "deps": ["salts_unicode"],
+            "libs": ["kernel32", "advapi32", "ktmw32"],
+            "defines": {
+              "WIN32_LEAN_AND_MEAN": null,
+              "NOMINMAX": null,
+              "_WIN32_WINNT": "0x0A00",
+              "WINVER": "0x0A00",
+              "NTDDI_VERSION": "NTDDI_WIN10_RS5"
+            }
+          }
+        },
+        {
+          "when": { "os": ["linux", "macos"] },
+          "sources": { "files": ["posix/font_file_posix.c"] }
+        },
+        { "when": { "os": "linux" }, "private": { "defines": { "_GNU_SOURCE": null } } },
+        { "when": { "os": "macos" }, "private": { "defines": { "_DARWIN_C_SOURCE": null } } }
+      ],
+      "install": {}
+    }
+  }
+}

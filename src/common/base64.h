@@ -10,7 +10,7 @@ typedef struct gty_base64_payload {
     vstr bytes;
 } gty_base64_payload;
 
-/* Decode a nonempty borrowed span with the same codec as Salts Base64.
+/* Decode a nonempty, unfolded Base64 span with Salts Core's counted decoder.
  * max_bytes limits decoded content; capacity rounding is separately charged to
  * allocator. Empty out required. Failure preserves out and propagates admission,
  * invalid-data, limit or dependency errors. Partial decode is never published. */

@@ -1,0 +1,45 @@
+{
+  "include": [
+    "gcanvas/module.json"
+  ],
+  "targets": {
+    "cleartty_render": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "cell_builder.c",
+          "frame.c",
+          "render_scene.c",
+          "render_pipeline.c",
+          "render_pipeline_frame.c",
+          "render_request.c",
+          "render_worker.c",
+          "render_barrier.c",
+          "glyph_batch.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_term",
+          "salts_cmeta"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_warnings"
+        ]
+      },
+      "install": {
+        "headers": [
+          {
+            "from": "$root/include",
+            "to": "include"
+          }
+        ]
+      }
+    }
+  }
+}

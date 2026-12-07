@@ -1,7 +1,7 @@
 #include "settings.h"
 #include "text_scratch_win32.h"
+#include "../../control/keybind_source.h"
 #include "../../platform/win32/file_win32.h"
-#include <cleartty/input.h>
 #include <cleartty/font_families.h>
 #include <cleartty/system_theme.h>
 #include <unicode.h>
@@ -232,7 +232,7 @@ int wmain(int argc, wchar_t **argv) {
         status = gty_app_owned_path(allocator,config.app.keybinds,vstr_from_cstr(gty_config_keybinds_origin(source)),&keys_path);
         if (status == GTY_OK) status = gty_win32_read_file(allocator,keys_path.bytes.data,GTY_INPUT_MAX_KEY_SOURCE_BYTES,&keys_text);
         gty_keybind_table keys;
-        if (status == GTY_OK) status = gty_input_parse_keys(keys_text.bytes,&keys);
+        if (status == GTY_OK) status = gty_keybind_source_parse(keys_path.bytes,keys_text.bytes,&keys);
         if (status != GTY_OK) goto done;
     }
     phase = "font assets"; field = vstr_from_cstr("font"); status = gty_app_font_prepare(allocator,&config,source,dpi,&assets);

@@ -1,30 +1,92 @@
 #include <cleartty/font_discovery.h>
-#include "file_win32.h"
-#include "../font_file_internal.h"
 #include "../../font/asset_internal.h"
 #include "../../common/allocation_internal.h"
 #include <windows.h>
 #include <string.h>
 
-enum { GTY_FONT_MAX_NAME_BYTES = 1024 * 1024, GTY_FONT_MAX_ENUM = 1024 };
+static gty_status font_asset_family_native(stl_allocator allocator, vstr family,
+    uint32_t weight, gty_font_asset *out);
 
-gty_status gty_native_font_file_read(stl_allocator allocator, const char *path,
-    gty_owned_bytes *out) {
-    gty_win32_file file = {0};
-    const gty_status status = gty_win32_read_file(allocator, path, GTY_FONT_SOURCE_BYTES, &file);
-    if (status == GTY_OK) *out = (gty_owned_bytes){file.bytes, file.allocator};
-    return status;
+#ifdef CLEARTTY_GCANVAS_FONT_DISCOVERY
+#include <gcanvas/font_discovery.h>
+
+typedef struct discovery_heap {
+    stl_allocator allocator;
+    gty_status failure;
+} discovery_heap;
+
+static void *discovery_allocate(void *context, size_t size) {
+    discovery_heap *heap = context;
+    void *memory = NULL;
+    const stl_status status = heap->allocator.allocate(heap->allocator.context, size, &memory);
+    if (status != STL_OK) {
+        heap->failure = gty_allocation_status(status);
+        return NULL;
+    }
+    if (memory == NULL) heap->failure = GTY_INVALID_DATA;
+    return memory;
 }
 
-typedef struct gty_family_search {
+static void discovery_deallocate(void *context, void *memory, size_t size) {
+    const discovery_heap *heap = context;
+    heap->allocator.deallocate(heap->allocator.context, memory, size);
+}
+
+static gty_status discovery_status(gcanvas_font_status status) {
+    switch (status) {
+    case GCANVAS_FONT_OK: return GTY_OK;
+    case GCANVAS_FONT_INVALID_ARGUMENT: return GTY_INVALID_ARGUMENT;
+    case GCANVAS_FONT_INVALID_STATE: return GTY_INVALID_STATE;
+    case GCANVAS_FONT_INVALID_DATA: return GTY_INVALID_DATA;
+    case GCANVAS_FONT_CAPACITY_EXCEEDED: return GTY_CAPACITY_EXCEEDED;
+    case GCANVAS_FONT_OUT_OF_MEMORY: return GTY_OUT_OF_MEMORY;
+    case GCANVAS_FONT_IO_ERROR: return GTY_IO_ERROR;
+    case GCANVAS_FONT_DEPENDENCY_ERROR: return GTY_DEPENDENCY_ERROR;
+    }
+    return GTY_DEPENDENCY_ERROR;
+}
+
+static gty_status font_asset_family_gcanvas(stl_allocator allocator, vstr family,
+    uint32_t weight, gty_font_asset *out) {
+
+    discovery_heap heap = {allocator, GTY_OK};
+    const gcanvas_font_allocator discovery_allocator = {
+        &heap, discovery_allocate, discovery_deallocate
+    };
+    gcanvas_font_asset asset = {0};
+    const gcanvas_font_status status = gcanvas_font_discover(
+        discovery_allocator, family.data, family.len, weight, &asset);
+    if (heap.failure != GTY_OK) return heap.failure;
+    /* gCanvas requires the requested spelling to match GetTextFaceW.
+     * Windows can report the localized name of an accepted family such as
+     * SimSun. For a discovery rejection, check the selected native face
+     * and exact name table through the existing ClearTTY admission path. */
+    if (status == GCANVAS_FONT_INVALID_DATA)
+        return font_asset_family_native(allocator, family, weight, out);
+    if (status != GCANVAS_FONT_OK) return discovery_status(status);
+
+    /* Discovery returns length+1 bytes from the original allocator. Transfer
+     * ownership without retaining the stack-local callback context. */
+    *out = (gty_font_asset){
+        vstr_from_buf((const char *)asset.data, asset.size), allocator,
+        asset.face_index, asset.weight
+    };
+    return GTY_OK;
+}
+
+#endif
+
+enum { GTY_FONT_MAX_NAME_BYTES = 1024 * 1024, GTY_FONT_MAX_ENUM = 1024 };
+
+typedef struct family_search {
     LOGFONTW selected;
     uint32_t weight, distance, callbacks;
     bool found, exhausted;
-} gty_family_search;
+} family_search;
 
-static int CALLBACK gty_family_candidate(const LOGFONTW *font, const TEXTMETRICW *metrics,
+static int CALLBACK family_candidate(const LOGFONTW *font, const TEXTMETRICW *metrics,
     DWORD type, LPARAM parameter) {
-    gty_family_search *search = (gty_family_search *)parameter;
+    family_search *search = (family_search *)parameter;
     uint32_t weight, distance;
     (void)metrics;
     if (++search->callbacks > GTY_FONT_MAX_ENUM) { search->exhausted = true; return 0; }
@@ -39,9 +101,10 @@ static int CALLBACK gty_family_candidate(const LOGFONTW *font, const TEXTMETRICW
     return 1;
 }
 
-gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t weight, gty_font_asset *out) {
+static gty_status font_asset_family_native(stl_allocator allocator, vstr family,
+    uint32_t weight, gty_font_asset *out) {
     LOGFONTW query = {0};
-    gty_family_search search = {0};
+    family_search search = {0};
     HDC dc = NULL;
     HFONT font = NULL;
     HGDIOBJ previous = NULL;
@@ -50,8 +113,7 @@ gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t 
     uint8_t *names = NULL; size_t names_bytes = 0u;
     DWORD tag, length, names_length;
     int units;
-    gty_status status = gty_font_asset_family_admit(allocator, family, weight, out);
-    if (status != GTY_OK) return status;
+    gty_status status;
     units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, family.data, (int)family.len,
         query.lfFaceName, LF_FACESIZE - 1);
     if (units == 0) return GetLastError() == ERROR_INSUFFICIENT_BUFFER ? GTY_CAPACITY_EXCEEDED : GTY_INVALID_DATA;
@@ -59,7 +121,7 @@ gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t 
     dc = CreateCompatibleDC(NULL);
     if (dc == NULL) return GTY_DEPENDENCY_ERROR;
     search.weight = weight;
-    (void)EnumFontFamiliesExW(dc, &query, gty_family_candidate, (LPARAM)&search, 0u);
+    (void)EnumFontFamiliesExW(dc, &query, family_candidate, (LPARAM)&search, 0u);
     status = GTY_INVALID_DATA;
     if (search.exhausted) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
     if (!search.found) goto cleanup;
@@ -104,3 +166,12 @@ cleanup:
     return status;
 }
 
+gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t weight, gty_font_asset *out) {
+    const gty_status admission = gty_font_asset_family_admit(allocator, family, weight, out);
+    if (admission != GTY_OK) return admission;
+#ifdef CLEARTTY_GCANVAS_FONT_DISCOVERY
+    return font_asset_family_gcanvas(allocator, family, weight, out);
+#else
+    return font_asset_family_native(allocator, family, weight, out);
+#endif
+}

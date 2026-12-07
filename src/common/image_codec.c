@@ -13,34 +13,34 @@
 
 /* One synchronous owner per PNG/zlib operation. Library callbacks borrow this
  * explicit context; exact prefixed extents never escape the decode. */
-typedef union gty_codec_block {
+typedef union codec_block {
     long double alignment;
     void *pointer;
     size_t bytes;
     uint64_t pad[2];
-} gty_codec_block;
-typedef struct gty_codec_memory {
+} codec_block;
+typedef struct codec_memory {
     stl_allocator allocator;
     size_t bytes;
     gty_status status;
-} gty_codec_memory;
+} codec_memory;
 enum { GTY_CODEC_SCRATCH_BYTES = 48 * 1024 * 1024 };
-static void *gty_codec_alloc(gty_codec_memory *memory, size_t bytes) {
+static void *codec_alloc(codec_memory *memory, size_t bytes) {
     if (memory->status != GTY_OK) return NULL;
-    if (bytes > GTY_CODEC_SCRATCH_BYTES-sizeof(gty_codec_block) ||
-        bytes+sizeof(gty_codec_block) > GTY_CODEC_SCRATCH_BYTES-memory->bytes) {
+    if (bytes > GTY_CODEC_SCRATCH_BYTES-sizeof(codec_block) ||
+        bytes+sizeof(codec_block) > GTY_CODEC_SCRATCH_BYTES-memory->bytes) {
         memory->status = GTY_CAPACITY_EXCEEDED; return NULL;
     }
-    size_t extent = sizeof(gty_codec_block)+bytes; void *storage = NULL;
+    size_t extent = sizeof(codec_block)+bytes; void *storage = NULL;
     stl_status status = memory->allocator.allocate(memory->allocator.context, extent, &storage);
     if (status != STL_OK) { memory->status = gty_allocation_status(status); return NULL; }
     if (storage == NULL) { memory->status = GTY_INVALID_DATA; return NULL; }
-    gty_codec_block *block = storage; block->bytes = extent; memory->bytes += extent;
+    codec_block *block = storage; block->bytes = extent; memory->bytes += extent;
     return block+1;
 }
-static void gty_codec_free(gty_codec_memory *memory, void *pointer) {
+static void codec_free(codec_memory *memory, void *pointer) {
     if (pointer != NULL) {
-        gty_codec_block *block = (gty_codec_block *)pointer-1;
+        codec_block *block = (codec_block *)pointer-1;
         size_t bytes = block->bytes;
         if (bytes > memory->bytes) abort();
         memory->allocator.deallocate(memory->allocator.context, block, bytes);
@@ -48,14 +48,14 @@ static void gty_codec_free(gty_codec_memory *memory, void *pointer) {
     }
 }
 static voidpf codec_zalloc(voidpf user, uInt count, uInt bytes) {
-    gty_codec_memory *memory = user;
+    codec_memory *memory = user;
     if (bytes != 0u && count > SIZE_MAX/bytes) {
         if (memory->status == GTY_OK) memory->status = GTY_CAPACITY_EXCEEDED;
         return NULL;
     }
-    return gty_codec_alloc(memory, (size_t)count*bytes);
+    return codec_alloc(memory, (size_t)count*bytes);
 }
-static void codec_zfree(voidpf user, voidpf pointer) { gty_codec_free(user, pointer); }
+static void codec_zfree(voidpf user, voidpf pointer) { codec_free(user, pointer); }
 static uint32_t png_u32(const uint8_t *p);
 
 gty_status gty_image_decode_bytes(stl_allocator allocator, vstr input, uint32_t format, uint32_t width,
@@ -64,7 +64,7 @@ gty_status gty_image_decode_bytes(stl_allocator allocator, vstr input, uint32_t 
     const uint8_t *raw = (const uint8_t *)input.data;
     uint8_t *expanded = NULL, *output = NULL;
     size_t length, bytes, expanded_bytes = 0u;
-    gty_codec_memory memory = {.allocator = allocator};
+    codec_memory memory = {.allocator = allocator};
     gty_status status = GTY_INVALID_DATA;
     if (!gty_allocator_valid(allocator)) return GTY_INVALID_ARGUMENT;
     if (!vstr_is_valid(input) || input.len == 0u) return GTY_INVALID_DATA;
@@ -160,7 +160,7 @@ typedef struct jpeg_decode {
     struct jpeg_decompress_struct image;
     struct jpeg_error_mgr error;
     struct jpeg_progress_mgr progress;
-    gty_codec_memory memory;
+    codec_memory memory;
     jmp_buf *jump;
     uint8_t *pixels;
     size_t pixel_bytes;
@@ -168,11 +168,11 @@ typedef struct jpeg_decode {
     bool created;
 } jpeg_decode;
 static void *jpeg_storage_allocate(void *context,size_t bytes) {
-    return gty_codec_alloc(context,bytes);
+    return codec_alloc(context,bytes);
 }
 static void jpeg_storage_deallocate(void *context,void *storage,size_t bytes) {
     (void)bytes; /* The shared codec prefix owns the exact selected extent. */
-    gty_codec_free(context,storage);
+    codec_free(context,storage);
 }
 static void jpeg_failure(j_common_ptr image) {
     jpeg_decode *o = image->client_data;
@@ -235,7 +235,7 @@ cleanup:
 typedef struct png_decode {
     png_structp image;
     png_infop info;
-    gty_codec_memory memory;
+    codec_memory memory;
     gty_status status;
     vstr input;
     size_t offset, pixel_bytes;
@@ -243,8 +243,8 @@ typedef struct png_decode {
     png_bytep *rows;
 } png_decode;
 static void png_failure(png_structp image,png_const_charp message) { (void)message; png_longjmp(image,1); }
-static png_voidp png_allocate(png_structp image,png_alloc_size_t bytes) { return gty_codec_alloc(png_get_mem_ptr(image), bytes); }
-static void png_release(png_structp image,png_voidp pointer) { gty_codec_free(png_get_mem_ptr(image), pointer); }
+static png_voidp png_allocate(png_structp image,png_alloc_size_t bytes) { return codec_alloc(png_get_mem_ptr(image), bytes); }
+static void png_release(png_structp image,png_voidp pointer) { codec_free(png_get_mem_ptr(image), pointer); }
 static void png_bytes(png_structp image,png_bytep out,png_size_t bytes) {
     png_decode *o = png_get_io_ptr(image);
     if (bytes > o->input.len-o->offset) png_error(image,"truncated memory PNG");
@@ -277,9 +277,9 @@ static gty_status png_raster(stl_allocator allocator,vstr input,uint32_t width,u
     void *storage = NULL;
     gty_status allocated = gty_array_allocate(allocator, (size_t)width*height, 4u, &storage, &o->pixel_bytes);
     if (allocated != GTY_OK) { o->status = allocated; goto cleanup; }
-    o->pixels = storage; o->rows = gty_codec_alloc(&o->memory, (size_t)height*sizeof(*o->rows));
+    o->pixels = storage; o->rows = codec_alloc(&o->memory, (size_t)height*sizeof(*o->rows));
     if (!o->rows) { o->status = GTY_OUT_OF_MEMORY; goto cleanup; }
-    if (indexed) { o->indices = gty_codec_alloc(&o->memory, (size_t)width*height); if (!o->indices) { o->status = o->memory.status; goto cleanup; } }
+    if (indexed) { o->indices = codec_alloc(&o->memory, (size_t)width*height); if (!o->indices) { o->status = o->memory.status; goto cleanup; } }
     for (unsigned y = 0; y < height; ++y) o->rows[y] = indexed ? o->indices+(size_t)y*width : o->pixels+(size_t)y*width*4u;
     png_read_image(o->image,o->rows); png_read_end(o->image,o->info);
     if (o->offset != input.len) goto cleanup;
@@ -296,7 +296,7 @@ static gty_status png_raster(stl_allocator allocator,vstr input,uint32_t width,u
     *pixels = o->pixels; o->pixels = NULL; o->status = GTY_OK;
 cleanup:
     png_destroy_read_struct(&o->image,&o->info,NULL);
-    gty_codec_free(&o->memory, o->rows); gty_codec_free(&o->memory, o->indices);
+    codec_free(&o->memory, o->rows); codec_free(&o->memory, o->indices);
     if (o->memory.bytes != 0u) abort();
     gty_status result = o->memory.status != GTY_OK ? o->memory.status : o->status;
     if (o->pixels != NULL) allocator.deallocate(allocator.context, o->pixels, o->pixel_bytes);

@@ -26,13 +26,13 @@ gty_status gty_win32_progress_close(gty_win32_progress *owner) {
     owner->window = NULL; owner->thread = 0u; owner->message = 0u; owner->published = false;
     return GTY_OK;
 }
-static gty_status gty_win32_progress_live(const gty_win32_progress *owner, HWND window, uint64_t generation) {
+static gty_status win32_progress_live(const gty_win32_progress *owner, HWND window, uint64_t generation) {
     if (owner->thread == 0u || owner->window != window) return GTY_CLOSED;
     return owner->generation == generation ? GTY_OK : GTY_TIMEOUT;
 }
-static gty_status gty_win32_progress_result(const gty_win32_progress *owner, HWND window,
+static gty_status win32_progress_result(const gty_win32_progress *owner, HWND window,
     uint64_t generation, HRESULT result) {
-    gty_status live=gty_win32_progress_live(owner,window,generation);
+    gty_status live=win32_progress_live(owner,window,generation);
     /* Destruction/shell replacement cancels this presentation. Its obsolete
      * HWND/generation cannot turn a normal close into a process-wide failure. */
     return live != GTY_OK ? live : FAILED(result) ? GTY_DEPENDENCY_ERROR : GTY_OK;
@@ -40,19 +40,19 @@ static gty_status gty_win32_progress_result(const gty_win32_progress *owner, HWN
 /* Same native write path for scoped COM publication and adapter contract tests. */
 static gty_status gty_win32_progress_write(gty_win32_progress *owner, ITaskbarList3 *taskbar,
     HWND window, uint64_t generation, gty_progress desired) {
-    gty_status status = gty_win32_progress_live(owner,window,generation);
+    gty_status status = win32_progress_live(owner,window,generation);
     if (status == GTY_OK) {
         HRESULT result=taskbar->lpVtbl->HrInit(taskbar);
-        status=gty_win32_progress_result(owner,window,generation,result);
+        status=win32_progress_result(owner,window,generation,result);
     }
     if (status == GTY_OK && desired.state != GTY_PROGRESS_HIDDEN && desired.state != GTY_PROGRESS_INDETERMINATE) {
         HRESULT result=taskbar->lpVtbl->SetProgressValue(taskbar,window,desired.percent,100u);
-        status=gty_win32_progress_result(owner,window,generation,result);
+        status=win32_progress_result(owner,window,generation,result);
     }
     if (status == GTY_OK) {
         static const TBPFLAG flags[] = {TBPF_NOPROGRESS,TBPF_NORMAL,TBPF_ERROR,TBPF_INDETERMINATE,TBPF_PAUSED};
         HRESULT result=taskbar->lpVtbl->SetProgressState(taskbar,window,flags[desired.state]);
-        status=gty_win32_progress_result(owner,window,generation,result);
+        status=win32_progress_result(owner,window,generation,result);
     }
     return status;
 }
@@ -70,13 +70,13 @@ gty_status gty_win32_progress_publish(gty_win32_progress *owner, gty_progress de
     gty_status status = FAILED(initialized) ? GTY_DEPENDENCY_ERROR : GTY_OK;
     if (status == GTY_OK) {
         HRESULT created = CoCreateInstance(&CLSID_TaskbarList,NULL,CLSCTX_INPROC_SERVER,&IID_ITaskbarList3,(void **)&taskbar);
-        status = gty_win32_progress_result(owner,window,generation,created);
+        status = win32_progress_result(owner,window,generation,created);
     }
     if (status == GTY_OK) status = gty_win32_progress_write(owner,taskbar,window,generation,desired);
     if (taskbar != NULL) taskbar->lpVtbl->Release(taskbar);
     if (SUCCEEDED(initialized)) CoUninitialize();
     /* Release/CoUninitialize may themselves dispatch native callbacks. */
-    gty_status live = gty_win32_progress_live(owner,window,generation);
+    gty_status live = win32_progress_live(owner,window,generation);
     if (live != GTY_OK) status=live;
     if (status == GTY_OK) { owner->presented = desired; owner->published = true; }
     owner->busy = false;

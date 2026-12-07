@@ -7,7 +7,7 @@
 #include FT_TRUETYPE_TABLES_H
 #include <string.h>
 
-static gty_status gty_asset_exact_strike(FT_Face face, uint32_t pixels, bool *matches) {
+static gty_status asset_exact_strike(FT_Face face, uint32_t pixels, bool *matches) {
     *matches = true;
     if (FT_IS_SCALABLE(face) && !FT_HAS_SBIX(face)) return GTY_OK;
     if (!FT_HAS_FIXED_SIZES(face) || face->num_fixed_sizes <= 0) return GTY_INVALID_DATA;
@@ -105,7 +105,7 @@ gty_status gty_font_asset_select(stl_allocator allocator, gty_font_asset *asset,
         if (weight != requested && !FT_HAS_MULTIPLE_MASTERS(face)) match = false;
         bool bitmap = !FT_IS_SCALABLE(face) || FT_HAS_SBIX(face);
         if (match && pixels != 0u) {
-            gty_status admission = gty_asset_exact_strike(face,pixels,&match);
+            gty_status admission = asset_exact_strike(face,pixels,&match);
             if (admission != GTY_OK) { status = admission; goto cleanup; }
         }
         distance = gty_font_weight_distance(weight, requested);

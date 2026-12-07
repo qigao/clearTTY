@@ -1,4 +1,5 @@
 #include <core/fmt.h>
+#include "sync_output_fixture.h"
 /* Included after the real native implementation. Workers are stopped/joined
  * before fault injection; only the fixture's sole controller then drives the
  * installed parser sink, FIFO and GUI port. Real worker/ConPTY coverage lives
@@ -27,8 +28,22 @@ static gty_status osc52_io_write(void *self, vstr text) {
     return p->written == NULL ? GTY_OUT_OF_MEMORY : p->status;
 }
 CMETA_IMPLEMENTS(gty_clipboard_port,osc52_io,0u,.read=osc52_io_read,.write=osc52_io_write);
-/* These tests retain the real ConPTY/reader/writer/parser and inject only the
- * platform clipboard port. Separate app tests require the actual OS clipboard. */
+
+static void osc52_exchange_with_child(gty_termio *io, const gty_clipboard_port *port, bool read) {
+    check_equal(sync_output_wait_title(io,"osc52-ready"),GTY_OK);
+    check_equal(gty_termio_enqueue_input(io,(const uint8_t *)"g",1u),GTY_OK);
+    check_equal(sync_output_wait_title(io,"osc52-pending"),GTY_OK);
+    check_equal(gty_termio_service_clipboard(io,port),GTY_OK);
+    if (read) {
+        check_equal(termio_fixture_feed_output(io,"\x1b]52;c;?\x07"),GTY_OK);
+        check_equal(gty_termio_service_clipboard(io,port),GTY_OK);
+    }
+    /* The sentinel follows the reply in the same input queue. It lets the
+     * child report a filtered reply without waiting for missing bytes. */
+    check_equal(gty_termio_enqueue_input(io,(const uint8_t *)"z",1u),GTY_OK);
+}
+/* The real ConPTY carries clipboard writes and the child's input. Feed the
+ * read request at the parser boundary because the system host can consume it. */
 suite("native ConPTY OSC52 exchange") {
     static gty_termio *io;
     static tstr command;
@@ -43,20 +58,18 @@ suite("native ConPTY OSC52 exchange") {
             .cell_width=8u,.cell_height=16u,.cursor_style=GTY_CURSOR_STEADY_BLOCK,
             .colors=gty_terminal_colors_defaults(),.clipboard_permissions=GTY_OSC52_READ};
         check_equal(gty_termio_launch(gty_heap_allocator(),&options,&io),GTY_OK);
-        bool sent = false; gty_status exited = GTY_TIMEOUT; uint32_t code = UINT32_MAX;
-        ULONGLONG deadline = GetTickCount64()+4000u;
-        do {
-            check_equal(gty_termio_service_clipboard(io,&port),GTY_OK);
-            char title[64]; size_t length; uint64_t generation;
-            check_equal(gty_termio_copy_title(io,title,sizeof(title),&length,&generation),GTY_OK);
-            if (!sent && strcmp(title,"osc52-ready") == 0) { check_equal(gty_termio_enqueue_input(io,(const uint8_t *)"g",1u),GTY_OK); sent = true; }
-            exited = gty_termio_poll_exit(io,&code); if (exited != GTY_TIMEOUT) break;
-            Sleep(10u);
-        } while (GetTickCount64() < deadline);
-        check_equal(exited,GTY_OK); check_equal(code,185u); check_equal(p.reads,1u); check_equal(p.writes,0u);
+        osc52_exchange_with_child(io,&port,true);
+        uint32_t code;
+        check_equal(gty_pty_wait(io->pty,3000u,&code),GTY_OK);
+        check_true(code == 185u || code == 188u);
+        check_equal(p.reads,1u); check_equal(p.writes,0u);
         char output[2048]; size_t length;
         check_equal(gty_termio_copy_for_clipboard(io,output,sizeof(output),&length),GTY_OK);
-        const char *marker = strstr(output,"input-mismatch"); check_not_null(marker); check_equal(marker,"input-mismatch");
+        check_null(strstr(output,"PRIVATE-CLIPBOARD-DATA"));
+        if (code == 185u) {
+            const char *marker = strstr(output,"input-mismatch");
+            check_not_null(marker); check_equal(marker,"input-mismatch");
+        }
     }
     for (unsigned permissions = 0u; permissions < 4u; ++permissions) {
     it("exchanges exact protocol bytes with a real child through the selected clipboard port permissions=%u",permissions) {
@@ -68,28 +81,12 @@ suite("native ConPTY OSC52 exchange") {
             .cell_width=8u,.cell_height=16u,.cursor_style=GTY_CURSOR_STEADY_BLOCK,
             .colors=gty_terminal_colors_defaults(),.clipboard_permissions=permissions};
         check_equal(gty_termio_launch(gty_heap_allocator(),&options,&io),GTY_OK);
-        bool sent = false,checked = false; ULONGLONG deadline = GetTickCount64()+4000u;
-        do {
-            check_equal(gty_termio_service_clipboard(io,&port),GTY_OK);
-            char title[64]; size_t length; uint64_t generation;
-            check_equal(gty_termio_copy_title(io,title,sizeof(title),&length,&generation),GTY_OK);
-            if (!sent && strcmp(title,"osc52-ready") == 0) {
-                check_equal(gty_termio_enqueue_input(io,(const uint8_t *)"g",1u),GTY_OK); sent = true;
-            }
-            if (strcmp(title,"osc52-checked") == 0) { checked = true; break; }
-            Sleep(10u);
-        } while (GetTickCount64() < deadline);
-        if (!checked) {
-            char output[2048]; size_t length;
-            if (gty_termio_copy_for_clipboard(io,output,sizeof(output),&length) == GTY_OK) info("OSC52 child output: %s",output);
-        }
-        check_true(checked); check_equal(gty_termio_service_clipboard(io,&port),GTY_OK);
+        osc52_exchange_with_child(io,&port,read);
         check_equal(p.reads,read ? 1u : 0u); check_equal(p.writes,write ? 1u : 0u);
         if (write) check_equal(p.written,"中文\r\n");
-        check_equal(gty_termio_enqueue_input(io,(const uint8_t *)"z",1u),GTY_OK);
-        gty_status status; uint32_t code = UINT32_MAX; deadline = GetTickCount64()+3000u;
-        do { status = gty_termio_poll_exit(io,&code); if (status != GTY_TIMEOUT) break; Sleep(10u); } while (GetTickCount64() < deadline);
-        check_equal(status,GTY_OK); check_equal(code,0u);
+        uint32_t code;
+        check_equal(gty_pty_wait(io->pty,3000u,&code),GTY_OK);
+        check_true(code == 0u || (read && code == 188u));
     }
     }
 }

@@ -11,13 +11,13 @@
 _Static_assert((uint64_t)(GTY_HISTORY_MAX_ROWS + GTY_MAX_SCREEN_ROWS) *
     GTY_MAX_SCREEN_COLS * GTY_GRAPHEME_MAX_SCALARS * 2u < INT_MAX, "TRE offset budget");
 
-typedef struct gty_regex_memory {
+typedef struct regex_memory {
     stl_allocator allocator;
     size_t bytes;
     gty_status status;
-} gty_regex_memory;
-static void *gty_regex_allocate(void *context,size_t bytes) {
-    gty_regex_memory *memory=context;
+} regex_memory;
+static void *regex_allocate(void *context,size_t bytes) {
+    regex_memory *memory=context;
     if (memory->status!=GTY_OK) return NULL;
     if (bytes>SIZE_MAX-memory->bytes) { memory->status=GTY_CAPACITY_EXCEEDED; return NULL; }
     void *storage=NULL;
@@ -26,19 +26,19 @@ static void *gty_regex_allocate(void *context,size_t bytes) {
     if (storage==NULL) { memory->status=GTY_INVALID_DATA; return NULL; }
     memory->bytes+=bytes; return storage;
 }
-static void gty_regex_deallocate(void *context,void *storage,size_t bytes) {
-    gty_regex_memory *memory=context;
+static void regex_deallocate(void *context,void *storage,size_t bytes) {
+    regex_memory *memory=context;
     if (bytes>memory->bytes) abort();
     memory->allocator.deallocate(memory->allocator.context,storage,bytes);
     memory->bytes-=bytes;
 }
-static void gty_regex_release(regex_t *compiled,gty_regex_memory *memory) {
+static void regex_release(regex_t *compiled,regex_memory *memory) {
     tre_regfree(compiled);
     if (memory->bytes!=0u) abort();
 }
 
-typedef struct gty_regex_work { size_t used, limit; } gty_regex_work;
-static gty_status gty_regex_charge(gty_regex_work *work) {
+typedef struct regex_work { size_t used, limit; } regex_work;
+static gty_status regex_charge(regex_work *work) {
     /* Existing find is bounded by Screen geometry. Capture enumeration supplies
      * its separate explicit work budget; neither path grows a text buffer. */
     if (work == NULL) return GTY_OK;
@@ -46,17 +46,17 @@ static gty_status gty_regex_charge(gty_regex_work *work) {
     ++work->used; return GTY_OK;
 }
 
-typedef struct gty_regex_cursor {
+typedef struct regex_cursor {
     const gty_screen *screen;
     uint32_t row, last_row, col;
     uint32_t owner_row, owner_col, owner_end;
     wchar_t units[GTY_GRAPHEME_MAX_SCALARS * 2];
     size_t next, count, offset;
     gty_status status;
-    gty_regex_work *work;
-} gty_regex_cursor;
+    regex_work *work;
+} regex_cursor;
 
-static size_t gty_regex_units(uint32_t scalar, wchar_t *units) {
+static size_t regex_units(uint32_t scalar, wchar_t *units) {
     if (scalar <= 0xffffu) { units[0] = (wchar_t)scalar; return 1u; }
     scalar -= 0x10000u;
     units[0] = (wchar_t)(0xd800u + (scalar >> 10u));
@@ -66,17 +66,17 @@ static size_t gty_regex_units(uint32_t scalar, wchar_t *units) {
 
 /* The source cannot return an application status through TRE's EOF boolean.
  * Retain it explicitly and check it before interpreting any engine result. */
-static int gty_regex_next(tre_char_t *value, unsigned int *advance, void *context) {
-    gty_regex_cursor *cursor = context;
+static int regex_next(tre_char_t *value, unsigned int *advance, void *context) {
+    regex_cursor *cursor = context;
     *value = 0; *advance = 1u;
     if (cursor->status != GTY_OK) return 1;
-    cursor->status = gty_regex_charge(cursor->work);
+    cursor->status = regex_charge(cursor->work);
     if (cursor->status != GTY_OK) return 1;
     while (cursor->next == cursor->count) {
         const gty_cell *cells;
         gty_row_state state;
         gty_grapheme_view text;
-        cursor->status = gty_regex_charge(cursor->work);
+        cursor->status = regex_charge(cursor->work);
         if (cursor->status != GTY_OK) return 1;
         cursor->status = gty_screen_text_row(cursor->screen, cursor->row, &cells, &state);
         if (cursor->status != GTY_OK) return 1;
@@ -101,7 +101,7 @@ static int gty_regex_next(tre_char_t *value, unsigned int *advance, void *contex
             if (scalar > 0x10ffffu || (scalar >= 0xd800u && scalar <= 0xdfffu)) {
                 cursor->status = GTY_INVALID_DATA; return 1;
             }
-            cursor->count += gty_regex_units(scalar == 0u ? ' ' : scalar,
+            cursor->count += regex_units(scalar == 0u ? ' ' : scalar,
                 cursor->units + cursor->count);
         }
     }
@@ -110,7 +110,7 @@ static int gty_regex_next(tre_char_t *value, unsigned int *advance, void *contex
     return 0;
 }
 
-static gty_status gty_regex_result(const gty_regex_memory *memory,int result) {
+static gty_status regex_result(const regex_memory *memory,int result) {
     if (memory->status!=GTY_OK) return memory->status;
     if (result == REG_ESPACE) return GTY_OUT_OF_MEMORY;
     return GTY_DEPENDENCY_ERROR;
@@ -119,7 +119,7 @@ static gty_status gty_regex_result(const gty_regex_memory *memory,int result) {
 /* Resource admission only; TRE remains the syntax/semantics authority. Charging
  * all intervals multiplicatively bounds nested expansion without another AST.
  * Independent repeats deliberately receive the same conservative charge. */
-static gty_status gty_regex_budget(const uint32_t *pattern, size_t length, size_t charge) {
+static gty_status regex_budget(const uint32_t *pattern, size_t length, size_t charge) {
     bool bracket = false, first = false;
     for (size_t i = 0u; i < length; ++i) {
         uint32_t c = pattern[i];
@@ -167,7 +167,7 @@ static gty_status gty_regex_budget(const uint32_t *pattern, size_t length, size_
     return GTY_OK;
 }
 
-static gty_status gty_regex_compile(gty_regex_memory *memory,regex_t *compiled, const uint32_t *pattern, size_t length) {
+static gty_status regex_compile(regex_memory *memory,regex_t *compiled, const uint32_t *pattern, size_t length) {
     wchar_t units[GTY_SEARCH_MAX_CODEPOINTS*2]; size_t count = 0u;
     if (!gty_allocator_valid(memory->allocator) || pattern == NULL || length == 0u) return GTY_INVALID_ARGUMENT;
     if (length > GTY_SEARCH_MAX_CODEPOINTS) return GTY_CAPACITY_EXCEEDED;
@@ -179,18 +179,18 @@ static gty_status gty_regex_compile(gty_regex_memory *memory,regex_t *compiled, 
         /* Suffix enumeration cannot preserve TRE's contextual word extensions. */
         if (escaped && (scalar == 'b' || scalar == 'B' || scalar == '<' || scalar == '>')) return GTY_INVALID_DATA;
         escaped = !escaped && scalar == '\\';
-        count += gty_regex_units(scalar,units+count);
+        count += regex_units(scalar,units+count);
     }
-    gty_status status = gty_regex_budget(pattern,length,count);
+    gty_status status = regex_budget(pattern,length,count);
     if (status != GTY_OK) return status;
-    const tre_allocator_t allocator={memory,gty_regex_allocate,gty_regex_deallocate};
+    const tre_allocator_t allocator={memory,regex_allocate,regex_deallocate};
     int result = tre_regwncomp_with_allocator(compiled,units,count,REG_EXTENDED,&allocator);
     if (result != REG_OK) {
         if (memory->bytes!=0u) abort();
         return memory->status!=GTY_OK?memory->status:result==REG_ESPACE?GTY_OUT_OF_MEMORY:GTY_INVALID_DATA;
     }
     if (tre_have_backrefs(compiled) || tre_have_approx(compiled)) {
-        gty_regex_release(compiled,memory); return GTY_INVALID_DATA;
+        regex_release(compiled,memory); return GTY_INVALID_DATA;
     }
     return GTY_OK;
 }
@@ -198,28 +198,28 @@ static gty_status gty_regex_compile(gty_regex_memory *memory,regex_t *compiled, 
 gty_status gty_regex_pattern_validate(stl_allocator allocator,const uint32_t *pattern, size_t length, size_t *out_captures) {
     if (out_captures == NULL) return GTY_INVALID_ARGUMENT;
     regex_t compiled={0};
-    gty_regex_memory memory={0};
+    regex_memory memory={0};
     memory.allocator=allocator;
-    gty_status status = gty_regex_compile(&memory,&compiled,pattern,length);
+    gty_status status = regex_compile(&memory,&compiled,pattern,length);
     if (status != GTY_OK) return status;
     size_t count = compiled.re_nsub;
-    gty_regex_release(&compiled,&memory);
+    regex_release(&compiled,&memory);
     if (count > GTY_REGEX_MAX_CAPTURES) return GTY_CAPACITY_EXCEEDED;
     *out_captures = count; return GTY_OK;
 }
 
-static gty_status gty_regex_line(const gty_regex_memory *memory,const regex_t *pattern, gty_regex_cursor cursor,
+static gty_status regex_line(const regex_memory *memory,const regex_t *pattern, regex_cursor cursor,
     gty_search_origin origin, bool backwards, gty_search_match *preferred,
     gty_search_match *wrapped) {
     for (;;) {
-        gty_regex_cursor source_cursor = cursor;
-        tre_str_source source = {gty_regex_next, NULL, NULL, &source_cursor};
+        regex_cursor source_cursor = cursor;
+        tre_str_source source = {regex_next, NULL, NULL, &source_cursor};
         regmatch_t range;
         int result = tre_reguexec(pattern, &source, 1u, &range,
             cursor.offset == 0u ? 0 : REG_NOTBOL);
         if (source_cursor.status != GTY_OK) return source_cursor.status;
         if (result == REG_NOMATCH) return GTY_OK;
-        if (result != REG_OK) return gty_regex_result(memory,result);
+        if (result != REG_OK) return regex_result(memory,result);
         if (range.rm_so < 0 || range.rm_eo < range.rm_so ||
             (size_t)range.rm_eo > (size_t)INT_MAX - cursor.offset) return GTY_DEPENDENCY_ERROR;
         size_t first = cursor.offset + (size_t)range.rm_so;
@@ -230,7 +230,7 @@ static gty_status gty_regex_line(const gty_regex_memory *memory,const regex_t *p
         while (cursor.offset < end) {
             size_t position = cursor.offset;
             tre_char_t unit; unsigned int advance;
-            if (gty_regex_next(&unit, &advance, &cursor))
+            if (regex_next(&unit, &advance, &cursor))
                 return cursor.status == GTY_OK ? GTY_DEPENDENCY_ERROR : cursor.status;
             if (position == first) {
                 candidate.row = cursor.owner_row; candidate.first_col = cursor.owner_col;
@@ -240,7 +240,7 @@ static gty_status gty_regex_line(const gty_regex_memory *memory,const regex_t *p
         if (first == end) {
             tre_char_t unit; unsigned int advance;
             /* Empty results have no cell selection; every loop must progress. */
-            if (gty_regex_next(&unit, &advance, &cursor)) return cursor.status;
+            if (regex_next(&unit, &advance, &cursor)) return cursor.status;
             continue;
         }
         candidate.found = true;
@@ -261,7 +261,7 @@ static gty_status gty_regex_line(const gty_regex_memory *memory,const regex_t *p
 gty_status gty_screen_find_regex(const gty_screen *screen, const uint32_t *pattern, size_t length,
     gty_search_origin origin, bool backwards, gty_search_match *out_match) {
     regex_t compiled={0};
-    gty_regex_memory memory={0};
+    regex_memory memory={0};
     gty_search_match preferred = {0}, wrapped = {0};
     gty_status status = GTY_OK;
     if (screen == NULL || screen->cells == NULL || screen->rows == 0u || screen->cols == 0u ||
@@ -273,7 +273,7 @@ gty_status gty_screen_find_regex(const gty_screen *screen, const uint32_t *patte
     uint32_t total = screen->rows + (screen->alternate_active ? 0u : screen->history_count);
     if (origin.row >= total || origin.col >= screen->cols) return GTY_INVALID_ARGUMENT;
     memory.allocator=screen->_allocator;
-    status = gty_regex_compile(&memory,&compiled,pattern,length);
+    status = regex_compile(&memory,&compiled,pattern,length);
     if (status != GTY_OK) return status;
     for (uint32_t row = 0u; status == GTY_OK && row < total;) {
         uint32_t last = row;
@@ -284,34 +284,34 @@ gty_status gty_screen_find_regex(const gty_screen *screen, const uint32_t *patte
             ++last;
         }
         if (status != GTY_OK) break;
-        gty_regex_cursor cursor = {0};
+        regex_cursor cursor = {0};
         cursor.screen = screen; cursor.row = row; cursor.last_row = last;
-        status = gty_regex_line(&memory,&compiled, cursor, origin, backwards, &preferred, &wrapped);
+        status = regex_line(&memory,&compiled, cursor, origin, backwards, &preferred, &wrapped);
         if (!backwards && preferred.found) break;
         row = last + 1u;
     }
-    gty_regex_release(&compiled,&memory);
+    regex_release(&compiled,&memory);
     if (status == GTY_OK) *out_match = preferred.found ? preferred : wrapped;
     return status;
 }
 
-static gty_status gty_regex_read_row(const gty_screen *screen, uint32_t row, gty_regex_work *work, gty_row_state *state) {
-    gty_status status = gty_regex_charge(work);
+static gty_status regex_read_row(const gty_screen *screen, uint32_t row, regex_work *work, gty_row_state *state) {
+    gty_status status = regex_charge(work);
     if (status != GTY_OK) return status;
     const gty_cell *cells;
     return gty_screen_text_row(screen,row,&cells,state);
 }
 
-static gty_status gty_regex_capture_line(const gty_regex_memory *memory,const regex_t *pattern, gty_regex_cursor cursor,
+static gty_status regex_capture_line(const regex_memory *memory,const regex_t *pattern, regex_cursor cursor,
     uint32_t first_row, uint32_t last_row, size_t maximum, gty_regex_visitor visitor, void *context, size_t *count) {
     for (;;) {
-        gty_regex_cursor engine = cursor;
-        tre_str_source source = {gty_regex_next,NULL,NULL,&engine};
+        regex_cursor engine = cursor;
+        tre_str_source source = {regex_next,NULL,NULL,&engine};
         regmatch_t ranges[GTY_REGEX_MAX_CAPTURES+1];
         int result = tre_reguexec(pattern,&source,pattern->re_nsub+1u,ranges,cursor.offset == 0u ? 0 : REG_NOTBOL);
         if (engine.status != GTY_OK) return engine.status;
         if (result == REG_NOMATCH) return GTY_OK;
-        if (result != REG_OK) return gty_regex_result(memory,result);
+        if (result != REG_OK) return regex_result(memory,result);
         if (ranges[0].rm_so < 0 || ranges[0].rm_eo < ranges[0].rm_so ||
             (size_t)ranges[0].rm_eo > (size_t)INT_MAX-cursor.offset) return GTY_DEPENDENCY_ERROR;
         for (size_t i = 1u; i <= pattern->re_nsub; ++i) {
@@ -324,7 +324,7 @@ static gty_status gty_regex_capture_line(const gty_regex_memory *memory,const re
         while (cursor.offset < end) {
             size_t position = cursor.offset;
             tre_char_t value; unsigned int advance;
-            if (gty_regex_next(&value,&advance,&cursor))
+            if (regex_next(&value,&advance,&cursor))
                 return cursor.status == GTY_OK ? GTY_DEPENDENCY_ERROR : cursor.status;
             for (size_t i = 0u; i <= pattern->re_nsub; ++i) {
                 if (ranges[i].rm_so < 0 || ranges[i].rm_so == ranges[i].rm_eo ||
@@ -337,13 +337,13 @@ static gty_status gty_regex_capture_line(const gty_regex_memory *memory,const re
         }
         if (ranges[0].rm_so == ranges[0].rm_eo) {
             tre_char_t value; unsigned int advance;
-            if (gty_regex_next(&value,&advance,&cursor)) return cursor.status;
+            if (regex_next(&value,&advance,&cursor)) return cursor.status;
         }
         /* TRE offsets may end inside a surrogate pair or a combining/ZWJ
          * cluster. The next match starts after this whole expanded owner. */
         while (cursor.next < cursor.count) {
             tre_char_t value; unsigned int advance;
-            if (gty_regex_next(&value,&advance,&cursor))
+            if (regex_next(&value,&advance,&cursor))
                 return cursor.status == GTY_OK ? GTY_DEPENDENCY_ERROR : cursor.status;
         }
         if (!match.captures[0].matched) continue;
@@ -371,21 +371,21 @@ gty_status gty_screen_regex_matches(const gty_screen *screen, const uint32_t *pa
     uint32_t total = screen->rows+(screen->alternate_active ? 0u : screen->history_count);
     if (first_row > last_row || last_row >= total) return GTY_INVALID_ARGUMENT;
     regex_t compiled={0};
-    gty_regex_memory memory={0};
+    regex_memory memory={0};
     memory.allocator=screen->_allocator;
-    gty_status status = gty_regex_compile(&memory,&compiled,pattern,length);
+    gty_status status = regex_compile(&memory,&compiled,pattern,length);
     if (status != GTY_OK) return status;
-    if (compiled.re_nsub > GTY_REGEX_MAX_CAPTURES) { gty_regex_release(&compiled,&memory); return GTY_CAPACITY_EXCEEDED; }
-    gty_regex_work work = {0u,max_work};
+    if (compiled.re_nsub > GTY_REGEX_MAX_CAPTURES) { regex_release(&compiled,&memory); return GTY_CAPACITY_EXCEEDED; }
+    regex_work work = {0u,max_work};
     uint32_t first = first_row, last = last_row;
     gty_row_state state;
     while (first != 0u) {
-        status = gty_regex_read_row(screen,first-1u,&work,&state);
+        status = regex_read_row(screen,first-1u,&work,&state);
         if (status != GTY_OK || state.wrap_at == 0u) break;
         --first;
     }
     while (status == GTY_OK && last+1u < total) {
-        status = gty_regex_read_row(screen,last,&work,&state);
+        status = regex_read_row(screen,last,&work,&state);
         if (status != GTY_OK || state.wrap_at == 0u) break;
         ++last;
     }
@@ -393,17 +393,17 @@ gty_status gty_screen_regex_matches(const gty_screen *screen, const uint32_t *pa
     for (uint32_t row = first; status == GTY_OK && row <= last;) {
         uint32_t line_end = row;
         for (;;) {
-            status = gty_regex_read_row(screen,line_end,&work,&state);
+            status = regex_read_row(screen,line_end,&work,&state);
             if (status != GTY_OK || state.wrap_at == 0u || line_end == last) break;
             ++line_end;
         }
         if (status != GTY_OK) break;
-        gty_regex_cursor cursor = {0};
+        regex_cursor cursor = {0};
         cursor.screen = screen; cursor.row = row; cursor.last_row = line_end; cursor.work = &work;
-        status = gty_regex_capture_line(&memory,&compiled,cursor,first_row,last_row,max_matches,visitor,context,&count);
+        status = regex_capture_line(&memory,&compiled,cursor,first_row,last_row,max_matches,visitor,context,&count);
         row = line_end+1u;
     }
-    gty_regex_release(&compiled,&memory);
+    regex_release(&compiled,&memory);
     if (status == GTY_OK) *out = (gty_regex_scan){count,work.used};
     return status;
 }

@@ -4,6 +4,18 @@
 #include <windows.h>
 #include <string.h>
 
+static inline gty_status sync_output_launch(gty_termio **out) {
+    const gty_session_options options = {
+        .cols = 40u, .rows = 8u, .history_rows = 4u,
+        .cell_width = 8u, .cell_height = 16u,
+        .cursor_style = GTY_CURSOR_DEFAULT_STYLE,
+        .colors = gty_terminal_colors_defaults(),
+        .command_line = vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\" --synchronized-output"),
+        .keyboard_protocol = true
+    };
+    return gty_termio_launch(gty_heap_allocator(), &options, out);
+}
+
 /* Observe parser progress without consuming the render owner's damage event. */
 static gty_status sync_output_wait_title(gty_termio *io, const char *expected) {
     ULONGLONG until = GetTickCount64()+3000u;

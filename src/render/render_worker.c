@@ -1,6 +1,6 @@
 #include <cleartty/render_worker.h>
 
-static bool gty_render_worker_port_valid(const gty_render_worker_backend *backend) {
+static bool render_worker_port_valid(const gty_render_worker_backend *backend) {
     /* The nonblocking owner has no wait callback. The blocking adapter
      * separately requires the complete CMeta interface. */
     return backend->self != NULL && backend->vtable != NULL &&
@@ -11,7 +11,7 @@ static bool gty_render_worker_port_valid(const gty_render_worker_backend *backen
         backend->vtable->finish != NULL;
 }
 
-static gty_status gty_render_worker_ready(gty_render_worker *worker, gty_status operation) {
+static gty_status render_worker_ready(gty_render_worker *worker, gty_status operation) {
     gty_status notification = gty_render_worker_backend_ready(&worker->backend, operation);
     worker->ready = operation == GTY_OK && notification == GTY_OK;
     return operation == GTY_OK ? notification : operation;
@@ -19,7 +19,7 @@ static gty_status gty_render_worker_ready(gty_render_worker *worker, gty_status 
 
 /* Called only during an admitted dispatch, including after partial entry.
  * Disable admission before callbacks and retire the original borrows last. */
-static gty_status gty_render_worker_finish(gty_render_worker *worker, gty_status status) {
+static gty_status render_worker_finish(gty_render_worker *worker, gty_status status) {
     worker->active = false;
     if (status != GTY_OK) gty_render_worker_backend_fail(&worker->backend, status);
     gty_render_pipeline_leave(worker->pipeline);
@@ -37,7 +37,7 @@ gty_status gty_render_worker_start(gty_render_worker *worker,
     const gty_render_layout *initial_layout, uint32_t clear_rgba,
     gty_render_worker_backend backend) {
     if (worker == NULL || pipeline == NULL || scene == NULL ||
-        !gty_render_worker_port_valid(&backend)) return GTY_INVALID_ARGUMENT;
+        !render_worker_port_valid(&backend)) return GTY_INVALID_ARGUMENT;
     if (worker->started || worker->ready || pipeline->started || pipeline->entered ||
         pipeline->failed || pipeline->frame_prepared || pipeline->state.cells == NULL ||
         scene->failed || scene->source == NULL || scene->layout.count != 0u ||
@@ -60,13 +60,13 @@ gty_status gty_render_worker_start(gty_render_worker *worker,
     gty_status status = initial_layout != NULL ? gty_render_scene_set_layout(scene, &layout) : GTY_OK;
     if (status == GTY_OK) status = gty_render_pipeline_enter(pipeline);
     if (initial_layout == NULL || status != GTY_OK)
-        status = gty_render_worker_ready(worker, status);
-    if (status != GTY_OK) return gty_render_worker_finish(worker, status);
+        status = render_worker_ready(worker, status);
+    if (status != GTY_OK) return render_worker_finish(worker, status);
     worker->busy = false;
     return GTY_OK;
 }
 
-static gty_status gty_render_worker_frame(gty_render_worker *worker, uint32_t *out_ms) {
+static gty_status render_worker_frame(gty_render_worker *worker, uint32_t *out_ms) {
     gty_render_worker_backend *backend = &worker->backend;
     gty_render_worker_change request;
     if (gty_render_worker_backend_take(backend, &request)) {
@@ -87,7 +87,7 @@ static gty_status gty_render_worker_frame(gty_render_worker *worker, uint32_t *o
         status = gty_render_worker_backend_presented(backend, &frame);
         if (status != GTY_OK) return status;
         if (!worker->ready) {
-            status = gty_render_worker_ready(worker, GTY_OK);
+            status = render_worker_ready(worker, GTY_OK);
             if (status != GTY_OK) return status;
         }
     }
@@ -100,12 +100,12 @@ gty_status gty_render_worker_tick(gty_render_worker *worker, gty_render_tick_res
     worker->busy = true;
     gty_render_tick_result result = {false, UINT32_MAX};
     if (!gty_render_worker_backend_running(&worker->backend)) {
-        gty_render_worker_finish(worker, GTY_OK);
+        render_worker_finish(worker, GTY_OK);
         *out_result = result;
         return GTY_OK;
     }
-    gty_status status = gty_render_worker_frame(worker, &result.delay_ms);
-    if (status != GTY_OK) return gty_render_worker_finish(worker, status);
+    gty_status status = render_worker_frame(worker, &result.delay_ms);
+    if (status != GTY_OK) return render_worker_finish(worker, status);
     result.active = true;
     worker->busy = false;
     *out_result = result;
@@ -116,7 +116,7 @@ gty_status gty_render_worker_end(gty_render_worker *worker, gty_status status) {
     if (worker == NULL) return GTY_INVALID_ARGUMENT;
     if (!worker->active || worker->busy) return GTY_INVALID_STATE;
     worker->busy = true;
-    return gty_render_worker_finish(worker, status);
+    return render_worker_finish(worker, status);
 }
 
 gty_status gty_render_worker_run(gty_render_worker *worker,
@@ -136,7 +136,7 @@ gty_status gty_render_worker_run(gty_render_worker *worker,
             gty_render_worker_backend_redraw(&worker->backend);
             status = GTY_OK;
         } else if (status == GTY_TIMEOUT) status = GTY_INVALID_STATE;
-        if (status != GTY_OK) return gty_render_worker_finish(worker, status);
+        if (status != GTY_OK) return render_worker_finish(worker, status);
         worker->busy = false;
     }
 }

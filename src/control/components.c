@@ -9,25 +9,25 @@ struct gty_control_runtime {
     bool active;
 };
 
-static bool gty_service_begin_frame(void *self) {
+static bool service_begin_frame(void *self) {
     gty_control_runtime *runtime = self;
     return runtime->active && runtime->backend.begin_frame(runtime->backend.context);
 }
 
-static void gty_service_submit(void *self, const gty_pass *pass) {
+static void service_submit(void *self, const gty_pass *pass) {
     gty_control_runtime *runtime = self;
     if (runtime->active && pass != NULL) runtime->backend.submit(runtime->backend.context, pass);
 }
 
-static void gty_service_present(void *self) {
+static void service_present(void *self) {
     gty_control_runtime *runtime = self;
     if (runtime->active) runtime->backend.present(runtime->backend.context);
 }
 
 CMETA_IMPLEMENTS(gty_render_service, gty_recording_service_impl, 0u,
-    .begin_frame = gty_service_begin_frame,
-    .submit = gty_service_submit,
-    .present = gty_service_present);
+    .begin_frame = service_begin_frame,
+    .submit = service_submit,
+    .present = service_present);
 
 gty_control_runtime *gty_control_create(stl_allocator allocator,gty_recording_backend *backend,
                                         const gty_renderer_config *config,

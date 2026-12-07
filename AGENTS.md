@@ -25,7 +25,7 @@
 
 - 用户显式指定 skill（如 `$cnet`）时使用该 skill；未指定时按实际修改内容选择，不因关键词相似就加载整套技能。
 - 从当前会话的技能目录解析名称和 `SKILL.md` 位置，不在仓库中硬编码个人安装路径。首次使用时简短告知用户。
-- 先选模块 skill，再补充本次操作涉及的横向 skill。例如修复 CNet 的 buffer 生命周期，使用 `cnet` + `memory-design-protocols`；修改测试时加 `tinytest`，执行构建测试时加 `cmake-presets`。
+- 先选模块 skill，再补充本次操作涉及的横向 skill。例如修复 CNet 的 buffer 生命周期，使用 `cnet` + `memory-design-protocols`；修改测试时加 `tinytest`，执行构建测试时使用 `slate`。
 - 遵守 skill 中明确要求的关联技能和 reference 路由；只读取本次工作需要的资料，不递归加载无关内容。
 - Skill 是专项工作指引，不能替代当前公开头文件、实现、测试和调用点。示例不证明功能已存在，不照搬旧路径、API、target 或 preset 名称。
 - 若 skill 缺失或路径失效，先按会话技能目录查找；仍不可用时说明缺失及影响。可继续不依赖它的工作；若必要规范无法核实，先请求补齐，不猜测其内容或擅自安装替代品。
@@ -53,8 +53,8 @@
 | 内存所有权、buffer/view、ring/queue、pool、跨线程传递、容量、背压、shutdown/drain | `memory-design-protocols` |
 | profiling、热路径、SIMD、缓存布局、分配或锁竞争优化、benchmark 设计与解释 | `performance-optimization`；涉及数据生命周期时同时使用 `memory-design-protocols` |
 | 新增、删除、修改或审查日志，日志级别、采样、上下文、sink、轮转、审计与可靠交付 | `logging-guide` |
-| configure/build/test/install/package、presets、vcpkg、target/test 注册、CI、build tree 恢复 | `cmake-presets` |
-| TinyTest 测试、断言、fixture、benchmark，TinyMock 反射 mock 或函数替换 | `tinytest`；运行构建测试时同时使用 `cmake-presets` |
+| Slate 的 Windows LLVM-MinGW 构建、测试、安装、SDK 和打包 | `slate` |
+| TinyTest 测试、断言、fixture、benchmark，TinyMock 反射 mock 或函数替换 | `tinytest`；运行构建测试时同时使用该 profile 的构建 skill |
 | C 模块职责、依赖、接口、Result、设计模式或过度抽象审查 | `c-design-patterns` |
 | C++ 专属设计、RAII、Pimpl、类型擦除或模式选择 | `cpp-design-patterns` |
 | C++ 模板、traits、Concepts、constexpr、编译期计算或泛型代码 | `cpp-tmp` |
@@ -85,7 +85,7 @@
 - `tstr` 扩容可能使旧地址及其视图失效；按具体函数契约接收返回值和处理失败。
 - `vstr` 不拥有也不延长源存储寿命。跨 callback、挂起、队列或 owner 边界保留内容时，按 `memory-design-protocols` 明确复制或保活协议。
 - 格式化结果、长度、容量、终止与截断按当前 API 契约处理；不得因换用某个函数就省略边界检查。
-- 上述字符串、格式化与日志能力由 `Salts::Core` 提供；容器通过 `Salts::CSTL`，其他能力链接各自模块的公开 target，按当前 CMake 定义核对。
+- 上述字符串、格式化与日志能力由 `Salts::Core` 提供；容器通过 `Salts::CSTL`，其他能力链接各自模块的公开 target，按当前 Slate 定义核对。
 
 ### CMeta：Reflection 与类型语义
 
@@ -141,6 +141,7 @@
 - **性能与诊断**：优化先取证，使用 `performance-optimization`；保留必要的回调、所有权复制和兼容路径，不因“一刀切”的热路径禁令重写架构。日志用 `logging-guide` 控制逐事件成本，保留关键错误报告及必要审计交付，不把路径调用频率当作禁止错误日志的依据。
 - **完整性**：不交付占位 API、伪实现、空函数或仅记录日志的未实现接口。阶段性内部实现标明范围与计划并隐藏，不能向用户暴露部分实现的公开 API。TODO/FIXME/HACK 需有 issue、移除条件或明确计划。
 - **可维护性**：复用稳定概念，消除有意义的重复；命名业务常量，容量/阈值配置归属明确，不散落魔术值。测试数据和 Mock 留在模块现有测试目录，示例放入既有 `examples/` 并可独立构建运行。
+- **C 标识符**：公开 C SDK 使用 `gty_` 命名空间。文件内的辅助函数、数据和类型按职责命名。gCanvas 桌面适配层的私有 C 接口使用 `canvas_`。
 
 涉及 ≥3 个模块、公开 API 语义、新依赖、性能/安全权衡或迁移成本 >2 人日的架构决策，需要在适当的现有文档中说明背景、候选方案、选择理由、取舍、迁移与回滚。分析对架构、算法、接口、状态归属、错误语义和测试范围的影响，不把大重构包装成必要补丁。
 
@@ -148,12 +149,12 @@
 
 ## 构建与验证
 
-使用 `cmake-presets` 执行构建、测试与安装，使用 `tinytest` 编写或修改测试/benchmark/Mock。准确的 preset、target、测试名及 helper 签名以当前 checkout 为准。
+各平台使用 [Slate 构建指南](docs/BUILD.md)和 `slate` skill。使用 `tinytest` 编写或修改测试、benchmark 和 Mock。准确的 preset、target、测试名及 helper 签名以当前 checkout 为准。
 
 - 复用正式测试覆盖行为、ownership、ABI、状态和失败路径；先最小相关测试，再相邻回归，按风险决定是否扩大。
-- CI 的 configure 决定完整 build graph；`cmake --build` 构建该 graph，不在 workflow 中用 `--target` 或点名 target 缩减范围。
-- CI 的测试和 benchmark 统一通过 CTest 执行，不直接运行 CMake 生成的 executable；test/benchmark、Debug/Release 用 configure 选项分离。
-- 不用 CMake 读取源码/workflow 后以 `string(FIND)` 或 marker 证明行为正确；行为约束由正式 C/C++ 可执行测试验证。
+- CI 使用 `slate build --tests` 构建完整的测试图，并通过 `slate test` 运行回归。
+- CI 通过构建系统的测试入口运行测试和 benchmark，按 profile 分离 test/benchmark 和 Debug/Release。
+- 行为约束由正式 C/C++ 可执行测试验证。
 - 每次改动给出可重复的验证步骤和实际结果。不能运行时说明原因、影响及剩余风险；未执行的验证不得写成通过。
 - 文档改动检查引用、技能名称、规则一致性和 diff；不为低风险文字修改新增测试框架或临时验证工程。
 

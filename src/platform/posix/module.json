@@ -1,0 +1,180 @@
+{
+  "targets": {
+    "cleartty_posix_pty": {
+      "kind": "static",
+      "install": {},
+      "when": {
+        "os": [
+          "linux",
+          "macos"
+        ]
+      },
+      "sources": {
+        "files": [
+          "pty_posix.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_common"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_warnings"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "linux"
+          },
+          "private": {
+            "defines": {
+              "_GNU_SOURCE": null
+            }
+          }
+        },
+        {
+          "when": {
+            "os": "macos"
+          },
+          "private": {
+            "defines": {
+              "_DARWIN_C_SOURCE": null
+            }
+          }
+        }
+      ]
+    },
+    "cleartty_posix_termio": {
+      "kind": "static",
+      "install": {},
+      "when": {
+        "os": [
+          "linux",
+          "macos"
+        ]
+      },
+      "sources": {
+        "files": [
+          "termio_posix.c",
+          "../session_native.c",
+          "../render_source_native.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_posix_pty",
+          "cleartty_term",
+          "salts_cmeta"
+        ]
+      },
+      "private": {
+        "deps": [
+          "salts_core",
+          "salts_cstl",
+          "cleartty_warnings"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "linux"
+          },
+          "private": {
+            "defines": {
+              "_GNU_SOURCE": null
+            }
+          }
+        },
+        {
+          "when": {
+            "os": "macos"
+          },
+          "private": {
+            "defines": {
+              "_DARWIN_C_SOURCE": null
+            }
+          }
+        }
+      ]
+    },
+    "cleartty_platform_posix": {
+      "kind": "static",
+      "install": {},
+      "when": {
+        "os": [
+          "linux",
+          "macos"
+        ]
+      },
+      "sources": {
+        "files": [
+          "../font_file.c",
+          "font_discovery_posix.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_common",
+          "cleartty_font"
+        ]
+      },
+      "private": {
+        "deps": [
+          "cleartty_warnings",
+          "cleartty_native_font_file"
+        ]
+      },
+      "variants": [
+        {
+          "when": {
+            "os": "linux"
+          },
+          "private": {
+            "defines": {
+              "_GNU_SOURCE": null
+            },
+            "libs": [
+              "fontconfig"
+            ]
+          },
+          "sources": {
+            "files": [
+              "font_family_linux.c"
+            ]
+          }
+        },
+        {
+          "when": {
+            "os": "macos"
+          },
+          "private": {
+            "defines": {
+              "_DARWIN_C_SOURCE": null
+            },
+            "linkFlags": [
+              "-Wl,-framework,CoreText",
+              "-Wl,-framework,CoreFoundation"
+            ]
+          },
+          "sources": {
+            "files": [
+              "font_family_darwin.c"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

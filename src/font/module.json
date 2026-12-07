@@ -1,0 +1,97 @@
+{
+  "targets": {
+    "cleartty_font": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "nf_table.c",
+          "constraint.c",
+          "font.c",
+          "language.c",
+          "asset.c",
+          "source.c",
+          "source_lzw.c",
+          "legacy.c",
+          "pcf.c",
+          "charset.c",
+          "winfont.c",
+          "colr.c",
+          "colr_paint.c",
+          "colr_blend.c",
+          "svg.c",
+          "svg_parse.c",
+          "svg_color.c",
+          "svg_geometry.c",
+          "svg_bounds.c",
+          "svg_paint.c",
+          "svg_dash.c",
+          "svg_stroke.c",
+          "svg_render.c",
+          "svg_image.c",
+          "svg_surface.c",
+          "svg_mask.c",
+          "svg_vector.c",
+          "svg_arcs.c",
+          "svg_region.c",
+          "svg_tiles.c",
+          "svg_tiles_parse.c",
+          "svg_math.c",
+          "svg_css_linear.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/include"
+        ],
+        "deps": [
+          "cleartty_render",
+          "salts_core"
+        ]
+      },
+      "private": {
+        "deps": [
+          "salts_cstl",
+          "salts_cmeta",
+          "iconv",
+          "bzip2",
+          "expat",
+          "cleartty_warnings"
+        ]
+      },
+      "variants": [
+        {
+          "when": {"config": ["release", "vt-fuzz"]},
+          "private": {"deps": ["freetype", "harfbuzz", "png", "zlib"]}
+        },
+        {
+          "when": {"config": "gcanvas"},
+          "private": {"deps": ["gcanvas_harfbuzz", "gcanvas_font_codecs"]}
+        }
+      ],
+      "install": {
+        "headers": [
+          {
+            "from": "$root/include",
+            "to": "include"
+          }
+        ]
+      }
+    },
+    "gcanvas_harfbuzz": {
+      "when": {"config": "gcanvas"},
+      "provider": {"root": "$vcpkg"},
+      "public": {
+        "requiredIncludeDirs": ["include/harfbuzz"],
+        "libDirs": ["lib"],
+        "libs": ["harfbuzz"]
+      },
+      "private": {"deps": ["gcanvas_font_codecs"]},
+      "variants": [
+        {
+          "when": {"os": "windows"},
+          "runtimeBins": ["bin/libharfbuzz-0.dll"]
+        }
+      ]
+    }
+  }
+}

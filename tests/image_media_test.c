@@ -233,7 +233,7 @@ suite("Kitty Win32 local image media") {
     }
 #ifdef CLEARTTY_ICAT_PATH
     for (unsigned reserve = 0u; reserve < 2u; ++reserve) {
-    it("runs the shipped sender on a Unicode PNG path through actual ConPTY reserve=%u", reserve) {
+    it("runs the shipped OSC sender on a Unicode PNG path through system ConPTY reserve=%u", reserve) {
         check_true(media_write(wide, test_raster_png, sizeof(test_raster_png)));
         fixture = tstr_format("\"{}\" {} --columns 2 --rows 2 \"{}\"", CLEARTTY_ICAT_PATH,
             reserve != 0u ? "" : "--no-reserve", path); check_not_null(fixture);
@@ -339,7 +339,7 @@ suite("Kitty Win32 local image media") {
         check_equal(media_feed(&terminal, "a=q,i=1,t=s,f=100", mapping_name), GTY_INVALID_DATA);
         check_equal(media_feed(&terminal, "a=q,i=1,t=s,f=24,s=1,v=1,S=18874369", mapping_name), GTY_CAPACITY_EXCEEDED);
     }
-    it("roundtrips local files, safe deletion and a shared-memory animation frame through real ConPTY") {
+    it("receives local media, safe deletion and a shared-memory frame over OSC on system ConPTY") {
         char encoded_file[4097], encoded_mapping[513], command[8192];
         check_equal(tn_base64_encode_buf_ex((const uint8_t *)path, strlen(path), encoded_file, sizeof(encoded_file)), TN_BASE64_OK);
         check_equal(tn_base64_encode_buf_ex((const uint8_t *)mapping_name, strlen(mapping_name), encoded_mapping, sizeof(encoded_mapping)), TN_BASE64_OK);

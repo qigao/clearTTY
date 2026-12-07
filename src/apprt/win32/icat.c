@@ -1,4 +1,5 @@
 #include "../../common/image_sender.h"
+#include "../../common/kitty_osc.h"
 #include "text_scratch_win32.h"
 #include <core/fmt.h>
 #include "../../platform/win32/file_win32.h"
@@ -74,12 +75,16 @@ int wmain(int argc, wchar_t **argv) {
     stl_allocator allocator=gty_heap_allocator();
     gty_win32_file contents = {0};
     icat_output output = {.handle = GetStdHandle(STD_OUTPUT_HANDLE)};
+    DWORD console_mode = 0u;
+    bool restore_mode = false;
+    gty_image_carrier carrier = GTY_IMAGE_APC;
     if (argc == 2 && wcscmp(argv[1], L"--help") == 0) {
         status = icat_write(output.handle, vstr_from_cstr(
             "Usage: cleartty-icat [--columns N] [--rows N] [--no-reserve] IMAGE\r\n"
             "Display a PNG/JPEG using Kitty graphics. Cell extents must be1..4096.\r\n"
             "Without extents, natural image size is used; the viewport clips excess.\r\n"
-            "--no-reserve emits only the graphics stream, also suitable for redirection.\r\n"));
+            "--no-reserve emits only the graphics stream, also suitable for redirection.\r\n"
+            "ClearTTY sessions use OSC transport. Redirected output uses standard Kitty APC.\r\n"));
         goto done;
     }
     for (int i = 1; i < argc; ++i) {
@@ -99,10 +104,30 @@ int wmain(int argc, wchar_t **argv) {
     phase = "image file read";
     status=gty_win32_read_file(allocator,path.bytes.data,GTY_IMAGE_MAX_SOURCE_BYTES,&contents);
     if (status != GTY_OK) goto done;
-    if (!no_reserve) {
-        phase = "console geometry (use --no-reserve for a raw stream)";
-        CONSOLE_SCREEN_BUFFER_INFO info;
+    wchar_t transport[2];
+    if (GetEnvironmentVariableW(GTY_KITTY_OSC_ENV,transport,2u) == 1u && transport[0] == L'1' &&
+        GetConsoleMode(output.handle,&console_mode)) {
+        carrier = GTY_IMAGE_OSC;
+        if ((console_mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0u) {
+            phase = "console output mode";
+            if (!SetConsoleMode(output.handle,console_mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) {
+                status = GTY_IO_ERROR; goto done;
+            }
+            restore_mode = true;
+        }
+    }
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (!no_reserve || carrier == GTY_IMAGE_OSC) {
+        phase = "console geometry";
         if (!GetConsoleScreenBufferInfo(output.handle, &info)) { status = GTY_IO_ERROR; goto done; }
+    }
+    if (carrier == GTY_IMAGE_OSC) {
+        /* Commit the current cursor to flush ConPTY's initial clear before
+         * the first OSC packet. The cursor and cells keep their values. */
+        phase = "console cursor synchronization";
+        if (!SetConsoleCursorPosition(output.handle,info.dwCursorPosition)) { status = GTY_IO_ERROR; goto done; }
+    }
+    if (!no_reserve) {
         int height = info.srWindow.Bottom-info.srWindow.Top+1;
         if (height < 3) { status = GTY_CAPACITY_EXCEEDED; goto done; }
         output.reserve = (uint32_t)(height-2);
@@ -113,9 +138,13 @@ int wmain(int argc, wchar_t **argv) {
         output.up=vstr_from_buf(up_buffer,(size_t)up_length); down=vstr_from_buf(down_buffer,(size_t)down_length);
     }
     phase = "Kitty image transmission";
-    status = gty_image_send_kitty(allocator, contents.bytes, columns, rows, icat_image_write, &output);
+    status = gty_image_send_kitty(allocator, contents.bytes, columns, rows, carrier, icat_image_write, &output);
     if (status == GTY_OK && down.len!=0u) status = icat_write(output.handle, down);
 done:
+    if (restore_mode && !SetConsoleMode(output.handle,console_mode) && status == GTY_OK) {
+        phase = "restore console output mode";
+        status = GTY_IO_ERROR;
+    }
     if (status != GTY_OK)
         SALTS_LOG_ERRORF(log, "cleartty-icat", "{}: {}. Use --help for usage.", phase, gty_status_string(status));
     gty_win32_file_destroy(&contents); gty_owned_bytes_destroy(&path);

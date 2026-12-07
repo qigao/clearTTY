@@ -3,30 +3,30 @@
 #include "../common/allocation_internal.h"
 #include "../common/checked.h"
 
-typedef struct gty_regex_entry {
+typedef struct regex_entry {
     gty_regex_target target;
     uint64_t *versions;
     size_t bytes;
     uint32_t first_row, row_count;
-} gty_regex_entry;
+} regex_entry;
 struct gty_regex_snapshot {
     stl_allocator allocator;
     gty_regex_snapshot_limits limits;
-    gty_regex_entry *entries;
+    regex_entry *entries;
     size_t entries_bytes, count, bytes, text_bytes;
     uint32_t cols;
     bool alternate;
 };
-typedef struct gty_regex_collect {
+typedef struct regex_collect {
     gty_regex_snapshot *snapshot;
     const gty_screen *screen; /* Only borrowed by this synchronous constructor. */
-} gty_regex_collect;
+} regex_collect;
 
 void gty_regex_snapshot_destroy(gty_regex_snapshot *snapshot) {
     if (snapshot == NULL) return;
     stl_allocator allocator = snapshot->allocator;
     for (size_t i = 0u; i < snapshot->count; ++i) {
-        gty_regex_entry *entry = &snapshot->entries[i];
+        regex_entry *entry = &snapshot->entries[i];
         allocator.deallocate(allocator.context,entry->versions,entry->bytes);
     }
     if (snapshot->entries != NULL)
@@ -41,7 +41,7 @@ gty_status gty_regex_snapshot_at(const gty_regex_snapshot *snapshot, size_t inde
     if (snapshot == NULL || index >= snapshot->count || out == NULL) return GTY_INVALID_ARGUMENT;
     *out = &snapshot->entries[index].target; return GTY_OK;
 }
-static gty_status gty_regex_context(const gty_screen *screen, const gty_regex_match *match,
+static gty_status regex_context(const gty_screen *screen, const gty_regex_match *match,
     uint32_t *out_first, uint32_t *out_last) {
     uint32_t first = match->captures[0].first.row, last = match->captures[0].last.row;
     uint32_t total = screen->rows+(screen->alternate_active ? 0u : screen->history_count);
@@ -60,11 +60,11 @@ static gty_status gty_regex_context(const gty_screen *screen, const gty_regex_ma
     }
     *out_first = first; *out_last = last; return GTY_OK;
 }
-static gty_status gty_regex_collect_target(void *context, const gty_regex_match *match) {
-    gty_regex_collect *collect = context; gty_regex_snapshot *snapshot = collect->snapshot;
+static gty_status regex_collect_target(void *context, const gty_regex_match *match) {
+    regex_collect *collect = context; gty_regex_snapshot *snapshot = collect->snapshot;
     const gty_screen *screen = collect->screen;
     uint32_t first, last;
-    gty_status status = gty_regex_context(screen,match,&first,&last);
+    gty_status status = regex_context(screen,match,&first,&last);
     if (status != GTY_OK) return status;
     size_t lengths[GTY_REGEX_MAX_CAPTURES+1] = {0}, text_bytes = 0u;
     for (size_t i = 0u; i <= match->capture_count; ++i) {
@@ -91,7 +91,7 @@ static gty_status gty_regex_collect_target(void *context, const gty_regex_match 
         versions[row] = gty_screen_logical_row_token(screen,first+row);
         if (versions[row] == 0u) { status = GTY_CAPACITY_EXCEEDED; break; }
     }
-    gty_regex_entry entry = {.target={.match=*match},.versions=versions,.bytes=allocated,.first_row=first,.row_count=rows};
+    regex_entry entry = {.target={.match=*match},.versions=versions,.bytes=allocated,.first_row=first,.row_count=rows};
     char *text = (char *)storage+version_bytes;
     for (size_t i = 0u; status == GTY_OK && i <= match->capture_count; ++i) {
         const gty_regex_capture *capture = &match->captures[i];
@@ -115,7 +115,7 @@ gty_status gty_screen_regex_snapshot(stl_allocator allocator, const gty_screen *
         limits.text_bytes > GTY_REGEX_SNAPSHOT_MAX_TEXT || limits.storage_bytes == 0u ||
         limits.storage_bytes > GTY_REGEX_SNAPSHOT_MAX_STORAGE) return GTY_INVALID_ARGUMENT;
     size_t entries_bytes, bytes;
-    if (!gty_size_mul(limits.matches,sizeof(gty_regex_entry),&entries_bytes) ||
+    if (!gty_size_mul(limits.matches,sizeof(regex_entry),&entries_bytes) ||
         !gty_size_add(sizeof(gty_regex_snapshot),entries_bytes,&bytes) || bytes > limits.storage_bytes)
         return GTY_CAPACITY_EXCEEDED;
     void *storage = NULL; size_t allocated = 0u;
@@ -126,13 +126,13 @@ gty_status gty_screen_regex_snapshot(stl_allocator allocator, const gty_screen *
         .cols=screen->cols,.alternate=screen->alternate_active};
     if (entries_bytes != 0u) {
         storage = NULL;
-        status = gty_array_allocate(allocator,limits.matches,sizeof(gty_regex_entry),&storage,&snapshot->entries_bytes);
+        status = gty_array_allocate(allocator,limits.matches,sizeof(regex_entry),&storage,&snapshot->entries_bytes);
         if (status == GTY_OK) snapshot->entries = storage;
     }
     if (status == GTY_OK) {
-        gty_regex_collect collect = {snapshot,screen}; gty_regex_scan scan;
+        regex_collect collect = {snapshot,screen}; gty_regex_scan scan;
         status = gty_screen_regex_matches(screen,pattern,length,first_row,last_row,limits.matches,limits.work,
-            gty_regex_collect_target,&collect,&scan);
+            regex_collect_target,&collect,&scan);
     }
     if (status != GTY_OK) { gty_regex_snapshot_destroy(snapshot); return status; }
     *out = snapshot; return GTY_OK;
@@ -149,7 +149,7 @@ gty_status gty_screen_regex_snapshot_current(const gty_screen *screen,
             screen->history_row_states == NULL))) return GTY_INVALID_STATE;
     gty_regex_target_state result = {0};
     if (screen->alternate_active != snapshot->alternate || screen->cols != snapshot->cols) { *out = result; return GTY_OK; }
-    const gty_regex_entry *entry = &snapshot->entries[index];
+    const regex_entry *entry = &snapshot->entries[index];
     uint32_t total = screen->rows+(screen->alternate_active ? 0u : screen->history_count), row;
     for (row = 0u; row < total; ++row)
         if (gty_screen_logical_row_token(screen,row) == entry->versions[0]) break;

@@ -12,8 +12,7 @@ suite("real ConPTY synchronized output") {
     static gty_termio *io;
     static gty_render_state state;
     before_each() {
-        check_equal(gty_termio_create_with_metrics(gty_heap_allocator(),40u,8u,
-            vstr_from_cstr("\"" CLEARTTY_PTY_CHILD_PATH "\" --synchronized-output"),4u,8u,16u,&io),GTY_OK);
+        check_equal(sync_output_launch(&io),GTY_OK);
         check_equal(gty_render_state_init(gty_heap_allocator(),&state,8u,40u),GTY_OK);
         check_equal(sync_output_wait_title(io,"sync-initial"),GTY_OK);
         size_t copied; check_equal(gty_termio_sync_render_state(io,&state,&copied),GTY_OK);
@@ -137,9 +136,10 @@ suite("real ConPTY synchronized output") {
         check_equal(gty_termio_set_cell_metrics(io,9u,16u),GTY_OK);
         check_equal(gty_termio_sync_render_state(io,&state,&copied),GTY_OK);
         check_equal(state.cells[0].codepoint,(uint32_t)'N');
-        check_equal(gty_termio_enqueue_input(io,(const uint8_t *)"q",1u),GTY_OK);
-        check_equal(sync_output_wait_title(io,"sync-query-ok"),GTY_OK);
         check_equal(gty_termio_enqueue_input(io,(const uint8_t *)"z",1u),GTY_OK);
+        uint32_t exit_code;
+        check_equal(gty_pty_wait(io->pty,3000u,&exit_code),GTY_OK);
+        check_equal(exit_code,0u);
     }
 }
 #endif

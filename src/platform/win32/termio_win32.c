@@ -4,6 +4,7 @@
 #include <cleartty/termio.h>
 #include <cleartty/hyperlink.h>
 #include "../link_current_internal.h"
+#include "../termio_selection_internal.h"
 #include "../../term/navigation_owner_internal.h"
 #include "../../term/preedit_owner_internal.h"
 #include "../../term/clipboard_owner_internal.h"
@@ -19,10 +20,10 @@
 #include <core/vstr.h>
 
 /* Private valid handles: failure is an ownership invariant violation. */
-static void gty_termio_release_handle(HANDLE handle) {
+static void termio_release_handle(HANDLE handle) {
     if (!CloseHandle(handle)) abort();
 }
-static bool gty_termio_cancel_io(HANDLE thread) {
+static bool termio_cancel_io(HANDLE thread) {
     /* No pending request is an explicit OS outcome, not cancellation failure.
      * Cancellation never replaces joining the thread before releasing storage. */
     return CancelSynchronousIo(thread) != 0 || GetLastError() == ERROR_NOT_FOUND;
@@ -85,7 +86,7 @@ static gty_status gty_termio_title(void *context, const uint8_t *bytes, size_t l
 
 /* Parser/reader is the sole reply producer. Callback runs under terminal_lock,
  * copies before returning, and never writes to the blocking pipe itself. */
-static gty_status gty_termio_reply(void *context, const uint8_t *bytes, size_t length) {
+static gty_status termio_reply(void *context, const uint8_t *bytes, size_t length) {
     gty_termio *termio = context;
     uint8_t *output;
     if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != GTY_TERMIO_RUNNING)
@@ -116,7 +117,7 @@ static gty_status gty_termio_notification_enqueue(void *context,const gty_notifi
     return SetEvent(io->damage_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
 
-static gty_status gty_termio_send(gty_termio *termio, const uint8_t *bytes,
+static gty_status termio_send(gty_termio *termio, const uint8_t *bytes,
                                   size_t length, size_t *written) {
     gty_status status;
     /* Legacy synchronous input and the worker cannot write the same pipe
@@ -127,26 +128,26 @@ static gty_status gty_termio_send(gty_termio *termio, const uint8_t *bytes,
     return status;
 }
 
-static gty_status gty_termio_send_ring(gty_termio *termio, ring_spsc_t *ring, bool *worked) {
+static gty_status termio_send_ring(gty_termio *termio, ring_spsc_t *ring, bool *worked) {
     size_t available = 0u, written = 0u;
     uint8_t *bytes = ring_spsc_read_acquire(ring, &available);
     gty_status status;
     if (bytes == NULL || available == 0u) return GTY_OK;
     *worked = true;
-    status = gty_termio_send(termio, bytes, available, &written);
+    status = termio_send(termio, bytes, available, &written);
     ring_spsc_read_release(ring, available);
     return status == GTY_OK && written != available ? GTY_IO_ERROR : status;
 }
 
-static DWORD WINAPI gty_termio_writer(void *context) {
+static DWORD WINAPI termio_writer(void *context) {
     gty_termio *termio = (gty_termio *)context;
     while (InterlockedCompareExchange(&termio->lifecycle, 0, 0) ==
            GTY_TERMIO_RUNNING) {
         bool worked = false;
         /* At most one span per channel per turn: replies get the next boundary,
          * but a continuous query stream cannot starve admitted GUI input. */
-        gty_status status = gty_termio_send_ring(termio, termio->reply_ring, &worked);
-        if (status == GTY_OK) status = gty_termio_send_ring(termio, termio->input_ring, &worked);
+        gty_status status = termio_send_ring(termio, termio->reply_ring, &worked);
+        if (status == GTY_OK) status = termio_send_ring(termio, termio->input_ring, &worked);
         if (status != GTY_OK) {
             EnterCriticalSection(&termio->terminal_lock);
             if (termio->reader_status == GTY_OK &&
@@ -162,15 +163,15 @@ static DWORD WINAPI gty_termio_writer(void *context) {
     return 0u;
 }
 
-static DWORD WINAPI gty_termio_reader(void *context) {
+static DWORD WINAPI termio_reader(void *context) {
     gty_termio *termio = (gty_termio *)context;
     uint8_t buffer[GTY_TERMIO_READ_CAPACITY];
     BOOL parse_enabled = TRUE;
 
     for (;;) {
         size_t read_count = 0u;
-        if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) !=
-            GTY_TERMIO_RUNNING) return 0u;
+        /* Older Windows versions can wait for this pipe to drain in
+         * ClosePseudoConsole. Keep reading through STOPPING. */
         gty_status status = gty_pty_read(termio->pty, buffer, sizeof(buffer),
                                          &read_count);
         if (status != GTY_OK) {
@@ -192,6 +193,12 @@ static DWORD WINAPI gty_termio_reader(void *context) {
             gty_status terminal_status;
             uint64_t generation;
             EnterCriticalSection(&termio->terminal_lock);
+            if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) !=
+                GTY_TERMIO_RUNNING) {
+                parse_enabled = FALSE;
+                LeaveCriticalSection(&termio->terminal_lock);
+                continue;
+            }
             /* A failed native resize has already published its new geometry.
              * Keep draining until the lifecycle owner retires the session, but
              * never keep mutating a terminal whose first error is latched. */
@@ -229,7 +236,7 @@ gty_status gty_termio_create(stl_allocator allocator, uint16_t cols, uint16_t ro
                                             GTY_HISTORY_DEFAULT_ROWS, out_termio);
 }
 
-static gty_status gty_termio_construct(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
+static gty_status termio_construct(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
     vstr directory, uint32_t history_rows, uint32_t cell_width, uint32_t cell_height,
     vstr transcript, gty_cursor_style cursor_style, gty_terminal_colors colors, unsigned clipboard_permissions, bool keyboard_protocol,
     gty_notification_policy notifications,
@@ -296,7 +303,7 @@ static gty_status gty_termio_construct(stl_allocator allocator, uint16_t cols, u
     const gty_pty_launch_options launch = {cols, rows, command_line, directory};
     status = gty_pty_launch(allocator, &launch, &termio->pty);
     if (status != GTY_OK) goto cleanup_event;
-    status = gty_vt_parser_set_reply(&termio->terminal.parser, termio, gty_termio_reply);
+    status = gty_vt_parser_set_reply(&termio->terminal.parser, termio, termio_reply);
     if (status != GTY_OK) goto cleanup_event;
     if (keyboard_protocol) {
         status = gty_vt_parser_enable_keyboard(&termio->terminal.parser);
@@ -310,21 +317,21 @@ static gty_status gty_termio_construct(stl_allocator allocator, uint16_t cols, u
     status = gty_vt_parser_set_image_source(&termio->terminal.parser, NULL, gty_win32_read_image_source);
     if (status != GTY_OK) goto cleanup_event;
     termio->lifecycle = GTY_TERMIO_RUNNING;
-    termio->reader_thread = CreateThread(NULL, 0u, gty_termio_reader, termio,
+    termio->reader_thread = CreateThread(NULL, 0u, termio_reader, termio,
                                          0u, NULL);
     if (termio->reader_thread == NULL) {
         status = GTY_DEPENDENCY_ERROR;
         termio->lifecycle = GTY_TERMIO_STOPPING;
         goto cleanup_event;
     }
-    termio->writer_thread = CreateThread(NULL, 0u, gty_termio_writer, termio,
+    termio->writer_thread = CreateThread(NULL, 0u, termio_writer, termio,
                                          0u, NULL);
     if (termio->writer_thread == NULL) {
         status = GTY_DEPENDENCY_ERROR;
         InterlockedExchange(&termio->lifecycle, GTY_TERMIO_STOPPING);
-        if (gty_pty_close(termio->pty) != GTY_OK || !gty_termio_cancel_io(termio->reader_thread) ||
+        if (gty_pty_close(termio->pty) != GTY_OK || !termio_cancel_io(termio->reader_thread) ||
             WaitForSingleObject(termio->reader_thread, INFINITE) != WAIT_OBJECT_0) abort();
-        gty_termio_release_handle(termio->reader_thread);
+        termio_release_handle(termio->reader_thread);
         goto cleanup_event;
     }
     *out_termio = termio;
@@ -334,8 +341,8 @@ cleanup_event:
     gty_notification_owner_discard(&termio->notices, termio->allocator);
     gty_clipboard_owner_discard(&termio->clipboard, termio->allocator);
     vec_alloc_destroy(termio->ring_controls);
-    if (termio->input_event != NULL) gty_termio_release_handle(termio->input_event);
-    if (termio->damage_event != NULL) gty_termio_release_handle(termio->damage_event);
+    if (termio->input_event != NULL) termio_release_handle(termio->input_event);
+    if (termio->damage_event != NULL) termio_release_handle(termio->damage_event);
     gty_pty_destroy(termio->pty);
 cleanup_terminal:
     gty_preedit_destroy(termio->preedit);
@@ -359,10 +366,10 @@ gty_status gty_termio_write(gty_termio *termio, const uint8_t *bytes,
     }
     if (InterlockedCompareExchange(&termio->input_mode, 1, 0) == 2)
         return GTY_INVALID_STATE;
-    return gty_termio_send(termio, bytes, length, out_written);
+    return termio_send(termio, bytes, length, out_written);
 }
 
-static gty_status gty_termio_enqueue(gty_termio *termio, const uint8_t *bytes,
+static gty_status termio_enqueue(gty_termio *termio, const uint8_t *bytes,
                                      size_t length, bool paste) {
     static const char prefix[] = "\x1b[200~", suffix[] = "\x1b[201~";
     uint8_t *output;
@@ -404,11 +411,11 @@ cleanup:
 }
 
 gty_status gty_termio_enqueue_input(gty_termio *termio, const uint8_t *bytes, size_t length) {
-    return gty_termio_enqueue(termio, bytes, length, false);
+    return termio_enqueue(termio, bytes, length, false);
 }
 
 gty_status gty_termio_enqueue_paste(gty_termio *termio, const uint8_t *bytes, size_t length) {
-    return gty_termio_enqueue(termio, bytes, length, true);
+    return termio_enqueue(termio, bytes, length, true);
 }
 
 gty_status gty_termio_service_clipboard(gty_termio *io, const gty_clipboard_port *port) {
@@ -592,19 +599,19 @@ gty_status gty_termio_dimensions(gty_termio *termio, uint32_t *out_rows,
 
 gty_status gty_termio_create_with_history(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
     uint32_t history_rows, gty_termio **out_termio) {
-    return gty_termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, 0u, 0u, (vstr){0}, GTY_CURSOR_DEFAULT_STYLE, gty_terminal_colors_defaults(), 0u, false, (gty_notification_policy){0}, out_termio);
+    return termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, 0u, 0u, (vstr){0}, GTY_CURSOR_DEFAULT_STYLE, gty_terminal_colors_defaults(), 0u, false, (gty_notification_policy){0}, out_termio);
 }
 gty_status gty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
     uint32_t history_rows, uint32_t width, uint32_t height, gty_termio **out_termio) {
     if (width == 0u || height == 0u || width > 4096u || height > 4096u) return GTY_INVALID_ARGUMENT;
-    return gty_termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, width, height, (vstr){0}, GTY_CURSOR_DEFAULT_STYLE, gty_terminal_colors_defaults(), 0u, false, (gty_notification_policy){0}, out_termio);
+    return termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, width, height, (vstr){0}, GTY_CURSOR_DEFAULT_STYLE, gty_terminal_colors_defaults(), 0u, false, (gty_notification_policy){0}, out_termio);
 }
 
 gty_status gty_termio_launch(stl_allocator allocator, const gty_session_options *options, gty_termio **out_termio) {
     gty_status status = gty_session_options_validate(options);
     if (status != GTY_OK) return status;
     if (options->launch_kind != GTY_SESSION_LAUNCH_WIN32) return GTY_INVALID_ARGUMENT;
-    return gty_termio_construct(allocator, options->cols, options->rows, options->command_line, options->directory,
+    return termio_construct(allocator, options->cols, options->rows, options->command_line, options->directory,
         options->history_rows, options->cell_width, options->cell_height, options->transcript, options->cursor_style, options->colors, options->clipboard_permissions, options->keyboard_protocol, options->notifications, out_termio);
 }
 gty_status gty_termio_set_cell_metrics(gty_termio *termio, uint32_t width, uint32_t height) {
@@ -728,7 +735,7 @@ gty_status gty_termio_scroll_view(gty_termio *termio, int64_t rows) {
     return !changed || SetEvent(termio->damage_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
 
-static gty_status gty_termio_find_mode(gty_termio *termio, vstr query, bool regex,
+static gty_status termio_find_mode(gty_termio *termio, vstr query, bool regex,
     bool backwards, bool restart, gty_search_match *out_match) {
     if (termio == NULL || out_match == NULL) return GTY_INVALID_ARGUMENT;
     uint32_t scalars[GTY_SEARCH_MAX_CODEPOINTS];
@@ -749,12 +756,12 @@ static gty_status gty_termio_find_mode(gty_termio *termio, vstr query, bool rege
 
 gty_status gty_termio_find(gty_termio *termio, vstr query, bool backwards, bool restart,
     gty_search_match *out_match) {
-    return gty_termio_find_mode(termio, query, false, backwards, restart, out_match);
+    return termio_find_mode(termio, query, false, backwards, restart, out_match);
 }
 
 gty_status gty_termio_find_regex(gty_termio *termio, vstr pattern, bool backwards, bool restart,
     gty_search_match *out_match) {
-    return gty_termio_find_mode(termio, pattern, true, backwards, restart, out_match);
+    return termio_find_mode(termio, pattern, true, backwards, restart, out_match);
 }
 
 gty_status gty_termio_shell_action(gty_termio *termio, bool output, bool backwards, bool *out_changed) {
@@ -834,14 +841,24 @@ gty_status gty_termio_copy_transcript(stl_allocator allocator,gty_termio *termio
     return status;
 }
 
-gty_status gty_termio_copy_for_clipboard(gty_termio *termio, char *destination,
-                                        size_t capacity, size_t *out_length) {
+static gty_status termio_copy_selection_mode(gty_termio *termio, bool selection_only,
+    char *destination, size_t capacity, size_t *out_length) {
     if (termio == NULL) return GTY_INVALID_ARGUMENT;
     EnterCriticalSection(&termio->terminal_lock);
     const gty_status status = gty_selection_owner_copy(&termio->selected, &termio->terminal.screen,
-        destination, capacity, out_length);
+        selection_only, destination, capacity, out_length);
     LeaveCriticalSection(&termio->terminal_lock);
     return status;
+}
+
+gty_status gty_termio_copy_for_clipboard(gty_termio *termio, char *destination,
+    size_t capacity, size_t *out_length) {
+    return termio_copy_selection_mode(termio, false, destination, capacity, out_length);
+}
+
+gty_status gty_termio_copy_selection(gty_termio *termio, char *destination,
+    size_t capacity, size_t *out_length) {
+    return termio_copy_selection_mode(termio, true, destination, capacity, out_length);
 }
 
 gty_status gty_termio_selection_get(gty_termio *termio, gty_selection *out_selection) {
@@ -886,7 +903,7 @@ gty_status gty_termio_selection_begin_unit(gty_termio *termio, uint32_t row, uin
     return !repaint || SetEvent(termio->damage_event) ? GTY_OK : GTY_DEPENDENCY_ERROR;
 }
 
-static gty_status gty_termio_selection_extend(gty_termio *termio, int64_t scroll_rows,
+static gty_status termio_selection_extend(gty_termio *termio, int64_t scroll_rows,
     uint32_t row, uint32_t col, bool finish, bool strict, bool *out_dragging) {
     if (termio == NULL) return GTY_INVALID_ARGUMENT;
     if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != GTY_TERMIO_RUNNING)
@@ -904,13 +921,13 @@ static gty_status gty_termio_selection_extend(gty_termio *termio, int64_t scroll
 
 gty_status gty_termio_selection_update(gty_termio *termio, uint32_t row, uint32_t col, bool finish) {
     bool dragging;
-    return gty_termio_selection_extend(termio, 0, row, col, finish, true, &dragging);
+    return termio_selection_extend(termio, 0, row, col, finish, true, &dragging);
 }
 
 gty_status gty_termio_selection_drag(gty_termio *termio, int64_t scroll_rows,
     uint32_t row, uint32_t col, bool finish, bool *out_dragging) {
     if (out_dragging == NULL) return GTY_INVALID_ARGUMENT;
-    return gty_termio_selection_extend(termio, scroll_rows, row, col, finish, false, out_dragging);
+    return termio_selection_extend(termio, scroll_rows, row, col, finish, false, out_dragging);
 }
 
 gty_status gty_termio_cursor(gty_termio *termio, uint32_t *out_row, uint32_t *out_col) {
@@ -977,16 +994,16 @@ gty_status gty_termio_stop(gty_termio *termio) {
     if (held && !SetEvent(termio->damage_event)) return GTY_DEPENDENCY_ERROR;
     status = gty_pty_close(termio->pty);
     if (status != GTY_OK) return status;
-    if (!SetEvent(termio->input_event) || !gty_termio_cancel_io(termio->writer_thread) ||
-        !gty_termio_cancel_io(termio->reader_thread)) return GTY_DEPENDENCY_ERROR;
+    if (!SetEvent(termio->input_event) || !termio_cancel_io(termio->writer_thread) ||
+        !termio_cancel_io(termio->reader_thread)) return GTY_DEPENDENCY_ERROR;
     wait_result = WaitForSingleObject(termio->writer_thread, INFINITE);
     if (wait_result != WAIT_OBJECT_0) return GTY_DEPENDENCY_ERROR;
     status = gty_pty_close_input(termio->pty);
     if (status != GTY_OK) return status;
     wait_result = WaitForSingleObject(termio->reader_thread, INFINITE);
     if (wait_result != WAIT_OBJECT_0) return GTY_DEPENDENCY_ERROR;
-    gty_termio_release_handle(termio->reader_thread);
-    gty_termio_release_handle(termio->writer_thread);
+    termio_release_handle(termio->reader_thread);
+    termio_release_handle(termio->writer_thread);
     termio->reader_thread = termio->writer_thread = NULL;
     InterlockedExchange(&termio->lifecycle, GTY_TERMIO_STOPPED);
     return GTY_OK;
@@ -1001,8 +1018,8 @@ void gty_termio_destroy(gty_termio *termio) {
     gty_pty_destroy(termio->pty);
     gty_terminal_destroy(&termio->terminal);
     gty_preedit_destroy(termio->preedit);
-    gty_termio_release_handle(termio->damage_event);
-    gty_termio_release_handle(termio->input_event);
+    termio_release_handle(termio->damage_event);
+    termio_release_handle(termio->input_event);
     vec_alloc_destroy(termio->ring_controls);
     DeleteCriticalSection(&termio->write_lock);
     DeleteCriticalSection(&termio->terminal_lock);

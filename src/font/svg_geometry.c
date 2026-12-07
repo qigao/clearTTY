@@ -5,25 +5,25 @@
 #include <float.h>
 #include <string.h>
 
-static bool gty_svg_space(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+static bool svg_space(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 gty_status gty_svg_determinant(gty_svg_matrix m,double *out) {
     double cross = m.xy*m.yx,det = fma(m.xx,m.yy,-cross)+fma(-m.xy,m.yx,cross);
     if (!isfinite(det) || (det == 0. && ((m.xx != 0. && m.yy != 0. && fabs(m.xx*m.yy) < DBL_MIN) ||
         (m.xy != 0. && m.yx != 0. && fabs(cross) < DBL_MIN)))) return GTY_CAPACITY_EXCEEDED;
     *out = det; return GTY_OK;
 }
-static void gty_svg_skip(gty_svg_numbers *n) { while (n->rest.len != 0u && gty_svg_space(*n->rest.data)) { ++n->rest.data; --n->rest.len; } }
-static bool gty_svg_separator(gty_svg_numbers *n) {
-    gty_svg_skip(n);
+static void svg_skip(gty_svg_numbers *n) { while (n->rest.len != 0u && svg_space(*n->rest.data)) { ++n->rest.data; --n->rest.len; } }
+static bool svg_separator(gty_svg_numbers *n) {
+    svg_skip(n);
     if (n->rest.len != 0u && *n->rest.data == ',') {
         if (!n->comma) return false;
-        ++n->rest.data; --n->rest.len; gty_svg_skip(n);
+        ++n->rest.data; --n->rest.len; svg_skip(n);
     }
     return n->rest.len != 0u;
 }
-bool gty_svg_numbers_end(gty_svg_numbers *n) { gty_svg_skip(n); return n->rest.len == 0u; }
+bool gty_svg_numbers_end(gty_svg_numbers *n) { svg_skip(n); return n->rest.len == 0u; }
 bool gty_svg_number(gty_svg_numbers *n,double *out) {
-    if (!gty_svg_separator(n)) return false;
+    if (!svg_separator(n)) return false;
     const char *p = n->rest.data,*start = p,*end = p+n->rest.len;
     bool negative = false,any = false,fraction = false;
     if (*p == '+' || *p == '-') { negative = *p == '-'; ++p; }
@@ -65,17 +65,17 @@ gty_status gty_svg_transform(vstr text,gty_svg_matrix *out) {
     const double pi = 3.14159265358979323846; gty_svg_matrix result = gty_svg_identity();
     gty_svg_numbers input = {text,false,GTY_OK}; bool first = true;
     while (!gty_svg_numbers_end(&input)) {
-        if (!first && input.rest.data[0] == ',') { ++input.rest.data; --input.rest.len; gty_svg_skip(&input); }
+        if (!first && input.rest.data[0] == ',') { ++input.rest.data; --input.rest.len; svg_skip(&input); }
         const char *name = input.rest.data; size_t length = 0u;
         while (length < input.rest.len && ((name[length] >= 'a' && name[length] <= 'z') || (name[length] >= 'A' && name[length] <= 'Z'))) ++length;
         if (length == 0u) return GTY_INVALID_DATA;
-        input.rest.data += length; input.rest.len -= length; gty_svg_skip(&input);
+        input.rest.data += length; input.rest.len -= length; svg_skip(&input);
         if (input.rest.len == 0u || *input.rest.data != '(') return GTY_INVALID_DATA;
         ++input.rest.data; --input.rest.len; input.comma = false;
-        double v[6]; unsigned count = 0u; gty_svg_skip(&input);
+        double v[6]; unsigned count = 0u; svg_skip(&input);
         while (input.rest.len != 0u && *input.rest.data != ')') {
             if (count == 6u || !gty_svg_number(&input,&v[count++])) return input.status == GTY_OK ? GTY_INVALID_DATA : input.status;
-            gty_svg_skip(&input);
+            svg_skip(&input);
         }
         if (input.rest.len == 0u) return GTY_INVALID_DATA;
         ++input.rest.data; --input.rest.len; gty_svg_matrix m = gty_svg_identity(); vstr function = vstr_from_buf(name,length);
@@ -95,51 +95,51 @@ gty_status gty_svg_transform(vstr text,gty_svg_matrix *out) {
     *out = result; return GTY_OK;
 }
 
-typedef struct gty_svg_builder {
+typedef struct svg_builder {
     gty_svg_node *node; gty_status *status;
     gty_svg_point *points; unsigned short *contours; bool *closed;
     unsigned *point_count,*contour_count,point_limit,contour_limit;
     double x,y,sx,sy,cx,cy,qx,qy; char previous; bool active;
-} gty_svg_builder;
-static gty_svg_builder document_builder(gty_svg_font *o,gty_svg_node *n) {
-    gty_svg_builder b = {0}; b.node = n; b.status = &o->status;
+} svg_builder;
+static svg_builder document_builder(gty_svg_font *o,gty_svg_node *n) {
+    svg_builder b = {0}; b.node = n; b.status = &o->status;
     b.points = o->points; b.contours = o->contours; b.closed = o->closed;
     b.point_count = &o->point_count; b.contour_count = &o->contour_count;
     b.point_limit = GTY_SVG_POINTS; b.contour_limit = GTY_SVG_CONTOURS; return b;
 }
-static bool gty_svg_point_add(gty_svg_builder *b,double x,double y,char tag) {
+static bool svg_point_add(svg_builder *b,double x,double y,char tag) {
     if (!isfinite(x) || !isfinite(y) || fabs(x) > 1e7 || fabs(y) > 1e7 || (*b->point_count) == b->point_limit) {
         (*b->status) = GTY_CAPACITY_EXCEEDED; return false;
     }
     b->points[(*b->point_count)++] = (gty_svg_point){x,y,tag,tag == FT_CURVE_TAG_ON,false}; ++b->node->points; return true;
 }
-static bool gty_svg_end_contour(gty_svg_builder *b,bool closed) {
+static bool svg_end_contour(svg_builder *b,bool closed) {
     if (!b->active) return true;
     if ((*b->contour_count) == b->contour_limit) { (*b->status) = GTY_CAPACITY_EXCEEDED; return false; }
     b->closed[(*b->contour_count)] = closed;
     b->contours[(*b->contour_count)++] = (unsigned short)(b->node->points-1u); ++b->node->contours; b->active = false; return true;
 }
-static bool gty_svg_move(gty_svg_builder *b,double x,double y) {
-    if (!gty_svg_end_contour(b,false) || !gty_svg_point_add(b,x,y,FT_CURVE_TAG_ON)) return false;
+static bool svg_move(svg_builder *b,double x,double y) {
+    if (!svg_end_contour(b,false) || !svg_point_add(b,x,y,FT_CURVE_TAG_ON)) return false;
     b->active = true; b->x = b->sx = x; b->y = b->sy = y; return true;
 }
-static bool gty_svg_begin(gty_svg_builder *b) { return b->active || gty_svg_move(b,b->x,b->y); }
-static bool gty_svg_line(gty_svg_builder *b,double x,double y) {
-    if (!gty_svg_begin(b) || !gty_svg_point_add(b,x,y,FT_CURVE_TAG_ON)) return false;
+static bool svg_begin(svg_builder *b) { return b->active || svg_move(b,b->x,b->y); }
+static bool svg_line(svg_builder *b,double x,double y) {
+    if (!svg_begin(b) || !svg_point_add(b,x,y,FT_CURVE_TAG_ON)) return false;
     b->x = x; b->y = y; return true;
 }
-static bool gty_svg_cubic(gty_svg_builder *b,double x1,double y1,double x2,double y2,double x,double y) {
-    if (!gty_svg_begin(b) || !gty_svg_point_add(b,x1,y1,FT_CURVE_TAG_CUBIC) || !gty_svg_point_add(b,x2,y2,FT_CURVE_TAG_CUBIC) || !gty_svg_point_add(b,x,y,FT_CURVE_TAG_ON)) return false;
+static bool svg_cubic(svg_builder *b,double x1,double y1,double x2,double y2,double x,double y) {
+    if (!svg_begin(b) || !svg_point_add(b,x1,y1,FT_CURVE_TAG_CUBIC) || !svg_point_add(b,x2,y2,FT_CURVE_TAG_CUBIC) || !svg_point_add(b,x,y,FT_CURVE_TAG_ON)) return false;
     b->cx = x2; b->cy = y2; b->x = x; b->y = y; return true;
 }
-static bool gty_svg_quad(gty_svg_builder *b,double x1,double y1,double x,double y) {
-    if (!gty_svg_begin(b) || !gty_svg_point_add(b,x1,y1,FT_CURVE_TAG_CONIC) || !gty_svg_point_add(b,x,y,FT_CURVE_TAG_ON)) return false;
+static bool svg_quad(svg_builder *b,double x1,double y1,double x,double y) {
+    if (!svg_begin(b) || !svg_point_add(b,x1,y1,FT_CURVE_TAG_CONIC) || !svg_point_add(b,x,y,FT_CURVE_TAG_ON)) return false;
     b->qx = x1; b->qy = y1; b->x = x; b->y = y; return true;
 }
-static bool gty_svg_arc(gty_svg_builder *b,double rx,double ry,double degrees,bool large,bool sweep,double x,double y) {
+static bool svg_arc(svg_builder *b,double rx,double ry,double degrees,bool large,bool sweep,double x,double y) {
     const double pi = 3.14159265358979323846;
     if (b->x == x && b->y == y) return true;
-    rx = fabs(rx); ry = fabs(ry); if (rx == 0. || ry == 0.) return gty_svg_line(b,x,y);
+    rx = fabs(rx); ry = fabs(ry); if (rx == 0. || ry == 0.) return svg_line(b,x,y);
     double phi = fmod(degrees,360.)*pi/180.,c = cos(phi),s = sin(phi),dx = (b->x-x)/2.,dy = (b->y-y)/2.;
     double xp = c*dx+s*dy,yp = -s*dx+c*dy,u = xp/rx,v = yp/ry,lambda = u*u+v*v,factor;
     if (!isfinite(lambda) || lambda <= 0.) { (*b->status) = GTY_CAPACITY_EXCEEDED; return false; }
@@ -161,7 +161,7 @@ static bool gty_svg_arc(gty_svg_builder *b,double rx,double ry,double degrees,bo
         double px = b->x,py = b->y;
         double qx = i+1u == segments ? x : cx+rx*c*cz-ry*s*sz,qy = i+1u == segments ? y : cy+rx*s*cz+ry*c*sz;
         unsigned first_point = (*b->point_count); double start_x = b->x,start_y = b->y;
-        if (!gty_svg_cubic(b,px+k*(-rx*c*sa-ry*s*ca),py+k*(-rx*s*sa+ry*c*ca),
+        if (!svg_cubic(b,px+k*(-rx*c*sa-ry*s*ca),py+k*(-rx*s*sa+ry*c*ca),
             qx-k*(-rx*c*sz-ry*s*cz),qy-k*(-rx*s*sz+ry*c*cz),qx,qy)) return false;
         bool nonzero = false;
         for (unsigned j = first_point; j < (*b->point_count); ++j) nonzero |= b->points[j].x != start_x || b->points[j].y != start_y;
@@ -170,8 +170,8 @@ static bool gty_svg_arc(gty_svg_builder *b,double rx,double ry,double degrees,bo
     }
     return true;
 }
-static bool gty_svg_flag(gty_svg_numbers *n,bool *out) {
-    if (!gty_svg_separator(n) || (*n->rest.data != '0' && *n->rest.data != '1')) return false;
+static bool svg_flag(gty_svg_numbers *n,bool *out) {
+    if (!svg_separator(n) || (*n->rest.data != '0' && *n->rest.data != '1')) return false;
     *out = *n->rest.data == '1'; ++n->rest.data; --n->rest.len; n->comma = true; return true;
 }
 static void classify_fill(gty_svg_node *n,const gty_svg_point *p,const unsigned short *contours) {
@@ -188,7 +188,7 @@ static void classify_fill(gty_svg_node *n,const gty_svg_point *p,const unsigned 
     }
 }
 gty_status gty_svg_path(gty_svg_font *owner,gty_svg_node *node,vstr data) {
-    gty_svg_builder b = document_builder(owner,node);
+    svg_builder b = document_builder(owner,node);
     gty_svg_numbers n = {data,false,GTY_OK}; char command = 0; bool first = true;
     while (!gty_svg_numbers_end(&n)) {
         char next = n.rest.data[0]; bool letter = (next >= 'A' && next <= 'Z') || (next >= 'a' && next <= 'z');
@@ -199,45 +199,45 @@ gty_status gty_svg_path(gty_svg_font *owner,gty_svg_node *node,vstr data) {
         first = false;
         double v[6],x = relative ? b.x : 0.,y = relative ? b.y : 0.;
         if (op == 'Z') {
-            if (!letter || !gty_svg_end_contour(&b,true)) goto invalid;
+            if (!letter || !svg_end_contour(&b,true)) goto invalid;
             b.x = b.sx; b.y = b.sy; b.previous = op; command = 0; continue;
         }
         unsigned count = op == 'H' || op == 'V' ? 1u : op == 'M' || op == 'L' || op == 'T' ? 2u : op == 'S' || op == 'Q' ? 4u : op == 'C' ? 6u : op == 'A' ? 3u : 0u;
         if (count == 0u) goto invalid;
         for (unsigned i = 0u; i < count; ++i) if (!gty_svg_number(&n,&v[i])) goto invalid;
         bool ok = false;
-        if (op == 'M') { ok = gty_svg_move(&b,v[0]+x,v[1]+y); command = relative ? 'l' : 'L'; }
-        else if (op == 'L') ok = gty_svg_line(&b,v[0]+x,v[1]+y);
-        else if (op == 'H') ok = gty_svg_line(&b,v[0]+x,b.y);
-        else if (op == 'V') ok = gty_svg_line(&b,b.x,v[0]+y);
-        else if (op == 'C') ok = gty_svg_cubic(&b,v[0]+x,v[1]+y,v[2]+x,v[3]+y,v[4]+x,v[5]+y);
-        else if (op == 'S') ok = gty_svg_cubic(&b,b.previous == 'C' || b.previous == 'S' ? 2.*b.x-b.cx : b.x,
+        if (op == 'M') { ok = svg_move(&b,v[0]+x,v[1]+y); command = relative ? 'l' : 'L'; }
+        else if (op == 'L') ok = svg_line(&b,v[0]+x,v[1]+y);
+        else if (op == 'H') ok = svg_line(&b,v[0]+x,b.y);
+        else if (op == 'V') ok = svg_line(&b,b.x,v[0]+y);
+        else if (op == 'C') ok = svg_cubic(&b,v[0]+x,v[1]+y,v[2]+x,v[3]+y,v[4]+x,v[5]+y);
+        else if (op == 'S') ok = svg_cubic(&b,b.previous == 'C' || b.previous == 'S' ? 2.*b.x-b.cx : b.x,
             b.previous == 'C' || b.previous == 'S' ? 2.*b.y-b.cy : b.y,v[0]+x,v[1]+y,v[2]+x,v[3]+y);
-        else if (op == 'Q') ok = gty_svg_quad(&b,v[0]+x,v[1]+y,v[2]+x,v[3]+y);
-        else if (op == 'T') ok = gty_svg_quad(&b,b.previous == 'Q' || b.previous == 'T' ? 2.*b.x-b.qx : b.x,
+        else if (op == 'Q') ok = svg_quad(&b,v[0]+x,v[1]+y,v[2]+x,v[3]+y);
+        else if (op == 'T') ok = svg_quad(&b,b.previous == 'Q' || b.previous == 'T' ? 2.*b.x-b.qx : b.x,
             b.previous == 'Q' || b.previous == 'T' ? 2.*b.y-b.qy : b.y,v[0]+x,v[1]+y);
         else {
             bool large,sweep; double end_x,end_y;
-            if (!gty_svg_flag(&n,&large) || !gty_svg_flag(&n,&sweep) || !gty_svg_number(&n,&end_x) || !gty_svg_number(&n,&end_y)) goto invalid;
-            ok = gty_svg_arc(&b,v[0],v[1],v[2],large,sweep,end_x+x,end_y+y);
+            if (!svg_flag(&n,&large) || !svg_flag(&n,&sweep) || !gty_svg_number(&n,&end_x) || !gty_svg_number(&n,&end_y)) goto invalid;
+            ok = svg_arc(&b,v[0],v[1],v[2],large,sweep,end_x+x,end_y+y);
         }
         if (!ok) goto invalid;
         b.previous = op;
     }
-    if (!gty_svg_end_contour(&b,false)) goto invalid;
+    if (!svg_end_contour(&b,false)) goto invalid;
     classify_fill(node,b.points+node->point_start,b.contours+node->contour_start);
     return GTY_OK;
 invalid:
     return owner->status != GTY_OK ? owner->status : n.status != GTY_OK ? n.status : GTY_INVALID_DATA;
 }
-static gty_status build_shape(gty_svg_builder b,unsigned shape,const double *v,unsigned specified,vstr points) {
+static gty_status build_shape(svg_builder b,unsigned shape,const double *v,unsigned specified,vstr points) {
     gty_svg_node *node = b.node; bool ok = true,smooth = false; unsigned begin = *b.point_count;
-    if (shape == GTY_SVG_LINE) ok = gty_svg_move(&b,v[0],v[1]) && gty_svg_line(&b,v[2],v[3]);
+    if (shape == GTY_SVG_LINE) ok = svg_move(&b,v[0],v[1]) && svg_line(&b,v[2],v[3]);
     else if (shape == GTY_SVG_POLYGON || shape == GTY_SVG_POLYLINE) {
         gty_svg_numbers n = {points,false,GTY_OK}; bool first = true;
         while (!gty_svg_numbers_end(&n)) {
             double x,y; if (!gty_svg_number(&n,&x) || !gty_svg_number(&n,&y)) return n.status == GTY_OK ? GTY_INVALID_DATA : n.status;
-            if (!(first ? gty_svg_move(&b,x,y) : gty_svg_line(&b,x,y))) return (*b.status);
+            if (!(first ? svg_move(&b,x,y) : svg_line(&b,x,y))) return (*b.status);
             first = false;
         }
     } else if (shape == GTY_SVG_RECT) {
@@ -245,20 +245,20 @@ static gty_status build_shape(gty_svg_builder b,unsigned shape,const double *v,u
         if (w < 0. || h < 0. || rx < 0. || ry < 0.) return GTY_INVALID_DATA;
         node->paint_empty = w == 0. || h == 0.;
         rx = fmin(rx,w/2.); ry = fmin(ry,h/2.); /* SVG rounded-rectangle radius semantics. */
-        if (rx == 0. || ry == 0.) ok = gty_svg_move(&b,x,y) && gty_svg_line(&b,x+w,y) && gty_svg_line(&b,x+w,y+h) && gty_svg_line(&b,x,y+h);
-        else { smooth = true; ok = gty_svg_move(&b,x+rx,y) && gty_svg_line(&b,x+w-rx,y) && gty_svg_arc(&b,rx,ry,0.,false,true,x+w,y+ry) &&
-            gty_svg_line(&b,x+w,y+h-ry) && gty_svg_arc(&b,rx,ry,0.,false,true,x+w-rx,y+h) && gty_svg_line(&b,x+rx,y+h) &&
-            gty_svg_arc(&b,rx,ry,0.,false,true,x,y+h-ry) && gty_svg_line(&b,x,y+ry) && gty_svg_arc(&b,rx,ry,0.,false,true,x+rx,y); }
+        if (rx == 0. || ry == 0.) ok = svg_move(&b,x,y) && svg_line(&b,x+w,y) && svg_line(&b,x+w,y+h) && svg_line(&b,x,y+h);
+        else { smooth = true; ok = svg_move(&b,x+rx,y) && svg_line(&b,x+w-rx,y) && svg_arc(&b,rx,ry,0.,false,true,x+w,y+ry) &&
+            svg_line(&b,x+w,y+h-ry) && svg_arc(&b,rx,ry,0.,false,true,x+w-rx,y+h) && svg_line(&b,x+rx,y+h) &&
+            svg_arc(&b,rx,ry,0.,false,true,x,y+h-ry) && svg_line(&b,x,y+ry) && svg_arc(&b,rx,ry,0.,false,true,x+rx,y); }
     } else {
         double rx = v[2],ry = shape == GTY_SVG_CIRCLE ? v[2] : v[3],x = v[0],y = v[1];
         if (rx < 0. || ry < 0.) return GTY_INVALID_DATA;
         node->paint_empty = rx == 0. || ry == 0.;
         /* Degenerate primitives still contribute positioned geometry bounds. */
-        if (rx == 0. || ry == 0.) ok = gty_svg_move(&b,x-rx,y-ry) && gty_svg_line(&b,x+rx,y+ry);
-        else { smooth = true; ok = gty_svg_move(&b,x+rx,y) && gty_svg_arc(&b,rx,ry,0.,false,true,x,y+ry) &&
-            gty_svg_arc(&b,rx,ry,0.,false,true,x-rx,y) && gty_svg_arc(&b,rx,ry,0.,false,true,x,y-ry) && gty_svg_arc(&b,rx,ry,0.,false,true,x+rx,y); }
+        if (rx == 0. || ry == 0.) ok = svg_move(&b,x-rx,y-ry) && svg_line(&b,x+rx,y+ry);
+        else { smooth = true; ok = svg_move(&b,x+rx,y) && svg_arc(&b,rx,ry,0.,false,true,x,y+ry) &&
+            svg_arc(&b,rx,ry,0.,false,true,x-rx,y) && svg_arc(&b,rx,ry,0.,false,true,x,y-ry) && svg_arc(&b,rx,ry,0.,false,true,x+rx,y); }
     }
-    if (!ok || !gty_svg_end_contour(&b,shape != GTY_SVG_POLYLINE && shape != GTY_SVG_LINE)) return (*b.status);
+    if (!ok || !svg_end_contour(&b,shape != GTY_SVG_POLYLINE && shape != GTY_SVG_LINE)) return (*b.status);
     if (smooth) for (unsigned i = begin; i < (*b.point_count); ++i) if (b.points[i].tag == FT_CURVE_TAG_ON) b.points[i].continuous = true;
     classify_fill(node,b.points+node->point_start,b.contours+node->contour_start);
     return GTY_OK;
@@ -403,7 +403,7 @@ gty_status gty_svg_geometry_get(gty_svg_font *o,const gty_svg_node *n,gty_svg_st
     }
     gty_status status = gty_svg_take_work(o,GTY_SVG_PRIMITIVE_WORK); if (status != GTY_OK) return status;
     gty_svg_node generated = {0}; unsigned points = 0u,contours = 0u,vertices = 0u; gty_status build_status = GTY_OK;
-    gty_svg_builder b = {0}; b.node = &generated; b.status = &build_status;
+    svg_builder b = {0}; b.node = &generated; b.status = &build_status;
     b.points = storage->points; b.contours = storage->contours; b.closed = storage->closed;
     b.point_count = &points; b.contour_count = &contours; b.point_limit = GTY_SVG_PRIMITIVE_POINTS; b.contour_limit = 1u;
     status = build_shape(b,kind,values,specified,(vstr){0}); if (status != GTY_OK) return status;

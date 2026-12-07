@@ -1,0 +1,67 @@
+{
+  "targets": {
+    "bzip2": {
+      "provider": {"root": "$vcpkg", "port": "bzip2"}
+    },
+    "expat": {
+      "provider": {"root": "$vcpkg", "port": "expat"}
+    },
+    "freetype": {
+      "when": {"config": ["release", "vt-fuzz"]},
+      "provider": {"root": "$vcpkg", "port": "freetype", "pc": "freetype2"}
+    },
+    "glad": {
+      "when": {"os": "windows"},
+      "provider": {"root": "$vcpkg", "port": "glad"}
+    },
+    "harfbuzz": {
+      "when": {"config": ["release", "vt-fuzz"]},
+      "provider": {"root": "$vcpkg", "port": "harfbuzz"}
+    },
+    "iconv": {
+      "provider": {"root": "$vcpkg", "port": "libiconv"}
+    },
+    "iniparser": {
+      "provider": {"root": "$vcpkg", "port": "iniparser"}
+    },
+    "jpeg": {
+      "provider": {"root": "$vcpkg", "port": "libjpeg-turbo", "pc": "libjpeg"}
+    },
+    "png": {
+      "when": {"config": ["release", "vt-fuzz"]},
+      "provider": {"root": "$vcpkg", "port": "libpng", "pc": "libpng16"}
+    },
+    "tre": {
+      "provider": {"root": "$vcpkg", "port": "tre"}
+    },
+    "zlib": {
+      "when": {"config": ["release", "vt-fuzz"]},
+      "provider": {"root": "$vcpkg", "port": "zlib"},
+      "public": {
+        "defines": {
+          "_LARGEFILE64_SOURCE": null
+        }
+      }
+    },
+    "cleartty_warnings": {
+      "kind": "header_only",
+      "public": {
+        "flags": [
+          "-Wall",
+          "-Wextra",
+          "-Wpedantic",
+          "-Wconversion",
+          "-Werror"
+        ]
+      }
+    },
+    "cleartty_test_warnings": {
+      "kind": "header_only",
+      "public": {
+        "deps": [
+          "cleartty_warnings"
+        ]
+      }
+    }
+  }
+}

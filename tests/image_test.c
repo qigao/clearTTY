@@ -78,6 +78,18 @@ suite("Kitty static image protocol") {
         gty_terminal_destroy(&next); gty_terminal_destroy(&terminal);
         gty_render_state_destroy(&old); gty_render_state_destroy(&state);
     }
+    it("cancels an OSC Kitty upload and accepts a later packet without replying") {
+        size_t copied;
+        check_equal(image_feed(&terminal,"\x1b]5555;Ga=T,f=24,s=2,v=1,m=1;/wAA\x07"
+            "\x1b]5555;Gm=0;\x18"),GTY_OK);
+        check_equal(gty_render_state_sync(&state,&terminal.screen,&copied),GTY_OK);
+        check_equal(state.images.count,(size_t)0u);
+        check_equal(image_feed(&terminal,"\x1b]5555;Ga=T,i=7,f=24,s=1,v=1;AP8A\x1b\\"),GTY_OK);
+        check_equal(gty_render_state_sync(&state,&terminal.screen,&copied),GTY_OK);
+        check_equal(state.images.count,(size_t)1u);
+        check_equal(state.images.draws[0].image_id,7u);
+        check_equal(probe.count,(size_t)0u);
+    }
     it("routes local media through an explicit reader and preserves its binding across reset") {
         size_t copied; uint32_t w, h;
         const uint8_t red[] = {255u, 0u, 0u}; reader.data = vstr_from_buf((const char *)red, sizeof(red));

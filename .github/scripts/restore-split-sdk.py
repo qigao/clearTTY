@@ -5,8 +5,7 @@ Adapted from qigao/stun@765950a .github/scripts/restore-flexui-tango-sdk.py.
 The shared vcpkg-cache v0.1.9 URL restore supports ZIP/tar.xz, not these plain tar releases.
 
 The publisher SHA256 digests below select immutable release bytes. Packages
-remain separate prefixes; CMake and the real product build consume their
-canonical exported targets. All downloads use curl.
+remain separate prefixes consumed by Slate. All downloads use curl.
 """
 
 import argparse
@@ -82,7 +81,6 @@ def acquire_archive(archives, name, package, profile):
 
 def export_environment(roots):
     environment = {name: root.as_posix() for name, root in roots.items()}
-    environment["CMAKE_PREFIX_PATH"] = os.pathsep.join(environment.values())
     libraries = os.pathsep.join((root / "lib").as_posix() for root in roots.values())
     loader = "DYLD_LIBRARY_PATH" if os.sys.platform == "darwin" else "LD_LIBRARY_PATH"
     environment[loader] = libraries + (
