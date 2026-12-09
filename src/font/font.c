@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "font_refs_internal.h"
+#include "font_render_internal.h"
 
 
 typedef struct font_data {
@@ -42,6 +43,7 @@ typedef struct font_data {
     cleartty_font_axes source_axes;
     float icon_height_scale;
     bool source_italic;
+    bool mtsdf_eligible;
     cleartty_font_metrics metrics;
     uint8_t *face_bytes;
     uint8_t *atlas;
@@ -1029,6 +1031,8 @@ static cleartty_status font_create_face(stl_allocator allocator, vstr face_bytes
     font->data->atlas = storage;
     status = font_apply_axes(library, face, axes, weight, design, &axis_count);
     if (status != CLEARTTY_OK) goto cleanup;
+    font->data->mtsdf_eligible = face_index == 0u && axis_count == 0u &&
+        !legacy && !bitmap_face && !FT_HAS_COLOR(face);
     status = CLEARTTY_INVALID_DATA;
     if (!bitmap_face) {
         if (FT_Set_Pixel_Sizes(face, 0u, options->pixel_height) != 0) goto cleanup;
@@ -1400,10 +1404,16 @@ static uint32_t font_foreground(const cleartty_cell *cell) {
     return (cell->attrs & CLEARTTY_ATTR_INVERSE) != 0u ? cell->background : cell->foreground;
 }
 
+vstr font_mtsdf_source(const cleartty_font *font, size_t atlas) {
+    if (atlas > font->additional_count) return (vstr){0};
+    const font_data *data = atlas == 0u ? font->data : font->additional[atlas - 1u]->data;
+    return data->mtsdf_eligible ? vstr_from_buf((const char *)data->face_bytes, data->source_length) : (vstr){0};
+}
+
 /* O(columns + shaped glyphs); all caller-side storage is preallocated. */
-cleartty_status cleartty_font_build_row(cleartty_font *font, const cleartty_render_state *state,
-                              uint32_t row, cleartty_cell_text *instances,
-                              size_t capacity, size_t *out_count) {
+cleartty_status font_build_row(cleartty_font *font, const cleartty_render_state *state,
+    uint32_t row, cleartty_cell_text *instances, font_mtsdf_glyph *details,
+    size_t capacity, size_t *out_count) {
     uint32_t start = 0u;
     size_t total = 0u;
     if (font == NULL || state == NULL || out_count == NULL || row >= state->rows ||
@@ -1497,9 +1507,11 @@ cleartty_status cleartty_font_build_row(cleartty_font *font, const cleartty_rend
             if (info[i].codepoint >= face->data->glyph_count || info[i].cluster >= state->cols)
                 return CLEARTTY_INVALID_DATA;
         unsigned cluster_end = 0u;
+        unsigned cluster_start = 0u;
         for (i = 0u; i < count; ++i) {
             if (i == cluster_end) {
                 bool missing = info[i].codepoint == 0u;
+                cluster_start = i;
                 cluster_end = i + 1u;
                 while (cluster_end < count && info[cluster_end].cluster == info[i].cluster) {
                     missing = missing || info[cluster_end].codepoint == 0u;
@@ -1584,7 +1596,23 @@ cleartty_status cleartty_font_build_row(cleartty_font *font, const cleartty_rend
                     output->padding[0] = (uint8_t)index; output->padding[1] = (uint8_t)(index >> 8u);
                 }
                 if (no_min_contrast) output->flags |= CLEARTTY_CELL_NO_MIN_CONTRAST;
-
+                if (details != NULL) {
+                    details[total] = (font_mtsdf_glyph){0};
+                    if (face->data->mtsdf_eligible && !symbol_run && !glyph->colored &&
+                        cluster_start == i && cluster_end == i + 1u) {
+                        const cleartty_cell *cell = cleartty_render_state_cell(state, row, info[i].cluster);
+                        cleartty_grapheme_view text;
+                        shared_status = cleartty_grapheme_decode(state->graphemes, &cell->codepoint, &text);
+                        if (shared_status != CLEARTTY_OK) return shared_status;
+                        if (text.length == 1u) {
+                            hb_codepoint_t nominal;
+                            shared_status = font_nominal(face, text.scalars[0], &nominal);
+                            if (shared_status != CLEARTTY_OK) return shared_status;
+                            if (nominal == info[i].codepoint)
+                                details[total] = (font_mtsdf_glyph){text.scalars[0], glyph->left, glyph->top};
+                        }
+                    }
+                }
             }
             ++total;
         }
@@ -1592,6 +1620,11 @@ cleartty_status cleartty_font_build_row(cleartty_font *font, const cleartty_rend
     }
     *out_count = total;
     return total > capacity ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK;
+}
+
+cleartty_status cleartty_font_build_row(cleartty_font *font, const cleartty_render_state *state,
+    uint32_t row, cleartty_cell_text *instances, size_t capacity, size_t *out_count) {
+    return font_build_row(font, state, row, instances, NULL, capacity, out_count);
 }
 
 void cleartty_font_destroy(cleartty_font *font) {

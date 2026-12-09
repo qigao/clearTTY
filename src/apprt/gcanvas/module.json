@@ -46,11 +46,15 @@
             "assets": [
               {
                 "from": "$root/examples/portable-windows/cleartty.ini",
-                "to": "."
+                "to": "bin"
               },
               {
-                "from": "$root/shell-integration/windows/ExplorerMenu.ps1",
-                "to": "."
+                "from": "$root/tools/windows/ExplorerMenu.ps1",
+                "to": "bin"
+              },
+              {
+                "from": "$root/shell-integration/powershell/cleartty.ps1",
+                "to": "share/cleartty/shell-integration/powershell"
               },
               {
                 "from": "${envPath:GCANVAS_ROOT}/windows-llvm-mingw-x64/share/licenses",

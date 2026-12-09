@@ -1,10 +1,11 @@
+# Register the Explorer context menu for the current user.
 [CmdletBinding(DefaultParameterSetName = 'Register')]
 param(
     [Parameter(ParameterSetName = 'Register')]
-    [string] $Executable = (Join-Path $PSScriptRoot 'bin\cleartty.exe'),
+    [string] $Executable = (Join-Path $PSScriptRoot 'cleartty.exe'),
 
     [Parameter(ParameterSetName = 'Register')]
-    [string] $Config = (Join-Path $PSScriptRoot 'cleartty.ini'),
+    [string] $Config,
 
     [Parameter(Mandatory, ParameterSetName = 'Remove')]
     [switch] $Remove
@@ -48,12 +49,18 @@ if ($Remove) {
 }
 
 $app = Get-Item -LiteralPath $Executable
+if ($app -isnot [System.IO.FileInfo] -or $app.Name -ine 'cleartty.exe') {
+    throw 'Select cleartty.exe from a package that contains the Explorer launcher.'
+}
+if (-not $PSBoundParameters.ContainsKey('Config')) {
+    $Config = Join-Path $app.DirectoryName 'cleartty.ini'
+}
 $ini = Get-Item -LiteralPath $Config
-if ($app -isnot [System.IO.FileInfo] -or $ini -isnot [System.IO.FileInfo]) {
-    throw 'The ClearTTY executable and configuration must be files.'
+if ($ini -isnot [System.IO.FileInfo]) {
+    throw 'The ClearTTY configuration must be a file.'
 }
 $launcher = Get-Item -LiteralPath (Join-Path $app.DirectoryName 'cleartty-open.exe')
-if ($launcher -isnot [System.IO.FileInfo] -or $app.Name -ine 'cleartty.exe') {
+if ($launcher -isnot [System.IO.FileInfo]) {
     throw 'Select cleartty.exe from a package that contains the Explorer launcher.'
 }
 

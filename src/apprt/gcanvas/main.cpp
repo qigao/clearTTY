@@ -27,7 +27,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include <windows.h>
+#include "executable_path_win32.hpp"
 #endif
 
 namespace {
@@ -148,7 +148,8 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
     const bool title_menu_ready = smoke || !settings.config_path || settings_hook.attach_title_menu();
 #endif
     cleartty::TerminalView view(context, settings.font_file,
-        settings.font_pixels, shaped, settings.ligatures != 0, settings.configured_font);
+        settings.font_pixels, shaped, settings.ligatures != 0, settings.configured_font,
+        settings.mtsdf != 0 && !shaped);
     cleartty::Tabs tabs(settings);
     const auto bar_region = [&] {
         return cleartty::tab_bar_region(window->get_height(), !smoke, settings.tabs_at_bottom != 0);
@@ -890,28 +891,41 @@ static int desktop_main(int argc, char** argv) {
         if (option == "--smoke") smoke = cleartty::SmokeCheck::Text;
         else if (option == "--smoke-image") smoke = cleartty::SmokeCheck::Image;
         else if (option == "--smoke-color") smoke = cleartty::SmokeCheck::Color;
+        else if (option == "--smoke-mtsdf") smoke = cleartty::SmokeCheck::Mtsdf;
         else if (option == "--shaped") shaped = true;
         else if (option == "--config" && !config_path && font + 1 < argc) config_path = argv[++font];
         else if (option == "--working-directory" && !working_directory && font + 1 < argc)
             working_directory = argv[++font];
         else break;
     }
-    if (!config_path && argc == font) config_path = "cleartty.ini";
+    const bool use_default_config = !config_path && argc == font;
+    if (use_default_config) config_path = "cleartty.ini";
 #ifdef _WIN32
     const bool positional = argc == font + 2;
     const char* arguments = "FONT_FILE COMMAND_LINE";
+    const char* default_config_location = "beside cleartty.exe";
 #else
     const bool positional = argc >= font + 2;
     const char* arguments = "FONT_FILE /absolute/program [ARG ...]";
+    const char* default_config_location = "in the working directory";
 #endif
     if (!(config_path ? argc == font : positional) || (smoke == cleartty::SmokeCheck::Color && !shaped && !config_path)) {
-        std::cerr << "Usage: cleartty [--smoke|--smoke-image|--smoke-color] [--shaped] "
+        std::cerr << "Usage: cleartty [--smoke|--smoke-image|--smoke-color|--smoke-mtsdf] [--shaped] "
                      "[--working-directory DIRECTORY] [--config FILE | "
                   << arguments << "]\n"
-                  << "The default configuration is cleartty.ini in the working directory.\n";
+                  << "The default configuration is cleartty.ini " << default_config_location << ".\n";
         return 2;
     }
     try {
+#ifdef _WIN32
+        std::string installed_config;
+        if (use_default_config) {
+            const auto executable = cleartty::windows_executable_path();
+            if (executable.empty()) throw std::runtime_error("Could not locate cleartty.exe for the default configuration");
+            installed_config = (executable.parent_path() / "cleartty.ini").u8string();
+            config_path = installed_config.c_str();
+        }
+#endif
         std::string launch_directory;
         if (working_directory) {
             const auto path = std::filesystem::u8path(working_directory);
@@ -929,7 +943,7 @@ static int desktop_main(int argc, char** argv) {
             }
         } else {
             settings = {argv[font], 16, 1, {argv + font + 1, nullptr, nullptr, nullptr},
-                CANVAS_DEFAULT_TAB_LIMIT, 0, CLEARTTY_SPLIT_MAX_PANES, nullptr, nullptr, nullptr};
+                CANVAS_DEFAULT_TAB_LIMIT, 0, CLEARTTY_SPLIT_MAX_PANES, nullptr, nullptr, nullptr, 0};
         }
         if (working_directory) settings.launch.directory = launch_directory.c_str();
         const std::unique_ptr<canvas_startup, decltype(&canvas_startup_close)>

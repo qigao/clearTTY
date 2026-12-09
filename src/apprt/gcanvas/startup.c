@@ -35,7 +35,7 @@ static const cleartty_profile_config *default_profile(const cleartty_config_sour
 }
 
 static cleartty_status open_font(stl_allocator allocator, const cleartty_config *config,
-    const cleartty_config_source *source, cleartty_font **out) {
+    const cleartty_config_source *source, cleartty_font **out, int *font_pixels) {
     app_font_assets assets = {0};
     const uint32_t logical_dpi = 96;
     cleartty_status status = app_font_prepare(allocator, config, source, logical_dpi, &assets);
@@ -48,6 +48,8 @@ static cleartty_status open_font(stl_allocator allocator, const cleartty_config 
             status = cleartty_font_create_chain(allocator, request->sources, request->source_count,
                 &request->options, request->icon_height_scale, &request->axes, request->weight, out);
         }
+        if (status == CLEARTTY_OK && font_pixels != NULL)
+            *font_pixels = (int)request->options.pixel_height;
     }
     app_font_assets_destroy(&assets);
     return status;
@@ -55,7 +57,7 @@ static cleartty_status open_font(stl_allocator allocator, const cleartty_config 
 
 const char *canvas_startup_check_font(const cleartty_config *config, const cleartty_config_source *source) {
     cleartty_font *font = NULL;
-    const cleartty_status status = open_font(cleartty_heap_allocator(), config, source, &font);
+    const cleartty_status status = open_font(cleartty_heap_allocator(), config, source, &font, NULL);
     cleartty_font_destroy(font);
     return status == CLEARTTY_OK ? NULL : cleartty_status_string(status);
 }
@@ -75,6 +77,7 @@ const char *canvas_startup_load(const char *path, canvas_settings *settings,
     const vstr command = profile != NULL ? profile->command : config.app.command;
     const char *error = NULL;
     canvas_startup *startup = NULL;
+    int font_pixels = 0;
     if (config.font.file.len == 0 && config.font.family.len == 0) error = "Set [font] file or family";
     else if (command.len == 0) error = "Set [app] command or default_profile";
     else if (config.limits.tabs_max >= UINT32_MAX) error = "[limits] tabs_max exceeds the desktop tab limit";
@@ -95,7 +98,7 @@ const char *canvas_startup_load(const char *path, canvas_settings *settings,
             &startup->config_path);
         if (status != CLEARTTY_OK) error = cleartty_status_string(status);
         else {
-            status = open_font(allocator, &config, source, &startup->font);
+            status = open_font(allocator, &config, source, &startup->font, &font_pixels);
             if (status != CLEARTTY_OK) error = cleartty_status_string(status);
         }
     }
@@ -109,13 +112,15 @@ const char *canvas_startup_load(const char *path, canvas_settings *settings,
             .cursor_text = config.colors.cursor_text,
             .palette = config.palette};
         *settings = (canvas_settings){
+            .font_pixels = font_pixels,
             .launch = {.command_line = startup->command.bytes.data, .directory = startup->directory.bytes.data,
                 .colors = &startup->colors},
             .tab_limit = config.limits.tabs_max ? (uint32_t)config.limits.tabs_max : CANVAS_DEFAULT_TAB_LIMIT,
             .tabs_at_bottom = vstr_ieq(config.window.tab_bar_position, vstr_from_cstr("bottom")),
             .pane_limit = config.limits.panes_per_tab_max ? (uint32_t)config.limits.panes_per_tab_max : CLEARTTY_SPLIT_MAX_PANES,
             .keybinds_path = startup->keybinds_path.bytes.data,
-            .configured_font = startup->font, .config_path = startup->config_path.bytes.data};
+            .configured_font = startup->font, .config_path = startup->config_path.bytes.data,
+            .mtsdf = config.font.mtsdf};
         *out = startup;
     } else canvas_startup_close(startup);
     cleartty_config_source_destroy(source);

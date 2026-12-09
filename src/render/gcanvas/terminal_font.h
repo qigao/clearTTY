@@ -35,6 +35,8 @@ typedef struct canvas_glyph {
     uint8_t atlas;
     uint8_t rgba[4];
     int intrinsic_color;
+    uint32_t mtsdf_scalar;
+    int16_t bitmap_left, bitmap_top;
 } canvas_glyph;
 
 typedef int (*canvas_glyph_fn)(void *context, const canvas_glyph *glyph);
@@ -44,6 +46,7 @@ typedef int (*canvas_glyph_fn)(void *context, const canvas_glyph *glyph);
 const char *canvas_font_open(const char *path, uint32_t pixel_height, int ligatures,
     struct cleartty_font **out_font);
 const char *canvas_font_atlases(const struct cleartty_font *font, canvas_atlas_set *out);
+vstr canvas_font_mtsdf_source(const struct cleartty_font *font, size_t atlas);
 
 /* One reusable row for short validated UI captions. The snapshot borrows the
  * owner until the next prepare or close. */
@@ -57,7 +60,7 @@ void canvas_font_close(struct cleartty_font *font);
  * callback. A callback returns zero on failure to stop drawing. The row
  * workspace is bounded by the desktop column limit. */
 const char *canvas_font_draw(struct cleartty_font *font, const canvas_atlas_set *atlas,
-    const struct cleartty_render_state *snapshot, canvas_glyph_fn draw, void *context);
+    const struct cleartty_render_state *snapshot, int use_mtsdf, canvas_glyph_fn draw, void *context);
 
 #ifdef __cplusplus
 }

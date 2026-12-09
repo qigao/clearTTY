@@ -31,6 +31,9 @@ struct Frame {
     bool has_color_glyph = false;
     float scale = 1.0f;
     const gcanvas::color* caption_ink = nullptr;
+    gcanvas::Font* const* mtsdf_fonts = nullptr;
+    int font_size = 0;
+    bool has_mtsdf_glyph = false;
 };
 
 void draw_cell(void* opaque, uint32_t row, uint32_t col, uint32_t foreground,
@@ -55,12 +58,34 @@ void draw_cell(void* opaque, uint32_t row, uint32_t col, uint32_t foreground,
     }
 }
 
+bool draw_mtsdf(Frame& frame, const canvas_glyph& glyph) {
+    if (!frame.mtsdf_fonts || glyph.mtsdf_scalar == 0) return false;
+    auto* font = frame.mtsdf_fonts[glyph.atlas];
+    if (!font) return false;
+    const auto scalar = static_cast<char32_t>(glyph.mtsdf_scalar);
+    font->ensure_glyph(scalar);
+    const auto& glyphs = font->get_characters();
+    const auto found = glyphs.find(scalar);
+    if (found == glyphs.end() || found->second.size.get_x() <= 0.0f ||
+        found->second.size.get_y() <= 0.0f) return false;
+    // Keep the shaped pen and baseline. gCanvas draw_text takes the top of its em box.
+    frame.context.set_font(*font);
+    frame.context.draw_text(frame.left + static_cast<float>(glyph.x) - glyph.bitmap_left,
+        frame.top + static_cast<float>(glyph.y) + static_cast<float>(glyph.bitmap_top - frame.font_size),
+        std::u32string(1, scalar));
+    return true;
+}
+
 int draw_glyph(void* opaque, const canvas_glyph* glyph) {
     auto& frame = *static_cast<Frame*>(opaque);
     try {
         const auto ink = glyph->intrinsic_color ? gcanvas::color(255, 255, 255, glyph->rgba[3])
             : gcanvas::color(glyph->rgba[0], glyph->rgba[1], glyph->rgba[2], glyph->rgba[3]);
         frame.context.set_fill_color(!glyph->intrinsic_color && frame.caption_ink ? *frame.caption_ink : ink);
+        if (draw_mtsdf(frame, *glyph)) {
+            frame.has_text = frame.has_mtsdf_glyph = true;
+            return 1;
+        }
         frame.context.draw_image(frame.left + frame.scale * static_cast<float>(glyph->x),
             frame.top + frame.scale * static_cast<float>(glyph->y),
             frame.scale * static_cast<float>(glyph->width), frame.scale * static_cast<float>(glyph->height),
@@ -113,7 +138,7 @@ bool has_visible_pixels(gcanvas::Context& context, bool require_chroma) {
 }
 
 TerminalView::TerminalView(gcanvas::Context& context, const char* font_file, int font_size, bool shaped,
-                           bool ligatures, cleartty_font* configured_font)
+                           bool ligatures, cleartty_font* configured_font, bool mtsdf)
     : context_(context), font_size_(font_size) {
     shaped_font_ = configured_font;
     if (shaped && !shaped_font_) {
@@ -127,8 +152,17 @@ TerminalView::TerminalView(gcanvas::Context& context, const char* font_file, int
         if (const char* error = canvas_font_atlases(shaped_font_, &atlases_)) throw std::runtime_error(error);
         cell_width_ = static_cast<int>(atlases_.cell_width);
         cell_height_ = static_cast<int>(atlases_.cell_height);
-        for (size_t i = 0; i < atlases_.count; ++i)
+        for (size_t i = 0; i < atlases_.count; ++i) {
             atlas_images_[i] = &upload_atlas(context_, atlases_.slots[i]);
+            if (!mtsdf) continue;
+            const vstr source = canvas_font_mtsdf_source(shaped_font_, i);
+            if (!source.len) continue;
+            auto& font = context_.create_font(reinterpret_cast<const unsigned char*>(source.data), source.len);
+            if (font.is_msdf()) {
+                mtsdf_fonts_[i] = &font;
+                has_mtsdf_fonts_ = true;
+            }
+        }
         return;
     }
     canvas_font_ = &context_.create_font(font_file);
@@ -173,7 +207,7 @@ void TerminalView::draw_caption(float x, float y, std::string_view text, const g
         x, y, atlas_images_.data(), {}};
     frame.scale = caption_height / cell_height_;
     frame.caption_ink = &ink;
-    const char* error = canvas_font_draw(shaped_font_, &atlases_, snapshot, draw_glyph, &frame);
+    const char* error = canvas_font_draw(shaped_font_, &atlases_, snapshot, 0, draw_glyph, &frame);
     if (frame.error) std::rethrow_exception(frame.error);
     if (error) throw std::runtime_error(error);
 }
@@ -206,13 +240,21 @@ bool TerminalView::draw(const cleartty_render_state& snapshot, bool show_cursor,
     }
     drew_image |= image_layer(ImageLayer::BehindText);
     if (shaped_font_) {
-        const char* error = canvas_font_draw(shaped_font_, &atlases_, &snapshot, draw_glyph, &frame);
+        if (has_mtsdf_fonts_) {
+            frame.mtsdf_fonts = mtsdf_fonts_.data();
+            frame.font_size = font_size_;
+            context_.set_font_size(font_size_);
+        }
+        const char* error = canvas_font_draw(shaped_font_, &atlases_, &snapshot,
+            has_mtsdf_fonts_, draw_glyph, &frame);
+        if (frame.has_mtsdf_glyph) context_.use_default_font();
         if (frame.error) std::rethrow_exception(frame.error);
         if (error) throw std::runtime_error(error);
     } else {
         context_.set_font(*canvas_font_);
         context_.set_font_size(font_size_);
         cells(CANVAS_TEXT);
+        frame.has_mtsdf_glyph = frame.has_text && canvas_font_->is_msdf();
     }
     if (show_cursor && cursor.visible) {
         context_.set_fill_color(color(snapshot.cursor_color));
@@ -222,7 +264,8 @@ bool TerminalView::draw(const cleartty_render_state& snapshot, bool show_cursor,
     drew_image |= image_layer(ImageLayer::AboveText);
     context_.remove_rect_mask();
     return (check == SmokeCheck::Text && frame.has_text) || (check == SmokeCheck::Image && drew_image) ||
-        (check == SmokeCheck::Color && frame.has_color_glyph);
+        (check == SmokeCheck::Color && frame.has_color_glyph) ||
+        (check == SmokeCheck::Mtsdf && frame.has_mtsdf_glyph);
 }
 
 bool TerminalView::present(size_t pane_count, SmokeCheck check, bool has_smoke_content) {

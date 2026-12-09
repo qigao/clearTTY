@@ -1,8 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include <windows.h>
 
-#include <filesystem>
+#include "executable_path_win32.hpp"
+
 #include <string>
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int) {
@@ -11,13 +11,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int) {
         return 1;
     };
     try {
-        constexpr DWORD max_path_units = 32768;
-        std::wstring module(max_path_units, L'\0');
-        const DWORD length = GetModuleFileNameW(nullptr, module.data(), max_path_units);
-        if (length == 0 || length >= max_path_units)
+        const auto module = cleartty::windows_executable_path();
+        if (module.empty())
             return report(L"Could not locate the ClearTTY installation.");
-        module.resize(length);
-        const auto app = std::filesystem::path(module).parent_path() / L"cleartty.exe";
+        const auto app = module.parent_path() / L"cleartty.exe";
 
         std::wstring command = L"\"" + app.native() + L"\" " + arguments;
         STARTUPINFOW startup{};

@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,7 @@ def run(desktop, fixture):
                 raise RuntimeError(f"{kind}: expected exit {expected}, got {result.returncode}\n{result.stderr}")
         run_config(desktop, root)
         run_style_config(desktop, fixture, root)
+        run_mtsdf_config(desktop, root)
 
 
 def run_config(desktop, root):
@@ -84,15 +86,28 @@ def run_config(desktop, root):
 
 
 def run_style_config(desktop, fixture, root):
-    launch = [str(Path(desktop).resolve()), "--smoke-color"]
-    result = subprocess.run(launch, cwd=root, capture_output=True, text=True, timeout=15)
-    if result.returncode != 1 or "cleartty.ini" not in result.stderr:
-        raise RuntimeError(f"Missing default INI: expected path diagnostic, got {result.returncode}\n{result.stderr}")
+    executable = Path(desktop).resolve()
+    config_dir = root
+    env = os.environ.copy()
+    if os.name == "nt":
+        config_dir = root / "portable" / "bin"
+        config_dir.mkdir(parents=True)
+        shutil.copy2(executable, config_dir)
+        env["PATH"] = str(executable.parent) + os.pathsep + env.get("PATH", "")
+        executable = config_dir / executable.name
+        shutil.copy2(root / "mono.ttf", config_dir)
+        (root / "cleartty.ini").write_text('[app]\ncommand = "unused"\n', encoding="utf-8")
+    launch = [str(executable), "--smoke-color"]
+    config = config_dir / "cleartty.ini"
+    result = subprocess.run(launch, cwd=root, env=env, capture_output=True, text=True, timeout=15)
+    expected_path = str(config) if os.name == "nt" else config.name
+    if result.returncode != 1 or expected_path not in result.stderr:
+        raise RuntimeError(f"Missing default INI: expected diagnostic for {expected_path}, "
+                           f"got {result.returncode}\n{result.stderr}")
 
-    subprocess.run([fixture, "bold-cbdt", str(root / "bold.ttf")], check=True)
+    subprocess.run([fixture, "bold-cbdt", str(config_dir / "bold.ttf")], check=True)
     child = [sys.executable, str(Path(__file__).resolve()), "--child", "bold"]
     command = subprocess.list2cmdline(child) if os.name == "nt" else shlex.join(["exec", *child])
-    config = root / "cleartty.ini"
     config.write_text(
         f'[app]\ncommand = {json.dumps(command, ensure_ascii=False)}\n'
         '[font]\nfile = "mono.ttf"\nbold_file = "bold.ttf"\nsize_pt = 12\n'
@@ -100,14 +115,33 @@ def run_style_config(desktop, fixture, root):
         encoding="utf-8",
     )
     # Only the configured bold atlas can satisfy the color check.
-    result = subprocess.run(launch, cwd=root, capture_output=True, text=True, timeout=15)
+    result = subprocess.run(launch, cwd=root, env=env, capture_output=True, text=True, timeout=15)
     if result.returncode != 23:
         raise RuntimeError(f"Default INI bold atlas: expected exit 23, got {result.returncode}\n{result.stderr}")
 
-    result = subprocess.run([*launch, "--config", "other.ini"], cwd=root,
+    result = subprocess.run([*launch, "--config", "other.ini"], cwd=root, env=env,
                             capture_output=True, text=True, timeout=15)
     if result.returncode != 1 or "other.ini" not in result.stderr:
         raise RuntimeError(f"Explicit INI precedence: expected path diagnostic, got {result.returncode}\n{result.stderr}")
+
+
+def run_mtsdf_config(desktop, root):
+    child = [sys.executable, str(Path(__file__).resolve()), "--child"]
+    command = subprocess.list2cmdline(child) if os.name == "nt" else shlex.join(["exec", *child])
+    config = root / "mtsdf.ini"
+    font = (Path(__file__).resolve().parent / "data" / "JetBrainsMonoNoNF-Regular.ttf").as_posix()
+    contents = (f'[app]\ncommand = {json.dumps(command, ensure_ascii=False)}\n'
+                f'[font]\nfile = {json.dumps(font, ensure_ascii=False)}\n')
+    config.write_text(contents, encoding="utf-8")
+    launch = [desktop, "--smoke-mtsdf", "--config", str(config)]
+    result = subprocess.run(launch, capture_output=True, text=True, timeout=15)
+    if result.returncode != 23:
+        raise RuntimeError(f"MTSDF default: expected exit 23, got {result.returncode}\n{result.stderr}")
+
+    config.write_text(contents + "mtsdf = false\n", encoding="utf-8")
+    result = subprocess.run(launch, capture_output=True, text=True, timeout=15)
+    if result.returncode != 1 or "no requested rendered content" not in result.stderr:
+        raise RuntimeError(f"MTSDF opt-out: expected bitmap rendering, got {result.returncode}\n{result.stderr}")
 
 
 if __name__ == "__main__":

@@ -848,7 +848,7 @@ suite("gCanvas tabs and panes") {
                 if (glyph->width && glyph->height) ++*static_cast<unsigned*>(target);
                 return 1;
             };
-            check_null(canvas_font_draw(loaded.configured_font, &atlas, &snapshot, count, &glyphs));
+            check_null(canvas_font_draw(loaded.configured_font, &atlas, &snapshot, loaded.mtsdf, count, &glyphs));
             check_true(glyphs != 0);
         }
         cleartty::SettingsConfig reopened(path.c_str());
@@ -958,7 +958,7 @@ suite("gCanvas tabs and panes") {
             *static_cast<canvas_glyph*>(target) = *source;
             return 1;
         };
-        check_null(canvas_font_draw(font.get(), &atlas, &snapshot, record, &glyph));
+        check_null(canvas_font_draw(font.get(), &atlas, &snapshot, 0, record, &glyph));
         check_true(glyph.width > 1 && glyph.height > 1);
         check_equal(glyph.width, glyph.atlas_width);
         check_equal(glyph.height, glyph.atlas_height);

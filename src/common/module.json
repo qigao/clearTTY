@@ -45,8 +45,7 @@
               {"from": "$root/THIRD_PARTY_NOTICES.md", "to": "share/cleartty"},
               {"from": "$root/themes", "to": "share/cleartty/themes"},
               {"from": "$root/keybindings", "to": "share/cleartty/keybindings"},
-              {"from": "$root/shell-integration", "to": "share/cleartty/shell-integration"},
-              {"from": "$root/examples", "to": "share/cleartty/examples"},
+              {"from": "$root/shell-integration/powershell", "to": "share/cleartty/shell-integration/powershell"},
               {"from": "$root/assets/fonts/OFL.txt", "to": "share/cleartty/licenses/JetBrainsMonoNerdFont"}
             ]
           }

@@ -24,6 +24,7 @@ typedef struct canvas_settings {
     const char *keybinds_path; /* NULL selects the built-in table. */
     struct cleartty_font *configured_font; /* Borrowed from the INI startup owner. */
     const char *config_path; /* Canonical root INI, borrowed from the startup owner. */
+    int mtsdf;
 } canvas_settings;
 
 /* Settings borrow a compact startup owner until close. The INI source and all

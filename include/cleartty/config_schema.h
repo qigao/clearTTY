@@ -14,6 +14,7 @@
  * decoded UTF-8 byte counts. Cross-field policy remains with the config owner. */
 #define CLEARTTY_FONT_CONFIG_SCHEMA(M) Schema(M, \
     (BOOL, font, bool, ligatures, true, 0, 1, LIVE), \
+    (BOOL, font, bool, mtsdf, true, 0, 1, LIVE), \
     (FLOAT, font, float, size_pt, 12.0f, 4.0, 96.0, LIVE), \
     (INT, font, int, weight, 400, 100.0, 1000.0, LIVE), \
     (FLOAT, font, float, icon_height_scale, 1.0f, CLEARTTY_NF_ICON_HEIGHT_MIN_SCALE, CLEARTTY_NF_ICON_HEIGHT_MAX_SCALE, LIVE), \

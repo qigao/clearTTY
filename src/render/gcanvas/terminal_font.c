@@ -2,6 +2,7 @@
 
 #include "../../platform/font_file_internal.h"
 #include "../../common/allocation_internal.h"
+#include "../../font/font_render_internal.h"
 #include <cleartty/font.h>
 #include <cleartty/glyph_batch.h>
 #include <cleartty/workspace.h>
@@ -48,6 +49,10 @@ const char *canvas_font_atlases(const cleartty_font *font, canvas_atlas_set *out
 
 void canvas_font_close(cleartty_font *font) {
     cleartty_font_destroy(font);
+}
+
+vstr canvas_font_mtsdf_source(const cleartty_font *font, size_t atlas) {
+    return font_mtsdf_source(font, atlas);
 }
 
 struct canvas_caption { cleartty_screen screen; cleartty_render_state snapshot; };
@@ -99,9 +104,10 @@ const char *canvas_caption_prepare(struct canvas_caption *caption, vstr text,
 }
 
 const char *canvas_font_draw(cleartty_font *font, const canvas_atlas_set *atlas,
-    const cleartty_render_state *snapshot, canvas_glyph_fn draw, void *context) {
+    const cleartty_render_state *snapshot, int use_mtsdf, canvas_glyph_fn draw, void *context) {
     if (snapshot->cols > CANVAS_MAX_COLS) return cleartty_status_string(CLEARTTY_CAPACITY_EXCEEDED);
     cleartty_cell_text cells[CANVAS_MAX_COLS];
+    font_mtsdf_glyph details[CANVAS_MAX_COLS];
     const cleartty_glyph_layout layout = {
         .cols = snapshot->cols, .rows = snapshot->rows,
         .cell_width = atlas->cell_width, .cell_height = atlas->cell_height,
@@ -111,7 +117,8 @@ const char *canvas_font_draw(cleartty_font *font, const canvas_atlas_set *atlas,
     for (uint32_t row = 0; row < snapshot->rows; ++row) {
         size_t count = 0;
         uint64_t paint_work;
-        cleartty_status status = cleartty_font_build_row(font, snapshot, row, cells, layout.cols, &count);
+        cleartty_status status = font_build_row(font, snapshot, row, cells,
+            use_mtsdf ? details : NULL, layout.cols, &count);
         if (status != CLEARTTY_OK) return cleartty_status_string(status);
         for (size_t i = 0; i < count; ++i) {
             if ((cells[i].flags & CLEARTTY_CELL_LAYERED_COLOR) != 0u)
@@ -123,10 +130,12 @@ const char *canvas_font_draw(cleartty_font *font, const canvas_atlas_set *atlas,
             const cleartty_cell_text *cell = &cells[i];
             const cleartty_glyph_rect rect = cleartty_glyph_destination(&layout, cell);
             if (!rect.width || !rect.height || !cell->glyph_w || !cell->glyph_h) continue;
+            const font_mtsdf_glyph outline = use_mtsdf ? details[i] : (font_mtsdf_glyph){0};
             const canvas_glyph glyph = {rect.x, rect.y, rect.width, rect.height,
                 cell->glyph_x, cell->glyph_y, cell->glyph_w, cell->glyph_h, cell->atlas,
                 {cell->color[0], cell->color[1], cell->color[2], cell->color[3]},
-                (cell->flags & CLEARTTY_CELL_COLOR_GLYPH) != 0u};
+                (cell->flags & CLEARTTY_CELL_COLOR_GLYPH) != 0u,
+                outline.scalar, outline.bitmap_left, outline.bitmap_top};
             if (!draw(context, &glyph)) return cleartty_status_string(CLEARTTY_CALLBACK_ERROR);
         }
     }
