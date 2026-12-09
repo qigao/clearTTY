@@ -4,22 +4,22 @@
 #include <cleartty/notification.h>
 #include <cleartty/allocation.h>
 
-enum { GTY_NOTIFICATION_QUEUE_COUNT = GTY_NOTIFICATION_QUEUE_SLOTS - 1 };
+enum { NOTIFICATION_QUEUE_COUNT = CLEARTTY_NOTIFICATION_QUEUE_SLOTS - 1 };
 
 /* Zero-initialized private owner. Allocate one typed block only when the
  * immutable launch policy admits notifications. All queue access belongs to
  * the terminal owner (Win32 terminal lock or POSIX worker), never concurrently.
  * Records are complete values; no per-message allocation or borrowed slot. */
-typedef struct gty_notification_owner {
-    gty_notification *records;
+typedef struct notification_queue_owner {
+    cleartty_notification *records;
     size_t head, count;
-} gty_notification_owner;
+} notification_queue_owner;
 
-gty_status gty_notification_owner_init(gty_notification_owner *owner, stl_allocator allocator);
-gty_status gty_notification_owner_enqueue(gty_notification_owner *owner, const gty_notification *value);
+cleartty_status notification_owner_init(notification_queue_owner *owner, stl_allocator allocator);
+cleartty_status notification_owner_enqueue(notification_queue_owner *owner, const cleartty_notification *value);
 /* Disabled/empty returns TIMEOUT, preserving output. Accepted records were
  * validated at admission, and are transferred exactly once in FIFO order. */
-gty_status gty_notification_owner_take(gty_notification_owner *owner, gty_notification *out);
+cleartty_status notification_owner_take(notification_queue_owner *owner, cleartty_notification *out);
 /* Exclusive teardown after owner retirement, or unpublished launch failure. */
-void gty_notification_owner_discard(gty_notification_owner *owner, stl_allocator allocator);
+void notification_owner_discard(notification_queue_owner *owner, stl_allocator allocator);
 #endif

@@ -8,38 +8,38 @@
 #include <stdbool.h>
 #include <core/vstr.h>
 
-typedef struct gty_font gty_font;
-enum { GTY_FONT_CHAIN_SOURCE_BYTES = 64 * 1024 * 1024 };
+typedef struct cleartty_font cleartty_font;
+enum { CLEARTTY_FONT_CHAIN_SOURCE_BYTES = 64 * 1024 * 1024 };
 
-typedef struct gty_font_options {
+typedef struct cleartty_font_options {
     uint32_t pixel_height; /* 4..128 */
     uint32_t atlas_width, atlas_height; /* 1..4096, hard storage limit */
     uint32_t max_columns; /* 1..4096, shaping buffer/input limit */
     bool ligatures;
-} gty_font_options;
+} cleartty_font_options;
 
-typedef struct gty_font_metrics {
+typedef struct cleartty_font_metrics {
     uint32_t cell_width, cell_height;
     int32_t baseline;
-} gty_font_metrics;
+} cleartty_font_metrics;
 
-typedef enum gty_atlas_format { GTY_ATLAS_R8 = 0, GTY_ATLAS_RGBA8 = 1 } gty_atlas_format;
+typedef enum cleartty_atlas_format { CLEARTTY_ATLAS_R8 = 0, CLEARTTY_ATLAS_RGBA8 = 1 } cleartty_atlas_format;
 
-typedef struct gty_font_atlas {
+typedef struct cleartty_font_atlas {
     const uint8_t *pixels; /* Immutable borrow, valid until font destroy. */
     size_t length;
     uint32_t width, height;
-    gty_atlas_format format; /* R8 coverage or premultiplied RGBA8; flags/tape select color interpretation. */
-} gty_font_atlas;
+    cleartty_atlas_format format; /* R8 coverage or premultiplied RGBA8; flags/tape select color interpretation. */
+} cleartty_font_atlas;
 
-typedef struct gty_font_source {
+typedef struct cleartty_font_source {
     vstr bytes; /* Borrowed only during create. */
     uint32_t face_index; /* Collection index, 0..255; no named-instance bits. */
-} gty_font_source;
+} cleartty_font_source;
 /* Extra primaries in bold, italic, bold-italic order. Empty source with weight0
  * explicitly leaves that style unavailable (no ink, never another primary).
  * Configured source requires exact physical weight100..1000 and italic flag. */
-typedef struct gty_font_style_source { gty_font_source source; uint32_t weight; } gty_font_style_source;
+typedef struct cleartty_font_style_source { cleartty_font_source source; uint32_t weight; } cleartty_font_style_source;
 
 /* One immutable configured face. Bytes borrow only through construction and are
  * copied (<=64MiB decoded); all glyph rasterization occurs here, in a <=4096x4096 atlas
@@ -476,8 +476,8 @@ typedef struct gty_font_style_source { gty_font_source source; uint32_t weight; 
  * shaping metadata allocations use this original descriptor. VARC/subset scalar-cache
  * users, Unicode/accelerator/plan-builder containers and other HB work, legacy/tstr and SVG
  * helpers remain separate domains. */
-gty_status gty_font_create(stl_allocator allocator, vstr face_bytes,
-    const gty_font_options *options, gty_font **out_font);
+cleartty_status cleartty_font_create(stl_allocator allocator, vstr face_bytes,
+    const cleartty_font_options *options, cleartty_font **out_font);
 /* Exact collection face/axes/weight. weight0 uses the font default;100..1000
  * requires an admitted physical face or a supported exact variable wght.
  * Unknown/out-of-range axes or unsupported weight -> INVALID_DATA. Malformed
@@ -486,8 +486,8 @@ gty_status gty_font_create(stl_allocator allocator, vstr face_bytes,
  * call only; destroy releases the complete result. Example: source={bytes,0},
  * axes parsed from "wght:650"; create_configured(allocator,source,&options,1,&axes,0,&font).
  * Row shaping leaves uncovered grapheme clusters without ink; text/grid remain. */
-gty_status gty_font_create_configured(stl_allocator allocator, gty_font_source source, const gty_font_options *options,
-    float icon_height_scale, const gty_font_axes *axes, uint32_t weight, gty_font **out_font);
+cleartty_status cleartty_font_create_configured(stl_allocator allocator, cleartty_font_source source, const cleartty_font_options *options,
+    float icon_height_scale, const cleartty_font_axes *axes, uint32_t weight, cleartty_font **out_font);
 /* Explicit ordered coverage chain of1..8 sources. Primary determines grid and
  * baseline, and alone receives axes; weight/pixel height apply to all faces.
  * The first face covering the entire grapheme shapes it. No discovered fonts
@@ -498,9 +498,9 @@ gty_status gty_font_create_configured(stl_allocator allocator, gty_font_source s
  * Error contracts match create_configured. Clone retains the entire chain.
  * Example: sources={nerd_source,cjk_source}; create_chain(allocator,sources,2,
  * &options,1,&axes,400,&font). */
-gty_status gty_font_create_chain(stl_allocator allocator, const gty_font_source *sources,
-    size_t count, const gty_font_options *options, float icon_height_scale,
-    const gty_font_axes *axes, uint32_t weight, gty_font **out_font);
+cleartty_status cleartty_font_create_chain(stl_allocator allocator, const cleartty_font_source *sources,
+    size_t count, const cleartty_font_options *options, float icon_height_scale,
+    const cleartty_font_axes *axes, uint32_t weight, cleartty_font **out_font);
 /* Regular primary+explicit shared coverage chain, plus up to three independent
  * styled primaries. Regular owns the grid and axes. Additional primaries do not
  * become coverage candidates for other styles. Shared coverage faces keep the
@@ -509,10 +509,10 @@ gty_status gty_font_create_chain(stl_allocator allocator, const gty_font_source 
  * NULL-on-failure ownership as create_chain. Missing styles emit no ink without
  * altering text/cells. Single-face/chain constructors have no style selector.
  * Example: styled_chain(allocator,chain,2,styles,&options,1,&axes,400,&font). */
-gty_status gty_font_create_styled_chain(stl_allocator allocator, const gty_font_source *sources,
-    size_t count, const gty_font_style_source styles[GTY_FONT_STYLE_COUNT-1],
-    const gty_font_options *options, float icon_height_scale,
-    const gty_font_axes *axes, uint32_t weight, gty_font **out_font);
+cleartty_status cleartty_font_create_styled_chain(stl_allocator allocator, const cleartty_font_source *sources,
+    size_t count, const cleartty_font_style_source styles[CLEARTTY_FONT_STYLE_COUNT-1],
+    const cleartty_font_options *options, float icon_height_scale,
+    const cleartty_font_axes *axes, uint32_t weight, cleartty_font **out_font);
 /* Construct an independent render handle retaining the same immutable payload:
  * decoded face, exact construction settings, metrics, glyphs, paints and atlas.
  * Each handle has its own mutable HarfBuzz buffer. Different handles may shape
@@ -529,28 +529,28 @@ gty_status gty_font_create_styled_chain(stl_allocator allocator, const gty_font_
  * Concurrent clone queries/shaping require that original allocator's callbacks
  * to support concurrent retained blob allocation/free. No allocator substitution.
  * Example: clone(allocator,font,&other_window_font), then destroy(font). */
-gty_status gty_font_clone(stl_allocator allocator, const gty_font *source, gty_font **out_font);
+cleartty_status cleartty_font_clone(stl_allocator allocator, const cleartty_font *source, cleartty_font **out_font);
 /* Immutable queries: require a live font and non-NULL output. Return
  * INVALID_ARGUMENT without changing output for invalid arguments (including
  * non-scalar codepoints). Successful atlas output borrows until font destroy.
  * Missing glyph coverage is a successful false result, distinct from an invalid
- * query. Example: gty_font_metrics m; status=gty_font_get_metrics(font,&m). */
-gty_status gty_font_get_metrics(const gty_font *font, gty_font_metrics *out_metrics);
-gty_status gty_font_get_atlas(const gty_font *font, gty_font_atlas *out_atlas);
+ * query. Example: cleartty_font_metrics m; status=cleartty_font_get_metrics(font,&m). */
+cleartty_status cleartty_font_get_metrics(const cleartty_font *font, cleartty_font_metrics *out_metrics);
+cleartty_status cleartty_font_get_atlas(const cleartty_font *font, cleartty_font_atlas *out_atlas);
 /* Ordered atlas inventory1..8. get_atlas returns primary/index0. get_atlas_at
- * returns the exact face/slot emitted in gty_cell_text.atlas. Borrowed pixels
+ * returns the exact face/slot emitted in cleartty_cell_text.atlas. Borrowed pixels
  * survive until this chain handle dies; clone retains every face independently.
  * Invalid font/output/index -> INVALID_ARGUMENT without changing output. */
-gty_status gty_font_get_atlas_count(const gty_font *font, size_t *out_count);
-gty_status gty_font_get_atlas_at(const gty_font *font, size_t index, gty_font_atlas *out_atlas);
+cleartty_status cleartty_font_get_atlas_count(const cleartty_font *font, size_t *out_count);
+cleartty_status cleartty_font_get_atlas_at(const cleartty_font *font, size_t index, cleartty_font_atlas *out_atlas);
 /* Immutable borrow, valid until font destroy; count0 has NULL items. Requires
  * live font/non-NULL outputs, else INVALID_ARGUMENT without output changes.
  * Headers/instructions follow render.h; no FT or render-owner state is retained.
- * Example: const gty_paint_instruction *ops; uint32_t n; gty_font_get_paints(font,&ops,&n). */
-gty_status gty_font_get_paints(const gty_font *font, const gty_paint_instruction **out_items, uint32_t *out_count);
+ * Example: const cleartty_paint_instruction *ops; uint32_t n; cleartty_font_get_paints(font,&ops,&n). */
+cleartty_status cleartty_font_get_paints(const cleartty_font *font, const cleartty_paint_instruction **out_items, uint32_t *out_count);
 /* Nominal lookup may lazily select retained HB blob storage. Exact allocation
  * errors propagate with output unchanged; never interpreted as missing coverage. */
-gty_status gty_font_has_codepoint(const gty_font *font, uint32_t codepoint, bool *out_present);
+cleartty_status cleartty_font_has_codepoint(const cleartty_font *font, uint32_t codepoint, bool *out_present);
 /* Same first-whole-grapheme nominal coverage choice as row shaping. A valid
  * 1..16 scalar view returns OK and face slot0..7, or SIZE_MAX when none covers
  * it. ZWJ/variation selectors/tags follow the row selector's existing policy;
@@ -560,7 +560,7 @@ gty_status gty_font_has_codepoint(const gty_font *font, uint32_t codepoint, bool
  * Font and scalar storage borrow through return.
  * Invalid args/scalars -> INVALID_ARGUMENT; >16 scalars -> CAPACITY_EXCEEDED;
  * output unchanged on error. Example: resolve_grapheme(font,{text,2},&slot). */
-gty_status gty_font_resolve_grapheme(const gty_font *font, gty_grapheme_view text, size_t *out_slot);
+cleartty_status cleartty_font_resolve_grapheme(const cleartty_font *font, cleartty_grapheme_view text, size_t *out_slot);
 /*
  * Single render-owner operation. Output contains atlas coordinates, grid
  * positions and premultiplier-independent sRGB colors. Borrow lasts only for
@@ -575,9 +575,9 @@ gty_status gty_font_resolve_grapheme(const gty_font *font, gty_grapheme_view tex
  * Rejected arguments leave outputs unchanged. After admission out_count starts at0;
  * a completed row reports required records even when output storage is too small.
  */
-gty_status gty_font_build_row(gty_font *font, const gty_render_state *state,
-                              uint32_t row, gty_cell_text *instances,
+cleartty_status cleartty_font_build_row(cleartty_font *font, const cleartty_render_state *state,
+                              uint32_t row, cleartty_cell_text *instances,
                               size_t capacity, size_t *out_count);
-void gty_font_destroy(gty_font *font);
+void cleartty_font_destroy(cleartty_font *font);
 
 #endif

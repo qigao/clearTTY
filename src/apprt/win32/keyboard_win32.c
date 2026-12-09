@@ -3,7 +3,7 @@
 #include <string.h>
 
 _Static_assert(sizeof(wchar_t) == sizeof(uint16_t),"Win32 UTF-16");
-static bool key_api_valid(const gty_win32_keyboard_api *api) {
+static bool key_api_valid(const win32_keyboard_api *api) {
     return api != NULL && api->state != NULL && api->layout != NULL && api->translate != NULL && api->map != NULL;
 }
 /* Imported function addresses are not constant C initializers with MSVC. Keep
@@ -15,42 +15,42 @@ static int WINAPI key_native_translate(UINT key, UINT scan, const BYTE *state, L
     return ToUnicodeEx(key,scan,state,text,capacity,flags,layout);
 }
 static UINT WINAPI key_native_map(UINT key, UINT kind, HKL layout) { return MapVirtualKeyExW(key,kind,layout); }
-const gty_win32_keyboard_api *gty_win32_keyboard_native(void) {
-    static const gty_win32_keyboard_api api = {key_native_state,key_native_layout,key_native_translate,key_native_map};
+const win32_keyboard_api *win32_keyboard_native(void) {
+    static const win32_keyboard_api api = {key_native_state,key_native_layout,key_native_translate,key_native_map};
     return &api;
 }
-gty_status gty_win32_keyboard_cancel(gty_win32_keyboard *keyboard, const gty_win32_keyboard_api *api) {
-    if (keyboard == NULL || !key_api_valid(api)) return GTY_INVALID_ARGUMENT;
+cleartty_status win32_keyboard_cancel(win32_keyboard *keyboard, const win32_keyboard_api *api) {
+    if (keyboard == NULL || !key_api_valid(api)) return CLEARTTY_INVALID_ARGUMENT;
     if (keyboard->dead) {
-        BYTE state[256] = {0}; wchar_t ignored[GTY_WIN32_KEY_UNITS];
+        BYTE state[256] = {0}; wchar_t ignored[WIN32_KEY_UNITS];
         UINT scan = api->map(VK_SPACE,MAPVK_VK_TO_VSC,keyboard->layout);
-        int count = api->translate(VK_SPACE,scan,state,ignored,GTY_WIN32_KEY_UNITS,0u,keyboard->layout);
-        if (count < 0 || count > GTY_WIN32_KEY_UNITS) { keyboard->failed = true; return GTY_DEPENDENCY_ERROR; }
+        int count = api->translate(VK_SPACE,scan,state,ignored,WIN32_KEY_UNITS,0u,keyboard->layout);
+        if (count < 0 || count > WIN32_KEY_UNITS) { keyboard->failed = true; return CLEARTTY_DEPENDENCY_ERROR; }
     }
     if (keyboard->alt_numeric) {
-        BYTE state[256] = {0}; wchar_t ignored[GTY_WIN32_KEY_UNITS];
-        int count = api->translate(VK_MENU,0x8000u,state,ignored,GTY_WIN32_KEY_UNITS,2u,keyboard->layout);
-        if (count < 0 || count > GTY_WIN32_KEY_UNITS) { keyboard->failed = true; return GTY_DEPENDENCY_ERROR; }
+        BYTE state[256] = {0}; wchar_t ignored[WIN32_KEY_UNITS];
+        int count = api->translate(VK_MENU,0x8000u,state,ignored,WIN32_KEY_UNITS,2u,keyboard->layout);
+        if (count < 0 || count > WIN32_KEY_UNITS) { keyboard->failed = true; return CLEARTTY_DEPENDENCY_ERROR; }
     }
     memset(keyboard->slots,0,sizeof(keyboard->slots));
     keyboard->dead = keyboard->alt_numeric = false; keyboard->layout = NULL;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 static uint32_t key_modifiers(const BYTE *state) {
     uint32_t mods = 0u;
-    if ((state[VK_SHIFT] & 0x80u) != 0u) mods |= GTY_KBD_SHIFT;
-    if ((state[VK_MENU] & 0x80u) != 0u) mods |= GTY_KBD_ALT;
-    if ((state[VK_CONTROL] & 0x80u) != 0u) mods |= GTY_KBD_CONTROL;
-    if (((state[VK_LWIN]|state[VK_RWIN]) & 0x80u) != 0u) mods |= GTY_KBD_SUPER;
-    if ((state[VK_CAPITAL] & 1u) != 0u) mods |= GTY_KBD_CAPS_LOCK;
-    if ((state[VK_NUMLOCK] & 1u) != 0u) mods |= GTY_KBD_NUM_LOCK;
+    if ((state[VK_SHIFT] & 0x80u) != 0u) mods |= CLEARTTY_KBD_SHIFT;
+    if ((state[VK_MENU] & 0x80u) != 0u) mods |= CLEARTTY_KBD_ALT;
+    if ((state[VK_CONTROL] & 0x80u) != 0u) mods |= CLEARTTY_KBD_CONTROL;
+    if (((state[VK_LWIN]|state[VK_RWIN]) & 0x80u) != 0u) mods |= CLEARTTY_KBD_SUPER;
+    if ((state[VK_CAPITAL] & 1u) != 0u) mods |= CLEARTTY_KBD_CAPS_LOCK;
+    if ((state[VK_NUMLOCK] & 1u) != 0u) mods |= CLEARTTY_KBD_NUM_LOCK;
     return mods;
 }
 static uint32_t key_shortcut_mods(uint32_t mods) {
-    return ((mods & GTY_KBD_SHIFT) != 0u ? GTY_MOD_SHIFT : 0u) |
-        ((mods & GTY_KBD_ALT) != 0u ? GTY_MOD_ALT : 0u) |
-        ((mods & GTY_KBD_CONTROL) != 0u ? GTY_MOD_CONTROL : 0u) |
-        ((mods & GTY_KBD_SUPER) != 0u ? GTY_MOD_SUPER : 0u);
+    return ((mods & CLEARTTY_KBD_SHIFT) != 0u ? CLEARTTY_MOD_SHIFT : 0u) |
+        ((mods & CLEARTTY_KBD_ALT) != 0u ? CLEARTTY_MOD_ALT : 0u) |
+        ((mods & CLEARTTY_KBD_CONTROL) != 0u ? CLEARTTY_MOD_CONTROL : 0u) |
+        ((mods & CLEARTTY_KBD_SUPER) != 0u ? CLEARTTY_MOD_SUPER : 0u);
 }
 static uint32_t key_function(UINT key, UINT scan, bool extended) {
     if (key >= VK_F1 && key <= VK_F24) return 57364u+key-VK_F1;
@@ -103,99 +103,99 @@ static uint32_t key_base(UINT scan, bool extended) {
     if (scan == 43u) return '\\'; if (scan == 57u) return ' ';
     return 0u;
 }
-static gty_status key_probe(stl_allocator allocator,const gty_win32_keyboard_api *api, UINT key, UINT scan,
+static cleartty_status key_probe(stl_allocator allocator,const win32_keyboard_api *api, UINT key, UINT scan,
     HKL layout, bool shift, uint32_t *out) {
-    BYTE state[256] = {0}; wchar_t units[GTY_WIN32_KEY_UNITS];
+    BYTE state[256] = {0}; wchar_t units[WIN32_KEY_UNITS];
     if (shift) state[VK_SHIFT] = state[VK_LSHIFT] = 0x80u;
-    int count = api->translate(key,scan,state,units,GTY_WIN32_KEY_UNITS,4u,layout);
-    if (count < 0) { *out = 0u; return GTY_OK; } /* A dead key is composition, not a scalar key. */
-    if (count > GTY_WIN32_KEY_UNITS) return GTY_CAPACITY_EXCEEDED;
-    if (count == 0) { *out = 0u; return GTY_OK; }
-    gty_owned_bytes text = {0};
-    gty_status status = gty_input_text16(allocator,(const uint16_t *)units,(size_t)count,false,&text);
-    if (status == GTY_OK) {
+    int count = api->translate(key,scan,state,units,WIN32_KEY_UNITS,4u,layout);
+    if (count < 0) { *out = 0u; return CLEARTTY_OK; } /* A dead key is composition, not a scalar key. */
+    if (count > WIN32_KEY_UNITS) return CLEARTTY_CAPACITY_EXCEEDED;
+    if (count == 0) { *out = 0u; return CLEARTTY_OK; }
+    cleartty_owned_bytes text = {0};
+    cleartty_status status = cleartty_input_text16(allocator,(const uint16_t *)units,(size_t)count,false,&text);
+    if (status == CLEARTTY_OK) {
         vstr rest = text.bytes; uint32_t scalar;
-        if (!vstr_utf8_next(&rest,&scalar)) status = GTY_INVALID_DATA;
+        if (!vstr_utf8_next(&rest,&scalar)) status = CLEARTTY_INVALID_DATA;
         else *out = rest.len == 0u ? scalar : 0u; /* A layout ligature has no single key identity. */
     }
-    gty_owned_bytes_destroy(&text); return status;
+    cleartty_owned_bytes_destroy(&text); return status;
 }
-static gty_status key_associated(vstr raw, char *bytes, size_t capacity, vstr *out) {
+static cleartty_status key_associated(vstr raw, char *bytes, size_t capacity, vstr *out) {
     size_t length = 0u;
     while (raw.len != 0u) {
         vstr before = raw; uint32_t scalar;
-        if (!vstr_utf8_next(&raw,&scalar)) return GTY_INVALID_DATA;
+        if (!vstr_utf8_next(&raw,&scalar)) return CLEARTTY_INVALID_DATA;
         if (scalar < 0x20u || (scalar >= 0x7fu && scalar <= 0x9fu)) continue;
         size_t count = before.len-raw.len;
-        if (count > capacity-length) return GTY_CAPACITY_EXCEEDED;
+        if (count > capacity-length) return CLEARTTY_CAPACITY_EXCEEDED;
         memcpy(bytes+length,before.data,count); length += count;
     }
-    *out = vstr_from_buf(bytes,length); return GTY_OK;
+    *out = vstr_from_buf(bytes,length); return CLEARTTY_OK;
 }
-static gty_status key_legacy(stl_allocator allocator,const gty_vt_input_modes *modes, uint32_t modifiers,
-    UINT vk, UINT scan, bool extended, vstr raw, UINT repeats, gty_owned_bytes *out) {
-        gty_key_sequence special;
+static cleartty_status key_legacy(stl_allocator allocator,const cleartty_vt_input_modes *modes, uint32_t modifiers,
+    UINT vk, UINT scan, bool extended, vstr raw, UINT repeats, cleartty_owned_bytes *out) {
+        cleartty_key_sequence special;
         uint32_t mods = key_shortcut_mods(modifiers);
-        bool encoded = (mods == 0u && gty_input_keypad(vk,scan,extended,modes->application_keypad,
-            (modifiers & GTY_KBD_NUM_LOCK) != 0u,&special)) ||
-            gty_input_special(vk,mods,modes->application_cursor,&special);
+        bool encoded = (mods == 0u && cleartty_input_keypad(vk,scan,extended,modes->application_keypad,
+            (modifiers & CLEARTTY_KBD_NUM_LOCK) != 0u,&special)) ||
+            cleartty_input_special(vk,mods,modes->application_cursor,&special);
         vstr value = encoded ? vstr_from_buf(special.bytes,special.length) : raw;
-        bool alt = !encoded && value.len != 0u && (modifiers & GTY_KBD_ALT) != 0u;
+        bool alt = !encoded && value.len != 0u && (modifiers & CLEARTTY_KBD_ALT) != 0u;
         size_t one = value.len+(alt ? 1u : 0u);
-        if (one == 0u) return GTY_OK; /* Unrepresented legacy functions have no bytes. */
-        if (one > GTY_KBD_PACKET_MAX_BYTES/repeats) return GTY_CAPACITY_EXCEEDED;
-        gty_status status=gty_owned_bytes_allocate(allocator,one*repeats,GTY_KBD_PACKET_MAX_BYTES,out);
-        if (status!=GTY_OK) return status;
+        if (one == 0u) return CLEARTTY_OK; /* Unrepresented legacy functions have no bytes. */
+        if (one > CLEARTTY_KBD_PACKET_MAX_BYTES/repeats) return CLEARTTY_CAPACITY_EXCEEDED;
+        cleartty_status status=owned_bytes_allocate(allocator,one*repeats,CLEARTTY_KBD_PACKET_MAX_BYTES,out);
+        if (status!=CLEARTTY_OK) return status;
         char *data=(char *)out->bytes.data;
         size_t offset = 0u;
         for (UINT i = 0u; i < repeats; ++i) {
             if (alt) data[offset++] = '\x1b';
             memcpy(data+offset,value.data,value.len); offset += value.len;
         }
-        return GTY_OK;
+        return CLEARTTY_OK;
 }
-static gty_status key_packet(stl_allocator allocator,const gty_vt_input_modes *modes, const gty_keyboard_event *event,
-    UINT vk, UINT scan, bool extended, vstr raw, UINT repeats, gty_owned_bytes *out) {
-    gty_keyboard_result result;
-    gty_status status = gty_keyboard_encode_batch(allocator,modes->keyboard_flags,event,repeats,out,&result);
-    if (status != GTY_OK || result.route != GTY_KBD_LEGACY) return status;
-    return event->type == GTY_KBD_RELEASE ? GTY_OK :
+static cleartty_status key_packet(stl_allocator allocator,const cleartty_vt_input_modes *modes, const cleartty_keyboard_event *event,
+    UINT vk, UINT scan, bool extended, vstr raw, UINT repeats, cleartty_owned_bytes *out) {
+    cleartty_keyboard_result result;
+    cleartty_status status = cleartty_keyboard_encode_batch(allocator,modes->keyboard_flags,event,repeats,out,&result);
+    if (status != CLEARTTY_OK || result.route != CLEARTTY_KBD_LEGACY) return status;
+    return event->type == CLEARTTY_KBD_RELEASE ? CLEARTTY_OK :
         key_legacy(allocator,modes,event->modifiers,vk,scan,extended,raw,repeats,out);
 }
-static gty_status key_join(stl_allocator allocator,gty_owned_bytes *first,gty_owned_bytes second) {
+static cleartty_status key_join(stl_allocator allocator,cleartty_owned_bytes *first,cleartty_owned_bytes second) {
     size_t head=first->bytes.len,tail=second.bytes.len;
-    if (tail==0u) { gty_owned_bytes_destroy(&second); return GTY_OK; }
-    if (head==0u) { gty_owned_bytes_destroy(first); *first=second; return GTY_OK; }
-    if (head>GTY_KBD_PACKET_MAX_BYTES || tail>GTY_KBD_PACKET_MAX_BYTES-head) {
-        gty_owned_bytes_destroy(&second); return GTY_CAPACITY_EXCEEDED;
+    if (tail==0u) { cleartty_owned_bytes_destroy(&second); return CLEARTTY_OK; }
+    if (head==0u) { cleartty_owned_bytes_destroy(first); *first=second; return CLEARTTY_OK; }
+    if (head>CLEARTTY_KBD_PACKET_MAX_BYTES || tail>CLEARTTY_KBD_PACKET_MAX_BYTES-head) {
+        cleartty_owned_bytes_destroy(&second); return CLEARTTY_CAPACITY_EXCEEDED;
     }
-    gty_owned_bytes combined={0};
-    gty_status status=gty_owned_bytes_allocate(allocator,head+tail,GTY_KBD_PACKET_MAX_BYTES,&combined);
-    if (status!=GTY_OK) { gty_owned_bytes_destroy(&second); return status; }
+    cleartty_owned_bytes combined={0};
+    cleartty_status status=owned_bytes_allocate(allocator,head+tail,CLEARTTY_KBD_PACKET_MAX_BYTES,&combined);
+    if (status!=CLEARTTY_OK) { cleartty_owned_bytes_destroy(&second); return status; }
     memcpy((void *)combined.bytes.data,first->bytes.data,head);
     memcpy((char *)combined.bytes.data+head,second.bytes.data,tail);
-    gty_owned_bytes_destroy(first); gty_owned_bytes_destroy(&second); *first=combined; return GTY_OK;
+    cleartty_owned_bytes_destroy(first); cleartty_owned_bytes_destroy(&second); *first=combined; return CLEARTTY_OK;
 }
 
-static gty_status key_process(stl_allocator allocator,gty_win32_keyboard *keyboard, const gty_win32_keyboard_api *api,
-    const gty_vt_input_modes *modes, UINT message, WPARAM key_value, LPARAM detail,
-    gty_owned_bytes *packet, bool *handled) {
+static cleartty_status key_process(stl_allocator allocator,win32_keyboard *keyboard, const win32_keyboard_api *api,
+    const cleartty_vt_input_modes *modes, UINT message, WPARAM key_value, LPARAM detail,
+    cleartty_owned_bytes *packet, bool *handled) {
     const bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
-    if (!up && message != WM_KEYDOWN && message != WM_SYSKEYDOWN) return GTY_INVALID_ARGUMENT;
-    if (key_value > 255u) return GTY_INVALID_ARGUMENT;
+    if (!up && message != WM_KEYDOWN && message != WM_SYSKEYDOWN) return CLEARTTY_INVALID_ARGUMENT;
+    if (key_value > 255u) return CLEARTTY_INVALID_ARGUMENT;
     UINT vk = (UINT)key_value, scan = (UINT)(((ULONG_PTR)detail >> 16u)&255u);
     const bool extended = ((ULONG_PTR)detail & ((ULONG_PTR)1u << 24u)) != 0u;
-    if (vk == VK_PROCESSKEY || vk == VK_PACKET) { *handled = false; return GTY_OK; }
+    if (vk == VK_PROCESSKEY || vk == VK_PACKET) { *handled = false; return CLEARTTY_OK; }
     BYTE state[256];
-    if (!api->state(state)) return GTY_DEPENDENCY_ERROR;
-    HKL layout = api->layout(0u); if (layout == NULL) return GTY_DEPENDENCY_ERROR;
+    if (!api->state(state)) return CLEARTTY_DEPENDENCY_ERROR;
+    HKL layout = api->layout(0u); if (layout == NULL) return CLEARTTY_DEPENDENCY_ERROR;
     if (keyboard->layout != NULL && keyboard->layout != layout) {
-        gty_status status = gty_win32_keyboard_cancel(keyboard,api); if (status != GTY_OK) return status;
+        cleartty_status status = win32_keyboard_cancel(keyboard,api); if (status != CLEARTTY_OK) return status;
     }
     keyboard->layout = layout;
     if (vk == VK_SHIFT) {
         vk = api->map(scan,MAPVK_VSC_TO_VK_EX,layout);
-        if (vk != VK_LSHIFT && vk != VK_RSHIFT) return GTY_INVALID_DATA;
+        if (vk != VK_LSHIFT && vk != VK_RSHIFT) return CLEARTTY_INVALID_DATA;
     } else if (vk == VK_CONTROL) vk = extended ? VK_RCONTROL : VK_LCONTROL;
     else if (vk == VK_MENU) vk = extended ? VK_RMENU : VK_LMENU;
     /* Post-transition state, including the other held side of a modifier. */
@@ -209,95 +209,95 @@ static gty_status key_process(stl_allocator allocator,gty_win32_keyboard *keyboa
         ((ULONG_PTR)detail & ((ULONG_PTR)1u << 29u)) != 0u &&
         vk != VK_LMENU && vk != VK_RMENU) state[VK_MENU] |= 0x80u;
     uint32_t mods = key_modifiers(state);
-    if (vk == VK_F4 && (mods & GTY_KBD_ALT) != 0u) { *handled = false; return GTY_OK; }
+    if (vk == VK_F4 && (mods & CLEARTTY_KBD_ALT) != 0u) { *handled = false; return CLEARTTY_OK; }
     *handled = true;
     size_t slot_index = scan != 0u ? (size_t)scan+(extended ? 256u : 0u) : 512u+vk;
-    gty_win32_key_slot *slot = &keyboard->slots[slot_index];
+    win32_key_slot *slot = &keyboard->slots[slot_index];
     if (up) {
         if ((vk == VK_LMENU || vk == VK_RMENU) && keyboard->alt_numeric) {
-            wchar_t units[GTY_WIN32_KEY_UNITS];
-            int count = api->translate(VK_MENU,scan|0x8000u,state,units,GTY_WIN32_KEY_UNITS,2u,layout);
-            if (count > GTY_WIN32_KEY_UNITS) return GTY_CAPACITY_EXCEEDED;
+            wchar_t units[WIN32_KEY_UNITS];
+            int count = api->translate(VK_MENU,scan|0x8000u,state,units,WIN32_KEY_UNITS,2u,layout);
+            if (count > WIN32_KEY_UNITS) return CLEARTTY_CAPACITY_EXCEEDED;
             keyboard->alt_numeric = false;
             if (count < 0) keyboard->dead = true;
             else if (count > 0) {
-                gty_owned_bytes raw = {0};
-                gty_status status = gty_input_text16(allocator,(const uint16_t *)units,(size_t)count,false,&raw);
-                char bytes[GTY_WIN32_KEY_UNITS*4u]; vstr text = {0};
-                if (status == GTY_OK) status = key_associated(raw.bytes,bytes,sizeof(bytes),&text);
-                gty_keyboard_event commit = {.type = GTY_KBD_PRESS,.text_key = true,.text = text};
-                if (status == GTY_OK) status = modes->keyboard_flags == 0u ?
+                cleartty_owned_bytes raw = {0};
+                cleartty_status status = cleartty_input_text16(allocator,(const uint16_t *)units,(size_t)count,false,&raw);
+                char bytes[WIN32_KEY_UNITS*4u]; vstr text = {0};
+                if (status == CLEARTTY_OK) status = key_associated(raw.bytes,bytes,sizeof(bytes),&text);
+                cleartty_keyboard_event commit = {.type = CLEARTTY_KBD_PRESS,.text_key = true,.text = text};
+                if (status == CLEARTTY_OK) status = modes->keyboard_flags == 0u ?
                     key_legacy(allocator,modes,0u,0u,0u,false,raw.bytes,1u,packet) :
-                    text.len == 0u ? GTY_OK : key_packet(allocator,modes,&commit,0u,0u,false,raw.bytes,1u,packet);
-                gty_owned_bytes_destroy(&raw); if (status != GTY_OK) return status;
+                    text.len == 0u ? CLEARTTY_OK : key_packet(allocator,modes,&commit,0u,0u,false,raw.bytes,1u,packet);
+                cleartty_owned_bytes_destroy(&raw); if (status != CLEARTTY_OK) return status;
             }
         }
-        if (!slot->active) return GTY_OK;
-        gty_keyboard_event event = {.key = slot->key,.shifted_key = slot->shifted,.base_key = slot->base,
-            .modifiers = mods & ~slot->consumed,.type = GTY_KBD_RELEASE,.text_key = slot->text_key};
+        if (!slot->active) return CLEARTTY_OK;
+        cleartty_keyboard_event event = {.key = slot->key,.shifted_key = slot->shifted,.base_key = slot->base,
+            .modifiers = mods & ~slot->consumed,.type = CLEARTTY_KBD_RELEASE,.text_key = slot->text_key};
         slot->active = false;
-        gty_owned_bytes release = {0};
-        gty_status status = key_packet(allocator,modes,&event,vk,scan,extended,(vstr){0},1u,&release);
-        return status == GTY_OK ? key_join(allocator,packet,release) : status;
+        cleartty_owned_bytes release = {0};
+        cleartty_status status = key_packet(allocator,modes,&event,vk,scan,extended,(vstr){0},1u,&release);
+        return status == CLEARTTY_OK ? key_join(allocator,packet,release) : status;
     }
     UINT repeats = (UINT)((ULONG_PTR)detail&65535u); if (repeats == 0u) repeats = 1u;
     uint32_t identity = key_function(vk,scan,extended), shifted = 0u;
-    gty_status status = GTY_OK;
+    cleartty_status status = CLEARTTY_OK;
     bool composed = keyboard->dead;
     if (identity == 0u && !composed && modes->keyboard_flags != 0u) {
         status = key_probe(allocator,api,vk,scan,layout,false,&identity);
-        if (status == GTY_OK && (mods & GTY_KBD_SHIFT) != 0u && (modes->keyboard_flags & GTY_KBD_ALTERNATES) != 0u)
+        if (status == CLEARTTY_OK && (mods & CLEARTTY_KBD_SHIFT) != 0u && (modes->keyboard_flags & CLEARTTY_KBD_ALTERNATES) != 0u)
             status = key_probe(allocator,api,vk,scan,layout,true,&shifted);
-        if (status != GTY_OK) return status;
+        if (status != CLEARTTY_OK) return status;
     }
-    wchar_t units[GTY_WIN32_KEY_UNITS];
-    int count = api->translate((UINT)key_value,scan,state,units,GTY_WIN32_KEY_UNITS,0u,layout);
-    if (count < 0) { keyboard->dead = true; slot->active = false; return GTY_OK; }
-    if (count > GTY_WIN32_KEY_UNITS) return GTY_CAPACITY_EXCEEDED;
-    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9 && (mods & GTY_KBD_ALT) != 0u && (mods & GTY_KBD_CONTROL) == 0u)
+    wchar_t units[WIN32_KEY_UNITS];
+    int count = api->translate((UINT)key_value,scan,state,units,WIN32_KEY_UNITS,0u,layout);
+    if (count < 0) { keyboard->dead = true; slot->active = false; return CLEARTTY_OK; }
+    if (count > WIN32_KEY_UNITS) return CLEARTTY_CAPACITY_EXCEEDED;
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9 && (mods & CLEARTTY_KBD_ALT) != 0u && (mods & CLEARTTY_KBD_CONTROL) == 0u)
         keyboard->alt_numeric = true;
-    gty_owned_bytes raw = {0};
+    cleartty_owned_bytes raw = {0};
     if (count != 0) {
         keyboard->dead = false;
-        status = gty_input_text16(allocator,(const uint16_t *)units,(size_t)count,false,&raw);
-        if (status != GTY_OK) return status;
+        status = cleartty_input_text16(allocator,(const uint16_t *)units,(size_t)count,false,&raw);
+        if (status != CLEARTTY_OK) return status;
     }
-    char associated[GTY_WIN32_KEY_UNITS*4u]; vstr text = {0};
+    char associated[WIN32_KEY_UNITS*4u]; vstr text = {0};
     status = key_associated(raw.bytes,associated,sizeof(associated),&text);
-    if (status != GTY_OK) { gty_owned_bytes_destroy(&raw); return status; }
+    if (status != CLEARTTY_OK) { cleartty_owned_bytes_destroy(&raw); return status; }
     uint32_t consumed = 0u;
-    if (text.len != 0u && (state[VK_RMENU]&0x80u) != 0u && (mods & GTY_KBD_CONTROL) != 0u) {
-        consumed = GTY_KBD_ALT|GTY_KBD_CONTROL;
+    if (text.len != 0u && (state[VK_RMENU]&0x80u) != 0u && (mods & CLEARTTY_KBD_CONTROL) != 0u) {
+        consumed = CLEARTTY_KBD_ALT|CLEARTTY_KBD_CONTROL;
         mods &= ~consumed; /* AltGr consumed by the layout. */
     }
-    bool text_key = text.len != 0u && (mods & (GTY_KBD_CONTROL|GTY_KBD_ALT|GTY_KBD_SUPER)) == 0u;
+    bool text_key = text.len != 0u && (mods & (CLEARTTY_KBD_CONTROL|CLEARTTY_KBD_ALT|CLEARTTY_KBD_SUPER)) == 0u;
     if (composed) identity = shifted = 0u;
     bool pure_text = identity == 0u && text.len != 0u;
-    if (identity == 0u && !pure_text && modes->keyboard_flags != 0u) { gty_owned_bytes_destroy(&raw); slot->active = false; return GTY_OK; }
-    gty_keyboard_event event = {.key = identity,.shifted_key = shifted,
+    if (identity == 0u && !pure_text && modes->keyboard_flags != 0u) { cleartty_owned_bytes_destroy(&raw); slot->active = false; return CLEARTTY_OK; }
+    cleartty_keyboard_event event = {.key = identity,.shifted_key = shifted,
         .base_key = pure_text ? 0u : key_base(scan,extended),.modifiers = mods,
-        .type = !pure_text && ((ULONG_PTR)detail & ((ULONG_PTR)1u << 30u)) != 0u ? GTY_KBD_REPEAT : GTY_KBD_PRESS,
+        .type = !pure_text && ((ULONG_PTR)detail & ((ULONG_PTR)1u << 30u)) != 0u ? CLEARTTY_KBD_REPEAT : CLEARTTY_KBD_PRESS,
         .text_key = text_key,.text = text};
     if (modes->keyboard_flags == 0u) {
         status = key_legacy(allocator,modes,mods,(UINT)key_value,scan,extended,raw.bytes,repeats,packet);
-        gty_owned_bytes_destroy(&raw); slot->active = false; return status;
+        cleartty_owned_bytes_destroy(&raw); slot->active = false; return status;
     }
     if (pure_text) event.modifiers = 0u;
     status = key_packet(allocator,modes,&event,(UINT)key_value,scan,extended,raw.bytes,repeats,packet);
-    gty_owned_bytes_destroy(&raw);
-    if (status == GTY_OK) {
-        *slot = (gty_win32_key_slot){identity,shifted,event.base_key,consumed,
+    cleartty_owned_bytes_destroy(&raw);
+    if (status == CLEARTTY_OK) {
+        *slot = (win32_key_slot){identity,shifted,event.base_key,consumed,
             packet->bytes.data != NULL && identity != 0u && modes->keyboard_flags != 0u,text_key};
     }
     return status;
 }
-gty_status gty_win32_keyboard_process(stl_allocator allocator,gty_win32_keyboard *keyboard, const gty_win32_keyboard_api *api,
-    const gty_vt_input_modes *modes, UINT message, WPARAM key, LPARAM detail, gty_owned_bytes *out_packet, bool *out_handled) {
-    if (!gty_allocator_valid(allocator) || keyboard == NULL || modes == NULL || out_packet == NULL || out_handled == NULL ||
-        !gty_owned_bytes_empty(out_packet) || !key_api_valid(api)) return GTY_INVALID_ARGUMENT;
-    if (keyboard->failed) return GTY_INVALID_STATE;
-    gty_owned_bytes packet = {0}; bool handled = false;
-    gty_status status = key_process(allocator,keyboard,api,modes,message,key,detail,&packet,&handled);
-    if (status != GTY_OK) { keyboard->failed = true; gty_owned_bytes_destroy(&packet); return status; }
-    *out_packet = packet; *out_handled = handled; return GTY_OK;
+cleartty_status win32_keyboard_process(stl_allocator allocator,win32_keyboard *keyboard, const win32_keyboard_api *api,
+    const cleartty_vt_input_modes *modes, UINT message, WPARAM key, LPARAM detail, cleartty_owned_bytes *out_packet, bool *out_handled) {
+    if (!allocator_valid(allocator) || keyboard == NULL || modes == NULL || out_packet == NULL || out_handled == NULL ||
+        !owned_bytes_empty(out_packet) || !key_api_valid(api)) return CLEARTTY_INVALID_ARGUMENT;
+    if (keyboard->failed) return CLEARTTY_INVALID_STATE;
+    cleartty_owned_bytes packet = {0}; bool handled = false;
+    cleartty_status status = key_process(allocator,keyboard,api,modes,message,key,detail,&packet,&handled);
+    if (status != CLEARTTY_OK) { keyboard->failed = true; cleartty_owned_bytes_destroy(&packet); return status; }
+    *out_packet = packet; *out_handled = handled; return CLEARTTY_OK;
 }

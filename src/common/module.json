@@ -57,6 +57,16 @@
         }
       ],
       "install": {
+        "assets": [
+          {
+            "from": "${envPath:SALTS_BASE_ROOT}/share/licenses",
+            "to": "share/cleartty/licenses/SaltsBase"
+          },
+          {
+            "from": "${envPath:CMETA_ROOT}/share/licenses",
+            "to": "share/cleartty/licenses/CMeta"
+          }
+        ],
         "headers": [
           {
             "from": "$root/include",

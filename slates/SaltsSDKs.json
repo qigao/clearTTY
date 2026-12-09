@@ -1,269 +1,36 @@
 {
   "targets": {
+    "salts": {
+      "provider": {"path": "${envPath:SALTS_BASE_ROOT}/share/slate/salts/pkg.json"}
+    },
     "salts_core": {
-      "public": {
-        "requiredIncludeDirs": [
-          "include"
-        ]
-      },
-      "provider": {
-        "root": "${envPath:SALTS_BASE_ROOT}"
-      },
-      "install": {
-        "assets": [
-          {
-            "from": "${envPath:SALTS_BASE_ROOT}/share/licenses",
-            "to": "share/cleartty/licenses/SaltsBase"
-          }
-        ],
-        "headers": [
-          {
-            "from": "${envPath:SALTS_BASE_ROOT}/include",
-            "to": "include/salts-base"
-          }
-        ]
-      },
-      "variants": [
-        {
-          "when": {
-            "os": "windows"
-          },
-          "public": {
-            "libs": [
-              "lib/libsalts.dll.a"
-            ]
-          },
-          "runtimeBins": [
-            "bin/libsalts.dll"
-          ],
-          "install": {
-            "headers": [
-              {
-                "from": "${envPath:SALTS_BASE_ROOT}/lib/libsalts.dll.a",
-                "to": "lib"
-              }
-            ]
-          }
-        },
-        {
-          "when": {
-            "os": "linux"
-          },
-          "public": {
-            "libs": [
-              "lib/libsalts.so"
-            ]
-          },
-          "runtimeBins": [
-            "lib/libsalts.so"
-          ],
-          "install": {
-            "headers": [
-              {
-                "from": "${envPath:SALTS_BASE_ROOT}/lib/libsalts.so",
-                "to": "lib"
-              }
-            ]
-          }
-        },
-        {
-          "when": {
-            "os": "macos"
-          },
-          "public": {
-            "libs": [
-              "lib/libsalts.dylib"
-            ]
-          },
-          "runtimeBins": [
-            "lib/libsalts.dylib"
-          ],
-          "install": {
-            "headers": [
-              {
-                "from": "${envPath:SALTS_BASE_ROOT}/lib/libsalts.dylib",
-                "to": "lib"
-              }
-            ]
-          }
-        }
-      ]
+      "kind": "header_only",
+      "public": {"deps": ["salts"]}
     },
     "salts_tinytest": {
-      "public": {
-        "requiredIncludeDirs": [
-          "include"
-        ],
-        "libs": [
-          "lib/libsaltscore_tinytest.a"
-        ]
-      },
-      "provider": {
-        "root": "${envPath:SALTS_BASE_ROOT}"
-      },
-      "install": {
-        "headers": [
-          {
-            "from": "${envPath:SALTS_BASE_ROOT}/include",
-            "to": "include/salts-base"
-          },
-          {
-            "from": "${envPath:SALTS_BASE_ROOT}/lib/libsaltscore_tinytest.a",
-            "to": "lib"
-          }
-        ]
-      }
+      "provider": {"path": "${envPath:SALTS_BASE_ROOT}/share/slate/tinytest/pkg.json"}
     },
     "salts_simd": {
-      "public": {
-        "requiredIncludeDirs": [
-          "include"
-        ],
-        "libs": [
-          "lib/libsimd.a"
-        ]
-      },
-      "provider": {
-        "root": "${envPath:SALTS_BASE_ROOT}"
-      },
-      "install": {
-        "headers": [
-          {
-            "from": "${envPath:SALTS_BASE_ROOT}/include",
-            "to": "include/salts-base"
-          },
-          {
-            "from": "${envPath:SALTS_BASE_ROOT}/lib/libsimd.a",
-            "to": "lib"
-          }
-        ]
-      }
+      "provider": {"path": "${envPath:SALTS_BASE_ROOT}/share/slate/simd/pkg.json"}
     },
     "salts_unicode": {
-      "public": {
-        "requiredIncludeDirs": [
-          "include"
-        ],
-        "libs": [
-          "lib/libsaltscore_unicode.a"
-        ],
-        "deps": [
-          "salts_core",
-          "salts_simd"
-        ]
-      },
-      "provider": {
-        "root": "${envPath:SALTS_BASE_ROOT}"
-      },
-      "install": {
-        "headers": [
-          {
-            "from": "${envPath:SALTS_BASE_ROOT}/include",
-            "to": "include/salts-base"
-          },
-          {
-            "from": "${envPath:SALTS_BASE_ROOT}/lib/libsaltscore_unicode.a",
-            "to": "lib"
-          }
-        ]
-      }
+      "provider": {"path": "${envPath:SALTS_BASE_ROOT}/share/slate/unicode/pkg.json"}
     },
     "salts_ini_parser": {
-      "public": {
-        "requiredIncludeDirs": ["include"],
-        "libs": ["lib/libini_parser.a"],
-        "deps": ["salts_core"]
-      },
-      "provider": {
-        "root": "${envPath:SALTS_BASE_ROOT}"
-      },
-      "install": {
-        "headers": [
-          {"from": "${envPath:SALTS_BASE_ROOT}/include", "to": "include/salts-base"},
-          {"from": "${envPath:SALTS_BASE_ROOT}/lib/libini_parser.a", "to": "lib"}
-        ]
-      }
+      "provider": {"path": "${envPath:SALTS_BASE_ROOT}/share/slate/ini_parser/pkg.json"}
     },
     "salts_uri_parser": {
-      "public": {
-        "requiredIncludeDirs": [
-          "include"
-        ],
-        "libs": [
-          "lib/liburi_parser.a"
-        ]
-      },
-      "provider": {
-        "root": "${envPath:SALTS_BASE_ROOT}"
-      },
-      "install": {
-        "headers": [
-          {
-            "from": "${envPath:SALTS_BASE_ROOT}/include",
-            "to": "include/salts-base"
-          },
-          {
-            "from": "${envPath:SALTS_BASE_ROOT}/lib/liburi_parser.a",
-            "to": "lib"
-          }
-        ]
-      }
+      "provider": {"path": "${envPath:SALTS_BASE_ROOT}/share/slate/uri_parser/pkg.json"}
+    },
+    "cmeta_cmeta": {
+      "provider": {"path": "${envPath:CMETA_ROOT}/share/slate/cmeta_cmeta/pkg.json"}
     },
     "salts_cmeta": {
-      "public": {
-        "requiredIncludeDirs": [
-          "include"
-        ],
-        "libs": [
-          "lib/libcmeta_cmeta.a"
-        ],
-        "deps": [
-          "salts_core"
-        ]
-      },
-      "provider": {
-        "root": "${envPath:CMETA_ROOT}"
-      },
-      "install": {
-        "headers": [
-          {
-            "from": "${envPath:CMETA_ROOT}/include",
-            "to": "include/cmeta-sdk"
-          },
-          {
-            "from": "${envPath:CMETA_ROOT}/lib/libcmeta_cmeta.a",
-            "to": "lib"
-          }
-        ]
-      }
+      "kind": "header_only",
+      "public": {"deps": ["cmeta_cmeta"]}
     },
     "salts_cstl": {
-      "public": {
-        "requiredIncludeDirs": [
-          "include"
-        ],
-        "libs": [
-          "lib/libcmeta_cstl.a"
-        ],
-        "deps": [
-          "salts_cmeta"
-        ]
-      },
-      "provider": {
-        "root": "${envPath:CMETA_ROOT}"
-      },
-      "install": {
-        "headers": [
-          {
-            "from": "${envPath:CMETA_ROOT}/include",
-            "to": "include/cmeta-sdk"
-          },
-          {
-            "from": "${envPath:CMETA_ROOT}/lib/libcmeta_cstl.a",
-            "to": "lib"
-          }
-        ]
-      }
+      "provider": {"path": "${envPath:CMETA_ROOT}/share/slate/cmeta_cstl/pkg.json"}
     }
   }
 }

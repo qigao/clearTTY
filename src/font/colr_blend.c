@@ -45,7 +45,7 @@ static double colr_separable(unsigned mode, double s, double b) {
     default: abort(); /* Owning graph admits only the listed separable modes. */
     }
 }
-void gty_colr_blend(unsigned mode, const double source[4], const double backdrop[4], double out[4]) {
+void colr_blend(unsigned mode, const double source[4], const double backdrop[4], double out[4]) {
     if (mode == FT_COLR_COMPOSITE_PLUS) {
         for (unsigned c = 0u; c < 4u; ++c) out[c] = fmin(1.,source[c]+backdrop[c]);
         return;

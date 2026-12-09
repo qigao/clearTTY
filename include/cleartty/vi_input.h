@@ -3,20 +3,20 @@
 #include <cleartty/browse.h>
 #include <cleartty/actions.h>
 
-typedef struct gty_vi_input {
+typedef struct cleartty_vi_input {
     uint32_t count;
     uint8_t pending; /* Internal g/i prefix; no text or Session borrow. */
     bool rejected_count;
-} gty_vi_input;
-typedef enum gty_vi_command_kind {
-    GTY_VI_NONE, GTY_VI_BROWSE, GTY_VI_ESCAPE, GTY_VI_COPY,
-    GTY_VI_FIND_FORWARD, GTY_VI_FIND_BACKWARD, GTY_VI_FIND_NEXT, GTY_VI_FIND_PREVIOUS
-} gty_vi_command_kind;
-typedef struct gty_vi_command {
-    gty_vi_command_kind kind;
-    gty_browse_request request;
+} cleartty_vi_input;
+typedef enum cleartty_vi_command_kind {
+    CLEARTTY_VI_NONE, CLEARTTY_VI_BROWSE, CLEARTTY_VI_ESCAPE, CLEARTTY_VI_COPY,
+    CLEARTTY_VI_FIND_FORWARD, CLEARTTY_VI_FIND_BACKWARD, CLEARTTY_VI_FIND_NEXT, CLEARTTY_VI_FIND_PREVIOUS
+} cleartty_vi_command_kind;
+typedef struct cleartty_vi_command {
+    cleartty_vi_command_kind kind;
+    cleartty_browse_request request;
     uint32_t repeat;
-} gty_vi_command;
+} cleartty_vi_command;
 /* One GUI-owner parser, initially zero; no allocation, callbacks or mode truth.
  * text consumes an already translated Unicode scalar; only documented ASCII
  * commands produce effects. Unsupported characters/prefixes and overflowing
@@ -27,7 +27,7 @@ typedef struct gty_vi_command {
  * key accepts Win32 VK navigation/Escape/Ctrl F B D U V C, no translation. False
  * leaves output unchanged, permitting OS translation into text, NEVER shell
  * routing while browse mode is active. Cancel ephemeral state on context loss. */
-gty_status gty_vi_text(gty_vi_input *state, uint32_t scalar, gty_vi_command *out);
-bool gty_vi_key(gty_vi_input *state, uint32_t key, uint32_t mods, gty_vi_command *out);
-void gty_vi_cancel(gty_vi_input *state);
+cleartty_status cleartty_vi_text(cleartty_vi_input *state, uint32_t scalar, cleartty_vi_command *out);
+bool cleartty_vi_key(cleartty_vi_input *state, uint32_t key, uint32_t mods, cleartty_vi_command *out);
+void cleartty_vi_cancel(cleartty_vi_input *state);
 #endif

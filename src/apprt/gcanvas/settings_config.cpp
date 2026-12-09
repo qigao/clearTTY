@@ -27,13 +27,13 @@ constexpr std::string_view footer_begin = "; ClearTTY graphical settings";
 constexpr std::string_view footer_end = "; End ClearTTY graphical settings";
 using Values = std::array<std::string, keys.size()>;
 
-void check(gty_status status) {
-    if (status != GTY_OK) throw std::runtime_error(gty_status_string(status));
+void check(cleartty_status status) {
+    if (status != CLEARTTY_OK) throw std::runtime_error(cleartty_status_string(status));
 }
 
 std::string string(vstr text) { return text.len ? std::string(text.data, text.len) : std::string{}; }
 
-gty_terminal_colors terminal_colors(const gty_config& config) {
+cleartty_terminal_colors terminal_colors(const cleartty_config& config) {
     return {config.colors.foreground, config.colors.background, config.colors.selection_foreground,
         config.colors.selection_background, config.colors.cursor, config.colors.cursor_text, config.palette};
 }
@@ -45,7 +45,7 @@ struct IniText {
     IniText() { if (!bytes) throw std::bad_alloc(); }
     IniText(const IniText&) = delete;
     void append(std::string_view text) {
-        if (text.size() > GTY_CONFIG_MAX_SOURCE_BYTES - tstr_len(bytes))
+        if (text.size() > CLEARTTY_CONFIG_MAX_SOURCE_BYTES - tstr_len(bytes))
             throw std::runtime_error("Settings exceed the INI size limit");
         if (!text.empty() && !tstr_append(&bytes, vstr_from_buf(text.data(), text.size()))) throw std::bad_alloc();
     }
@@ -85,25 +85,25 @@ Values previous_values(std::string_view& root, std::string_view eol) {
     return values;
 }
 
-struct LoadContext { stl_allocator allocator; const gty_config_file* root; vstr text; };
+struct LoadContext { stl_allocator allocator; const cleartty_config_file* root; vstr text; };
 
-gty_status read_candidate(void* context, vstr parent, vstr name, size_t limit, gty_config_file* out) {
+cleartty_status read_candidate(void* context, vstr parent, vstr name, size_t limit, cleartty_config_file* out) {
     auto& read = *static_cast<LoadContext*>(context);
     if (!read.root || parent.len != 0)
-        return gty_native_config_read(&read.allocator, parent, name, limit, out);
-    if (read.text.len > limit) return GTY_CAPACITY_EXCEEDED;
+        return native_config_read(&read.allocator, parent, name, limit, out);
+    if (read.text.len > limit) return CLEARTTY_CAPACITY_EXCEEDED;
     auto candidate = *read.root;
     candidate.text = read.text;
-    return gty_config_file_copy(read.allocator, &candidate, out);
+    return cleartty_config_file_copy(read.allocator, &candidate, out);
 }
 
-gty_config_source* load(const char* path, gty_config& config, const gty_config_file* root = nullptr, vstr text = {}) {
-    LoadContext read{gty_heap_allocator(), root, text};
-    gty_config_source* source = nullptr;
-    gty_config_diagnostic diagnostic{};
-    const auto status = gty_config_load(read.allocator, read.allocator, vstr_from_cstr(path), 1,
+cleartty_config_source* load(const char* path, cleartty_config& config, const cleartty_config_file* root = nullptr, vstr text = {}) {
+    LoadContext read{cleartty_heap_allocator(), root, text};
+    cleartty_config_source* source = nullptr;
+    cleartty_config_diagnostic diagnostic{};
+    const auto status = cleartty_config_load(read.allocator, read.allocator, vstr_from_cstr(path), 1,
         read_candidate, &read, &config, &source, &diagnostic);
-    gty_config_diagnostic_destroy(&diagnostic);
+    cleartty_config_diagnostic_destroy(&diagnostic);
     check(status);
     return source;
 }
@@ -114,7 +114,7 @@ std::string points_label(float points) {
     return {digits, result.ptr};
 }
 
-std::vector<SettingOption> themes(const gty_config_file& root, const gty_config& config) {
+std::vector<SettingOption> themes(const cleartty_config_file& root, const cleartty_config& config) {
     namespace fs = std::filesystem;
     if (config.app.theme_light.len) return {{"System theme pair", {}}};
     const auto base = fs::u8path(root.path.data).parent_path();
@@ -149,27 +149,27 @@ void append_available_fonts(std::vector<SettingOption>& options, const std::arra
             if (vstr_ieq(name, vstr_from_cstr(option.value.c_str()))) { present = true; break; }
         }
         if (present) continue;
-        gty_font_asset asset{};
-        const auto status = gty_font_asset_family(gty_heap_allocator(), name, weight, &asset);
-        gty_font_asset_destroy(&asset);
-        if (status == GTY_OK) options.push_back({family, family});
-        else if (status == GTY_OUT_OF_MEMORY) check(status);
+        cleartty_font_asset asset{};
+        const auto status = cleartty_font_asset_family(cleartty_heap_allocator(), name, weight, &asset);
+        cleartty_font_asset_destroy(&asset);
+        if (status == CLEARTTY_OK) options.push_back({family, family});
+        else if (status == CLEARTTY_OUT_OF_MEMORY) check(status);
     }
 }
 
 }
 
 SettingsConfig::SettingsConfig(const char* path) {
-    gty_config config;
+    cleartty_config config;
     source_.reset(load(path, config));
-    check(gty_config_source_file_at(source_.get(), 0, &root_));
+    check(cleartty_config_source_file_at(source_.get(), 0, &root_));
     preview_ = terminal_colors(config);
     choices_[static_cast<size_t>(Setting::Theme)].options = themes(*root_, config);
     auto& profile = choices_[static_cast<size_t>(Setting::Profile)];
     if (config.app.default_profile.len == 0) profile.options.push_back({"Default command", {}});
-    for (size_t i = 0; i < gty_config_profile_count(source_.get()); ++i) {
-        const gty_profile_config* entry = nullptr;
-        check(gty_config_profile_at(source_.get(), i, &entry));
+    for (size_t i = 0; i < cleartty_config_profile_count(source_.get()); ++i) {
+        const cleartty_profile_config* entry = nullptr;
+        check(cleartty_config_profile_at(source_.get(), i, &entry));
         if (vstr_ieq(entry->id, config.app.default_profile)) profile.selected = profile.original = profile.options.size();
         profile.options.push_back({string(entry->title), string(entry->id)});
     }
@@ -200,8 +200,8 @@ SettingsConfig::SettingsConfig(const char* path) {
         primary.push_back({family, family});
     }
     auto& fallback = choices_[static_cast<size_t>(Setting::FontFallback)].options;
-    gty_font_families names{};
-    check(gty_font_families_parse(config.font.fallback_families, &names));
+    cleartty_font_families names{};
+    check(cleartty_font_families_parse(config.font.fallback_families, &names));
     if (names.count != 0) {
         auto value = string(config.font.fallback_families);
         fallback.push_back({value, value});
@@ -274,10 +274,10 @@ void SettingsConfig::select(Setting field, size_t index) {
     choice.selected = index;
     if (field != Setting::Theme) return;
     try {
-        gty_config config;
+        cleartty_config config;
         auto text = candidate();
-        const std::unique_ptr<gty_config_source, decltype(&gty_config_source_destroy)> parsed(
-            load(root_->path.data, config, root_, vstr_from_buf(text.get(), tstr_len(text.get()))), gty_config_source_destroy);
+        const std::unique_ptr<cleartty_config_source, decltype(&cleartty_config_source_destroy)> parsed(
+            load(root_->path.data, config, root_, vstr_from_buf(text.get(), tstr_len(text.get()))), cleartty_config_source_destroy);
         preview_ = terminal_colors(config);
     } catch (...) {
         choice.selected = previous;
@@ -289,9 +289,9 @@ void SettingsConfig::save() const {
     if (!dirty()) return;
     auto text = candidate();
     const auto bytes = vstr_from_buf(text.get(), tstr_len(text.get()));
-    gty_config config;
-    const std::unique_ptr<gty_config_source, decltype(&gty_config_source_destroy)> parsed(
-        load(root_->path.data, config, root_, bytes), gty_config_source_destroy);
+    cleartty_config config;
+    const std::unique_ptr<cleartty_config_source, decltype(&cleartty_config_source_destroy)> parsed(
+        load(root_->path.data, config, root_, bytes), cleartty_config_source_destroy);
     const auto& family = choice(Setting::FontFamily);
     const auto& fallback = choice(Setting::FontFallback);
     if (family.selected != family.original || fallback.selected != fallback.original) {
@@ -299,10 +299,10 @@ void SettingsConfig::save() const {
             throw std::runtime_error(std::string("Could not load the selected font chain: ") + error);
     }
     bool published = false;
-    const auto status = gty_native_config_replace(gty_heap_allocator(), root_, bytes, &published);
-    if (status == GTY_INVALID_STATE) throw std::runtime_error("The INI changed on disk. Reopen Settings to refresh it.");
-    if (status == GTY_TIMEOUT) throw std::runtime_error("The INI is being saved by another ClearTTY window.");
-    if (status != GTY_OK && published) throw std::runtime_error("The INI was replaced, but durability could not be confirmed.");
+    const auto status = native_config_replace(cleartty_heap_allocator(), root_, bytes, &published);
+    if (status == CLEARTTY_INVALID_STATE) throw std::runtime_error("The INI changed on disk. Reopen Settings to refresh it.");
+    if (status == CLEARTTY_TIMEOUT) throw std::runtime_error("The INI is being saved by another ClearTTY window.");
+    if (status != CLEARTTY_OK && published) throw std::runtime_error("The INI was replaced, but durability could not be confirmed.");
     check(status);
 }
 

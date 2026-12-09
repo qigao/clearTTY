@@ -5,20 +5,20 @@ typedef struct pcf_table { const uint8_t *p; uint32_t size,format; } pcf_table;
 typedef struct pcf_metrics { pcf_table table; uint32_t count,start,stride; } pcf_metrics;
 typedef struct pcf_metric { int32_t left,right,advance,ascent,descent; } pcf_metric;
 typedef struct pcf_property { bool atom; vstr text; int32_t number; } pcf_property;
-gty_status gty_font_pcf_charset(stl_allocator allocator,FT_Face face,gty_font_charset *out) {
+cleartty_status font_pcf_charset(stl_allocator allocator,FT_Face face,font_charset *out) {
     const char *registry = NULL,*encoding = NULL;
-    if (FT_Get_BDF_Charset_ID(face,&encoding,&registry) != 0 || !registry || !encoding) return GTY_INVALID_DATA;
-    gty_font_charset result = {0}; gty_status status = gty_font_charset_open(allocator,vstr_from_cstr(registry),vstr_from_cstr(encoding),&result); if (status != GTY_OK) return status;
+    if (FT_Get_BDF_Charset_ID(face,&encoding,&registry) != 0 || !registry || !encoding) return CLEARTTY_INVALID_DATA;
+    font_charset result = {0}; cleartty_status status = font_charset_open(allocator,vstr_from_cstr(registry),vstr_from_cstr(encoding),&result); if (status != CLEARTTY_OK) return status;
     /* PCF maps always expose raw codes. FreeType's Unicode/NONE annotation
      * depends on metadata spelling (e.g. IRV vs irv); explicit charset and raw
      * table admission, rather than that annotation, define Unicode semantics. */
     if (face->num_charmaps != 1 || !face->charmaps[0] ||
         (face->charmaps[0]->encoding != FT_ENCODING_UNICODE && face->charmaps[0]->encoding != FT_ENCODING_NONE) ||
-        FT_Set_Charmap(face,face->charmaps[0]) != 0) { (void)gty_font_charset_close(&result); return GTY_INVALID_DATA; }
-    *out = result; return GTY_OK;
+        FT_Set_Charmap(face,face->charmaps[0]) != 0) { (void)font_charset_close(&result); return CLEARTTY_INVALID_DATA; }
+    *out = result; return CLEARTTY_OK;
 }
-enum { GTY_PCF_MAX_PROPERTIES = 256, GTY_PCF_MAX_GLYPHS = 65534,
-       GTY_PCF_MAX_PIXELS = 256 * 1024 * 1024 };
+enum { PCF_MAX_PROPERTIES = 256, PCF_MAX_GLYPHS = 65534,
+       PCF_MAX_PIXELS = 256 * 1024 * 1024 };
 
 static uint32_t pcf_u16(const uint8_t *p, bool big) {
     return big ? (uint32_t)p[0]*256u+p[1] : (uint32_t)p[1]*256u+p[0];
@@ -52,41 +52,41 @@ static bool pcf_number(const map_t *properties, const char *name, int32_t *out) 
     if (value == NULL || value->atom) return false;
     *out = value->number; return true;
 }
-static gty_status pcf_properties(pcf_table t, map_t *properties) {
-    if (t.size < 12u || (t.format&~63u) != 0u) return GTY_INVALID_DATA;
+static cleartty_status pcf_properties(pcf_table t, map_t *properties) {
+    if (t.size < 12u || (t.format&~63u) != 0u) return CLEARTTY_INVALID_DATA;
     bool big = pcf_big(t); uint32_t count = pcf_u32(t.p+4u,big);
-    if (count > GTY_PCF_MAX_PROPERTIES) return GTY_CAPACITY_EXCEEDED;
+    if (count > PCF_MAX_PROPERTIES) return CLEARTTY_CAPACITY_EXCEEDED;
     uint64_t string_pos = 8u+(uint64_t)count*9u+((4u-count%4u)%4u);
-    if (count == 0u || string_pos+4u > t.size) return GTY_INVALID_DATA;
+    if (count == 0u || string_pos+4u > t.size) return CLEARTTY_INVALID_DATA;
     uint32_t length = pcf_u32(t.p+string_pos,big); const uint8_t *strings = t.p+string_pos+4u;
-    if (!pcf_end(t,string_pos+4u+length)) return GTY_INVALID_DATA;
+    if (!pcf_end(t,string_pos+4u+length)) return CLEARTTY_INVALID_DATA;
     for (uint32_t i = 0u; i < count; ++i) {
         const uint8_t *p = t.p+8u+i*9u; vstr key; pcf_property value = {0};
         if (p[4] > 1u || !pcf_string(strings,length,pcf_u32(p,big),&key) ||
-            key.len == 0u || map_contains(properties,&key)) return GTY_INVALID_DATA;
+            key.len == 0u || map_contains(properties,&key)) return CLEARTTY_INVALID_DATA;
         value.atom = p[4] != 0u;
         if (value.atom) {
-            if (!pcf_string(strings,length,pcf_u32(p+5u,big),&value.text)) return GTY_INVALID_DATA;
+            if (!pcf_string(strings,length,pcf_u32(p+5u,big),&value.text)) return CLEARTTY_INVALID_DATA;
         } else value.number = pcf_i32(pcf_u32(p+5u,big));
         stl_status mapped = map_put(properties,&key,&value);
-        if (mapped != STL_OK) return mapped == STL_OUT_OF_MEMORY ? GTY_OUT_OF_MEMORY :
-            mapped == STL_CAPACITY_EXCEEDED ? GTY_CAPACITY_EXCEEDED : GTY_DEPENDENCY_ERROR;
+        if (mapped != STL_OK) return mapped == STL_OUT_OF_MEMORY ? CLEARTTY_OUT_OF_MEMORY :
+            mapped == STL_CAPACITY_EXCEEDED ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_DEPENDENCY_ERROR;
     }
     static const char *const atoms[] = {"FAMILY_NAME","WEIGHT_NAME","CHARSET_REGISTRY","CHARSET_ENCODING"};
     for (unsigned i = 0u; i < sizeof(atoms)/sizeof(atoms[0]); ++i) {
         vstr key = vstr_from_cstr(atoms[i]); const pcf_property *value = map_get_const(properties,&key);
-        if (value == NULL || !value->atom || value->text.len == 0u) return GTY_INVALID_DATA;
+        if (value == NULL || !value->atom || value->text.len == 0u) return CLEARTTY_INVALID_DATA;
     }
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
-static gty_status pcf_metrics_init(pcf_table t, pcf_metrics *out) {
+static cleartty_status pcf_metrics_init(pcf_table t, pcf_metrics *out) {
     bool compressed = (t.format&256u) != 0u;
     uint32_t start = compressed ? 6u : 8u,stride = compressed ? 5u : 12u;
-    if (t.size < start || (t.format&~319u) != 0u) return GTY_INVALID_DATA;
+    if (t.size < start || (t.format&~319u) != 0u) return CLEARTTY_INVALID_DATA;
     uint32_t count = compressed ? pcf_u16(t.p+4u,pcf_big(t)) : pcf_u32(t.p+4u,pcf_big(t));
-    if (count > GTY_PCF_MAX_GLYPHS) return GTY_CAPACITY_EXCEEDED;
-    if (count == 0u || !pcf_end(t,start+(uint64_t)count*stride)) return GTY_INVALID_DATA;
-    *out = (pcf_metrics){t,count,start,stride}; return GTY_OK;
+    if (count > PCF_MAX_GLYPHS) return CLEARTTY_CAPACITY_EXCEEDED;
+    if (count == 0u || !pcf_end(t,start+(uint64_t)count*stride)) return CLEARTTY_INVALID_DATA;
+    *out = (pcf_metrics){t,count,start,stride}; return CLEARTTY_OK;
 }
 static pcf_metric pcf_read_metric(const uint8_t *p, bool big, bool compressed) {
     int32_t fields[5];
@@ -121,43 +121,43 @@ static bool pcf_accelerator(pcf_table t, FT_Face face, int32_t ascent, int32_t d
 
 /* All views are bounded borrows of the constructor's input. FreeType alone
  * decodes/rasterizes; admission rejects its documented repairs before publish. */
-gty_status gty_font_admit_pcf(vstr bytes,FT_Face face,gty_font_charset *charset) {
+cleartty_status font_admit_pcf(vstr bytes,FT_Face face,font_charset *charset) {
     const uint8_t *p = (const uint8_t *)bytes.data;
     pcf_table tables[9] = {{0}}; uint32_t ranges[9][2],types = 0u;
-    if (bytes.len < 8u || memcmp(p,"\1fcp",4u) != 0) return GTY_INVALID_DATA;
+    if (bytes.len < 8u || memcmp(p,"\1fcp",4u) != 0) return CLEARTTY_INVALID_DATA;
     uint32_t table_count = pcf_u32(p+4u,false);
-    if (table_count > 9u) return GTY_CAPACITY_EXCEEDED;
-    if (table_count < 5u || 8u+(uint64_t)table_count*16u > bytes.len) return GTY_INVALID_DATA;
+    if (table_count > 9u) return CLEARTTY_CAPACITY_EXCEEDED;
+    if (table_count < 5u || 8u+(uint64_t)table_count*16u > bytes.len) return CLEARTTY_INVALID_DATA;
     for (uint32_t i = 0u; i < table_count; ++i) {
         const uint8_t *entry = p+8u+i*16u;
         uint32_t type = pcf_u32(entry,false),format = pcf_u32(entry+4u,false);
         uint32_t size = pcf_u32(entry+8u,false),offset = pcf_u32(entry+12u,false);
         if (type == 0u || type > 256u || (type&(type-1u)) != 0u || (types&type) != 0u ||
             offset%4u != 0u || offset < 8u+table_count*16u || size < 4u ||
-            offset > bytes.len || size > bytes.len-offset || pcf_u32(p+offset,false) != format) return GTY_INVALID_DATA;
+            offset > bytes.len || size > bytes.len-offset || pcf_u32(p+offset,false) != format) return CLEARTTY_INVALID_DATA;
         for (uint32_t j = 0u; j < i; ++j)
-            if ((uint64_t)offset+size > ranges[j][0] && (uint64_t)ranges[j][0]+ranges[j][1] > offset) return GTY_INVALID_DATA;
+            if ((uint64_t)offset+size > ranges[j][0] && (uint64_t)ranges[j][0]+ranges[j][1] > offset) return CLEARTTY_INVALID_DATA;
         ranges[i][0] = offset; ranges[i][1] = size; types |= type;
         unsigned slot = 0u; for (uint32_t t = type; t > 1u; t >>= 1u) ++slot;
         tables[slot] = (pcf_table){p+offset,size,format};
     }
-    if ((types&45u) != 45u || (types&258u) == 0u) return GTY_INVALID_DATA;
+    if ((types&45u) != 45u || (types&258u) == 0u) return CLEARTTY_INVALID_DATA;
     pcf_metrics metrics = {0},ink = {0};
-    gty_status status = pcf_metrics_init(tables[2],&metrics); if (status != GTY_OK) return status;
-    if (face->num_glyphs != (FT_Long)metrics.count+1) return GTY_INVALID_DATA;
+    cleartty_status status = pcf_metrics_init(tables[2],&metrics); if (status != CLEARTTY_OK) return status;
+    if (face->num_glyphs != (FT_Long)metrics.count+1) return CLEARTTY_INVALID_DATA;
     if (tables[4].p != NULL) {
-        status = pcf_metrics_init(tables[4],&ink); if (status != GTY_OK) return status;
-        if (ink.count != metrics.count) return GTY_INVALID_DATA;
+        status = pcf_metrics_init(tables[4],&ink); if (status != CLEARTTY_OK) return status;
+        if (ink.count != metrics.count) return CLEARTTY_INVALID_DATA;
     }
     map_t properties = {0};
     stl_status mapped = map_init_bytes(&properties,sizeof(vstr),_Alignof(vstr),sizeof(pcf_property),
-        _Alignof(pcf_property),GTY_PCF_MAX_PROPERTIES,pcf_property_compare,NULL);
-    if (mapped != STL_OK) return mapped == STL_OUT_OF_MEMORY ? GTY_OUT_OF_MEMORY : GTY_DEPENDENCY_ERROR;
-    status = pcf_properties(tables[0],&properties); if (status != GTY_OK) goto cleanup;
-    status = GTY_INVALID_DATA;
+        _Alignof(pcf_property),PCF_MAX_PROPERTIES,pcf_property_compare,NULL);
+    if (mapped != STL_OK) return mapped == STL_OUT_OF_MEMORY ? CLEARTTY_OUT_OF_MEMORY : CLEARTTY_DEPENDENCY_ERROR;
+    status = pcf_properties(tables[0],&properties); if (status != CLEARTTY_OK) goto cleanup;
+    status = CLEARTTY_INVALID_DATA;
     vstr registry_key = vstr_from_cstr("CHARSET_REGISTRY"),encoding_key = vstr_from_cstr("CHARSET_ENCODING");
     const pcf_property *registry = map_get_const(&properties,&registry_key),*identity = map_get_const(&properties,&encoding_key);
-    if (!gty_font_charset_matches(charset,registry->text,identity->text)) goto cleanup;
+    if (!font_charset_matches(charset,registry->text,identity->text)) goto cleanup;
     int32_t ascent,descent,pixel,point,res_x,res_y;
     if (!pcf_number(&properties,"FONT_ASCENT",&ascent) || !pcf_number(&properties,"FONT_DESCENT",&descent) ||
         !pcf_number(&properties,"PIXEL_SIZE",&pixel) || !pcf_number(&properties,"POINT_SIZE",&point) ||
@@ -181,7 +181,7 @@ gty_status gty_font_admit_pcf(vstr bytes,FT_Face face,gty_font_charset *charset)
         if (!pcf_metric_valid(m)) goto cleanup;
         uint32_t width = (uint32_t)(m.right-m.left),height = (uint32_t)(m.ascent+m.descent),pitch = ((width+7u)/8u+pad-1u)/pad*pad;
         work += (uint64_t)width*height;
-        if (work > GTY_PCF_MAX_PIXELS) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
+        if (work > PCF_MAX_PIXELS) { status = CLEARTTY_CAPACITY_EXCEEDED; goto cleanup; }
         uint32_t offset = pcf_u32(bitmap.p+8u+i*4u,big);
         uint64_t length = (uint64_t)pitch*height;
         if (offset%pad != 0u || offset > data_size || length > data_size-offset ||
@@ -196,7 +196,7 @@ gty_status gty_font_admit_pcf(vstr bytes,FT_Face face,gty_font_charset *charset)
                  (k.left < m.left || k.right > m.right || k.ascent > m.ascent || k.descent > m.descent))) goto cleanup;
         }
         FT_Error error = FT_Load_Glyph(face,i+1u,FT_LOAD_SBITS_ONLY);
-        if (error != 0) { status = error == FT_Err_Out_Of_Memory ? GTY_OUT_OF_MEMORY : GTY_INVALID_DATA; goto cleanup; }
+        if (error != 0) { status = error == FT_Err_Out_Of_Memory ? CLEARTTY_OUT_OF_MEMORY : CLEARTTY_INVALID_DATA; goto cleanup; }
         const FT_Bitmap *decoded = &face->glyph->bitmap;
         if (face->glyph->format != FT_GLYPH_FORMAT_BITMAP || face->glyph->advance.x != m.advance*64 ||
             face->glyph->bitmap_left != m.left || face->glyph->bitmap_top != m.ascent ||
@@ -227,7 +227,7 @@ gty_status gty_font_admit_pcf(vstr bytes,FT_Face face,gty_font_charset *charset)
         if (index == 65535u) { if (cp == default_cp || FT_Get_Char_Index(face,cp) != 0u) goto cleanup; continue; }
         uint32_t scalar;
         if (index >= metrics.count || FT_Get_Char_Index(face,cp) != index+1u) goto cleanup;
-        status = gty_font_charset_scalar(charset,cp,&scalar); if (status != GTY_OK) goto cleanup; status = GTY_INVALID_DATA;
+        status = font_charset_scalar(charset,cp,&scalar); if (status != CLEARTTY_OK) goto cleanup; status = CLEARTTY_INVALID_DATA;
     }
     for (unsigned slot = 6u; slot <= 7u; ++slot) {
         pcf_table t = tables[slot]; if (t.p == NULL) continue;
@@ -246,7 +246,7 @@ gty_status gty_font_admit_pcf(vstr bytes,FT_Face face,gty_font_charset *charset)
             }
         }
     }
-    status = GTY_OK;
+    status = CLEARTTY_OK;
 cleanup:
     map_destroy(&properties); return status;
 }

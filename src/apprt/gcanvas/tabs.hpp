@@ -49,14 +49,14 @@ struct TabBarRelease {
 };
 
 struct Dividers {
-    std::array<gty_split_divider, GTY_SPLIT_MAX_PANES - 1> items{};
+    std::array<cleartty_split_divider, CLEARTTY_SPLIT_MAX_PANES - 1> items{};
     uint32_t count = 0;
 
-    std::optional<gty_split_divider> hit(double col, double row) const;
+    std::optional<cleartty_split_divider> hit(double col, double row) const;
 };
 
 struct DividerDrag {
-    gty_split_divider divider;
+    cleartty_split_divider divider;
     double grab_offset;
 
     int32_t position(double col, double row, uint16_t cols, uint16_t rows) const;
@@ -93,7 +93,7 @@ public:
     canvas_terminal* at(size_t index) const { return pane(index, focused(index)); }
     canvas_terminal* pane(size_t index, uint32_t slot) const { return tabs_[index].panes[slot].get(); }
     uint32_t focused(size_t index) const { return tabs_[index].layout.focused_pane; }
-    gty_tab_projection project(size_t index, uint16_t cols, uint16_t rows) const;
+    cleartty_tab_projection project(size_t index, uint16_t cols, uint16_t rows) const;
     const char* split(bool vertical, uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height);
     void close_pane(size_t index, uint32_t slot);
     void focus_pane(uint32_t slot);
@@ -120,8 +120,8 @@ private:
     };
     struct Tab {
         uint32_t id;
-        gty_tab_topology layout{};
-        std::array<std::unique_ptr<canvas_terminal, CloseTerminal>, GTY_SPLIT_MAX_PANES> panes;
+        cleartty_tab_topology layout{};
+        std::array<std::unique_ptr<canvas_terminal, CloseTerminal>, CLEARTTY_SPLIT_MAX_PANES> panes;
         TabName name;
     };
     struct Bar {
@@ -131,7 +131,7 @@ private:
     Bar bar(int width) const;
 
     const canvas_settings& settings_;
-    gty_window_tabs order_{0, 0, 1};
+    cleartty_window_tabs order_{0, 0, 1};
     std::vector<Tab> tabs_;
 };
 

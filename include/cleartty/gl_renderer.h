@@ -5,10 +5,10 @@
 #include <cleartty/font.h>
 #include <cleartty/gpu_budget.h>
 
-typedef struct gty_gl_renderer gty_gl_renderer;
-enum { GTY_GL_MAX_GRID_CELLS = GTY_RENDER_MAX_GRID_CELLS };
+typedef struct cleartty_gl_renderer cleartty_gl_renderer;
+enum { CLEARTTY_GL_MAX_GRID_CELLS = CLEARTTY_RENDER_MAX_GRID_CELLS };
 
-typedef struct gty_gl_renderer_config {
+typedef struct cleartty_gl_renderer_config {
     /* Required copied CPU allocator. Context/code outlive this renderer AND
      * buffers transferred from its CPU candidate. Metadata retains its original
      * allocator; successful update moves the candidate's buffer allocator.
@@ -17,17 +17,17 @@ typedef struct gty_gl_renderer_config {
      * Native/driver and logical GPU storage remain separate domains. */
     stl_allocator allocator;
     void *native_window; /* Borrowed HWND with CS_OWNDC; outlives renderer. */
-    gty_gpu_budget *gpu_budget; /* Required active process owner; outlives renderer. */
+    cleartty_gpu_budget *gpu_budget; /* Required active process owner; outlives renderer. */
     uint32_t rows, cols; /* At most 4096 each, 1,048,576 cells total. */
     uint32_t cell_width, cell_height;
     uint32_t atlas_width, atlas_height;
     const uint8_t *atlas_pixels; /* Tightly packed in atlas_format; copied by create. */
     size_t atlas_length;
     /* Optional borrow. Derives cell/atlas settings and enables row shaping. */
-    gty_font *font;
+    cleartty_font *font;
     bool show_cursor;
     /* WCAG color-pair ratio, 1..21; zero preserves the default 1 (disabled).
-     * Applies before atlas coverage; GTY_CELL_NO_MIN_CONTRAST bypasses it.
+     * Applies before atlas coverage; CLEARTTY_CELL_NO_MIN_CONTRAST bypasses it.
      * Unattainable ratios use the black/white endpoint with greater contrast. */
     float min_contrast;
     /* Default false. Remaps R8 coverage to preserve apparent text weight in
@@ -52,15 +52,15 @@ typedef struct gty_gl_renderer_config {
     uint32_t cursor_blink_interval_ms;
     /* Required opaque sRGB 0xRRGGBBAA, including when initially hidden. */
     uint32_t cursor_color, cursor_text_color;
-    gty_atlas_format atlas_format; /* Default R8; RGBA8 is premultiplied, flags/tape select color interpretation. */
-} gty_gl_renderer_config;
+    cleartty_atlas_format atlas_format; /* Default R8; RGBA8 is premultiplied, flags/tape select color interpretation. */
+} cleartty_gl_renderer_config;
 
 /* Allocates CPU state only using config.allocator. Missing allocator is
  * INVALID_ARGUMENT, selected allocation/capacity failures propagate with no
  * published owner. GL initialization happens in thread_enter. Example:
- * config.allocator=gty_heap_allocator(); create(&config,&renderer). */
-gty_status gty_gl_renderer_create(const gty_gl_renderer_config *config,
-                                  gty_gl_renderer **out_renderer);
+ * config.allocator=cleartty_heap_allocator(); create(&config,&renderer). */
+cleartty_status cleartty_gl_renderer_create(const cleartty_gl_renderer_config *config,
+                                  cleartty_gl_renderer **out_renderer);
 /* The backend resize hook retains the WGL context/programs/atlas/object names,
  * replaces only grid buffer storage and clears uploaded cell count. Same limits
  * as create; exclusively render-thread-owned. Re-upload the complete snapshot
@@ -77,20 +77,20 @@ gty_status gty_gl_renderer_create(const gty_gl_renderer_config *config,
  * text step charges the uploaded program work, including partial-prefix draws.
  * Upload returns CAPACITY_EXCEEDED; frame status reports it for excess draws.
  * Rendering errors require owner shutdown. */
-gty_render_thread_backend gty_gl_renderer_backend(gty_gl_renderer *renderer);
+cleartty_render_thread_backend cleartty_gl_renderer_backend(cleartty_gl_renderer *renderer);
 
 /* Render-thread-only. One packed 0xRRGGBBAA value per grid cell. */
-gty_status gty_gl_renderer_upload_backgrounds(gty_gl_renderer *renderer,
+cleartty_status cleartty_gl_renderer_upload_backgrounds(cleartty_gl_renderer *renderer,
                                               const uint32_t *rgba,
                                               size_t count);
 /* Render-thread-only current read-framebuffer readback; normally the offscreen
  * render target remains bound here, including after present. Lower-left origin. */
-gty_status gty_gl_renderer_read_pixels(gty_gl_renderer *renderer,
+cleartty_status cleartty_gl_renderer_read_pixels(cleartty_gl_renderer *renderer,
                                        uint32_t x, uint32_t y,
                                        uint32_t width, uint32_t height,
                                        uint8_t *rgba, size_t capacity);
-gty_status gty_gl_renderer_last_status(gty_gl_renderer *renderer);
+cleartty_status cleartty_gl_renderer_last_status(cleartty_gl_renderer *renderer);
 /* Call after render-thread stop has released its context. */
-gty_status gty_gl_renderer_destroy(gty_gl_renderer *renderer);
+cleartty_status cleartty_gl_renderer_destroy(cleartty_gl_renderer *renderer);
 
 #endif

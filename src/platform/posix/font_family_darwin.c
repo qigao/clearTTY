@@ -11,7 +11,7 @@ static double target_weight(uint32_t weight) {
     return traits[slot] + (traits[slot+1u] - traits[slot]) * (double)(weight % 100u) / 100.0;
 }
 
-gty_status gty_native_font_family_select(vstr family, uint32_t weight, gty_native_font_face *out) {
+cleartty_status native_font_family_select(vstr family, uint32_t weight, native_font_face *out) {
     CFStringRef requested = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)family.data,
         (CFIndex)family.len, kCFStringEncodingUTF8, false);
     CFArrayRef families = NULL, matches = NULL;
@@ -21,20 +21,20 @@ gty_status gty_native_font_family_select(vstr family, uint32_t weight, gty_nativ
     CTFontRef best = NULL;
     CFStringRef postscript = NULL;
     CFTypeRef url = NULL;
-    gty_status status = GTY_OUT_OF_MEMORY;
+    cleartty_status status = CLEARTTY_OUT_OF_MEMORY;
     if (requested == NULL) goto cleanup;
     families = CTFontManagerCopyAvailableFontFamilyNames();
-    if (families == NULL) { status = GTY_DEPENDENCY_ERROR; goto cleanup; }
+    if (families == NULL) { status = CLEARTTY_DEPENDENCY_ERROR; goto cleanup; }
     CFStringRef canonical = NULL;
     const CFIndex family_count = CFArrayGetCount(families);
-    if (family_count > 4096) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
+    if (family_count > 4096) { status = CLEARTTY_CAPACITY_EXCEEDED; goto cleanup; }
     for (CFIndex i = 0; i < family_count; ++i) {
         CFStringRef name = (CFStringRef)CFArrayGetValueAtIndex(families, i);
         if (CFStringCompare(requested, name, kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
             canonical = name; break;
         }
     }
-    if (canonical == NULL) { status = GTY_INVALID_DATA; goto cleanup; }
+    if (canonical == NULL) { status = CLEARTTY_INVALID_DATA; goto cleanup; }
     const void *keys[] = {kCTFontFamilyNameAttribute};
     const void *values[] = {canonical};
     attributes = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 1,
@@ -44,21 +44,21 @@ gty_status gty_native_font_family_select(vstr family, uint32_t weight, gty_nativ
     query = CTFontDescriptorCreateWithAttributes(attributes);
     if (query == NULL) goto cleanup;
     matches = CTFontDescriptorCreateMatchingFontDescriptors(query, mandatory);
-    if (matches == NULL) { status = GTY_INVALID_DATA; goto cleanup; }
+    if (matches == NULL) { status = CLEARTTY_INVALID_DATA; goto cleanup; }
     const CFIndex count = CFArrayGetCount(matches);
-    if (count > 1024) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
+    if (count > 1024) { status = CLEARTTY_CAPACITY_EXCEEDED; goto cleanup; }
     const double wanted = target_weight(weight);
     double best_distance = 3.0, best_weight = 0.0;
     for (CFIndex i = 0; i < count; ++i) {
         CTFontDescriptorRef descriptor = (CTFontDescriptorRef)CFArrayGetValueAtIndex(matches, i);
         CTFontRef candidate = CTFontCreateWithFontDescriptor(descriptor, 0.0, NULL);
-        if (candidate == NULL) { status = GTY_DEPENDENCY_ERROR; goto cleanup; }
+        if (candidate == NULL) { status = CLEARTTY_DEPENDENCY_ERROR; goto cleanup; }
         CFStringRef actual = CTFontCopyFamilyName(candidate);
         CFDictionaryRef traits = CTFontCopyTraits(candidate);
         if (actual == NULL || traits == NULL) {
             if (traits != NULL) CFRelease(traits);
             if (actual != NULL) CFRelease(actual);
-            CFRelease(candidate); status = GTY_DEPENDENCY_ERROR; goto cleanup;
+            CFRelease(candidate); status = CLEARTTY_DEPENDENCY_ERROR; goto cleanup;
         }
         CFNumberRef native_weight = (CFNumberRef)CFDictionaryGetValue(traits, kCTFontWeightTrait);
         double measured = 0.0;
@@ -74,18 +74,18 @@ gty_status gty_native_font_family_select(vstr family, uint32_t weight, gty_nativ
             best = candidate; best_distance = distance; best_weight = measured;
         } else CFRelease(candidate);
     }
-    status = GTY_INVALID_DATA;
+    status = CLEARTTY_INVALID_DATA;
     if (best == NULL) goto cleanup;
     postscript = CTFontCopyPostScriptName(best);
     url = CTFontCopyAttribute(best, kCTFontURLAttribute);
     if (postscript == NULL || url == NULL || CFGetTypeID(url) != CFURLGetTypeID()) goto cleanup;
     if (!CFStringGetCString(postscript, out->postscript, (CFIndex)sizeof(out->postscript), kCFStringEncodingUTF8) ||
         !CFURLGetFileSystemRepresentation((CFURLRef)url, true, (UInt8 *)out->path, (CFIndex)sizeof(out->path))) {
-        status = GTY_CAPACITY_EXCEEDED; goto cleanup;
+        status = CLEARTTY_CAPACITY_EXCEEDED; goto cleanup;
     }
     if (out->path[0] == '\0' || out->postscript[0] == '\0') goto cleanup;
     out->index = UINT32_MAX;
-    status = GTY_OK;
+    status = CLEARTTY_OK;
 cleanup:
     if (url != NULL) CFRelease(url);
     if (postscript != NULL) CFRelease(postscript);

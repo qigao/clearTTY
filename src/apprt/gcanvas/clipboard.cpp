@@ -13,7 +13,7 @@ namespace cleartty {
 std::string read_clipboard(gcanvas::Window& window, std::size_t maximum) {
 #if defined(__linux__)
     (void)window;
-    // gCanvas 0.0.9's Linux window initializes the same GLFW instance.
+    // The Linux gCanvas window initializes the same GLFW instance.
     glfwGetError(nullptr);
     const char* text = glfwGetClipboardString(nullptr);
     const int status = glfwGetError(nullptr);

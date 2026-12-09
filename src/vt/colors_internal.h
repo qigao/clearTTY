@@ -6,5 +6,5 @@
  * candidate state and synchronously borrows the final reply through parser sink.
  * Reply owns one exact selected Screen-allocator extent; allocation/sink failure
  * destroys it without committing colors, override provenance or damage. */
-gty_status gty_osc_colors(gty_vt_parser *parser, vstr command, bool bel);
+cleartty_status osc_colors(cleartty_vt_parser *parser, vstr command, bool bel);
 #endif

@@ -9,69 +9,69 @@
 #include <stdlib.h>
 #include <string.h>
 
-static gty_cell blank_cell(const gty_screen *screen) {
-    gty_cell cell = screen->current;
+static cleartty_cell blank_cell(const cleartty_screen *screen) {
+    cleartty_cell cell = screen->current;
     /* current carries a canonical blank, including an owned underline color. */
     cell.width = 1u;
-    cell.flags &= (uint8_t)~GTY_CELL_CONTINUATION;
-    cell.attrs &= GTY_ATTR_CELL_MASK;
+    cell.flags &= (uint8_t)~CLEARTTY_CELL_CONTINUATION;
+    cell.attrs &= CLEARTTY_ATTR_CELL_MASK;
     return cell;
 }
 
-static void set_wrap(gty_screen *screen, uint32_t row, uint32_t wrap_at);
+static void set_wrap(cleartty_screen *screen, uint32_t row, uint32_t wrap_at);
 
-gty_status gty_screen_set_synchronized_output(gty_screen *screen, bool enabled) {
-    if (screen == NULL || screen->cells == NULL) return GTY_INVALID_ARGUMENT;
+cleartty_status cleartty_screen_set_synchronized_output(cleartty_screen *screen, bool enabled) {
+    if (screen == NULL || screen->cells == NULL) return CLEARTTY_INVALID_ARGUMENT;
     if (enabled) {
-        if (screen->_sync_until_ms != 0u) return GTY_OK;
-        if (screen->clock_ms > UINT64_MAX-GTY_SYNCHRONIZED_OUTPUT_TIMEOUT_MS) return GTY_CAPACITY_EXCEEDED;
-        screen->_sync_until_ms = screen->clock_ms+GTY_SYNCHRONIZED_OUTPUT_TIMEOUT_MS;
+        if (screen->_sync_until_ms != 0u) return CLEARTTY_OK;
+        if (screen->clock_ms > UINT64_MAX-CLEARTTY_SYNCHRONIZED_OUTPUT_TIMEOUT_MS) return CLEARTTY_CAPACITY_EXCEEDED;
+        screen->_sync_until_ms = screen->clock_ms+CLEARTTY_SYNCHRONIZED_OUTPUT_TIMEOUT_MS;
     } else if (screen->_sync_until_ms != 0u) {
         screen->_sync_until_ms = 0u;
-        gty_screen_mark_all_dirty(screen);
+        cleartty_screen_mark_all_dirty(screen);
     }
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-gty_status gty_screen_advance_time(gty_screen *screen, uint64_t now_ms, uint32_t *out_delay) {
+cleartty_status cleartty_screen_advance_time(cleartty_screen *screen, uint64_t now_ms, uint32_t *out_delay) {
     if (screen == NULL || screen->cells == NULL || out_delay == NULL || now_ms < screen->clock_ms)
-        return GTY_INVALID_ARGUMENT;
+        return CLEARTTY_INVALID_ARGUMENT;
     uint32_t delay;
-    gty_status status = gty_images_advance(screen,now_ms,&delay);
-    if (status != GTY_OK) return status;
+    cleartty_status status = images_advance(screen,now_ms,&delay);
+    if (status != CLEARTTY_OK) return status;
     screen->clock_ms = now_ms;
     if (screen->_sync_until_ms != 0u) {
         if (now_ms >= screen->_sync_until_ms) {
-            screen->_sync_until_ms = 0u; gty_screen_mark_all_dirty(screen);
+            screen->_sync_until_ms = 0u; cleartty_screen_mark_all_dirty(screen);
         } else {
             uint32_t remaining = (uint32_t)(screen->_sync_until_ms-now_ms);
             if (remaining < delay) delay = remaining;
         }
     }
-    *out_delay = delay; return GTY_OK;
+    *out_delay = delay; return CLEARTTY_OK;
 }
 
-static void break_wrap(gty_screen *screen, uint32_t first, uint32_t last) {
+static void break_wrap(cleartty_screen *screen, uint32_t first, uint32_t last) {
     uint32_t row;
     if (first != 0u) set_wrap(screen, first - 1u, 0u);
     else if (!screen->alternate_active && screen->history_count != 0u) {
         uint32_t slot = (screen->history_start + screen->history_count - 1u) % screen->history_capacity;
         if (screen->history_row_states[slot].wrap_at != 0u) {
             screen->history_row_states[slot].wrap_at = 0u;
-            screen->history_row_tokens[slot] = gty_screen_issue_row_token(screen);
-            gty_screen_mark_all_dirty(screen);
+            screen->history_row_tokens[slot] = screen_issue_row_token(screen);
+            cleartty_screen_mark_all_dirty(screen);
         }
     }
     for (row = first; row <= last; ++row) screen->row_states[row].wrap_at = 0u;
 }
 
-static void mark_row(gty_screen *screen, uint32_t row) {
-    if (screen->view_offset != 0u) { gty_screen_mark_all_dirty(screen); return; }
+static void mark_row(cleartty_screen *screen, uint32_t row) {
+    if (screen->view_offset != 0u) { cleartty_screen_mark_all_dirty(screen); return; }
     screen->dirty_words[row / 64u] |= UINT64_C(1) << (row % 64u);
     ++screen->generation;
 }
 
-uint64_t gty_screen_issue_row_token(gty_screen *screen) {
+uint64_t screen_issue_row_token(cleartty_screen *screen) {
     uint64_t token = screen->next_row_token;
     if (token != 0u)
         screen->next_row_token = token == UINT64_MAX ? 0u : token + 1u;
@@ -80,19 +80,19 @@ uint64_t gty_screen_issue_row_token(gty_screen *screen) {
 
 /* Soft/hard connection changes alter logical copy/search even when cells stay
  * identical. Retained selections must observe that row-version change. */
-static void set_wrap(gty_screen *screen, uint32_t row, uint32_t wrap_at) {
+static void set_wrap(cleartty_screen *screen, uint32_t row, uint32_t wrap_at) {
     if (screen->row_states[row].wrap_at == wrap_at) return;
     screen->row_states[row].wrap_at = wrap_at;
-    screen->row_tokens[row] = gty_screen_issue_row_token(screen);
+    screen->row_tokens[row] = screen_issue_row_token(screen);
     mark_row(screen, row);
 }
 
-static void clear_cells(gty_screen *screen, size_t first, size_t count) {
-    const gty_cell blank = blank_cell(screen);
+static void clear_cells(cleartty_screen *screen, size_t first, size_t count) {
+    const cleartty_cell blank = blank_cell(screen);
     size_t index;
     /* Replacing either half removes the whole old wide glyph. */
     if (count == 0u) return;
-    if (gty_cell_is_continuation(&screen->cells[first]) && first % screen->cols != 0u) {
+    if (cleartty_cell_is_continuation(&screen->cells[first]) && first % screen->cols != 0u) {
         --first; ++count;
     }
     if (screen->cells[first + count - 1u].width == 2u &&
@@ -101,115 +101,115 @@ static void clear_cells(gty_screen *screen, size_t first, size_t count) {
         uint32_t begin = index == first / screen->cols ? (uint32_t)(first % screen->cols) : 0u;
         uint32_t end = index == (first + count - 1u) / screen->cols ?
             (uint32_t)((first + count - 1u) % screen->cols) + 1u : screen->cols;
-        gty_row_state *state = &screen->row_states[index];
+        cleartty_row_state *state = &screen->row_states[index];
         if (end >= state->used && begin < state->used) state->used = begin;
-        screen->row_tokens[index] = gty_screen_issue_row_token(screen);
+        screen->row_tokens[index] = screen_issue_row_token(screen);
     }
     for (index = 0u; index < count; ++index)
         screen->cells[first + index] = blank;
 }
 
-gty_status gty_screen_init(stl_allocator allocator, gty_screen *screen, uint32_t rows, uint32_t cols) {
-    return gty_screen_init_with_history(allocator, screen, rows, cols, 0u);
+cleartty_status cleartty_screen_init(stl_allocator allocator, cleartty_screen *screen, uint32_t rows, uint32_t cols) {
+    return cleartty_screen_init_with_history(allocator, screen, rows, cols, 0u);
 }
 
-gty_status gty_screen_init_with_history(stl_allocator allocator, gty_screen *screen, uint32_t rows, uint32_t cols,
+cleartty_status cleartty_screen_init_with_history(stl_allocator allocator, cleartty_screen *screen, uint32_t rows, uint32_t cols,
                                         uint32_t history_rows) {
     size_t cell_count;
     size_t history_count, history_bytes;
-    if (screen == NULL || !gty_allocator_valid(allocator) || rows == 0u || cols == 0u ||
-        rows > GTY_MAX_SCREEN_ROWS || cols > GTY_MAX_SCREEN_COLS ||
-        !gty_size_mul((size_t)rows, (size_t)cols, &cell_count))
-        return GTY_INVALID_ARGUMENT;
-    if (history_rows > GTY_HISTORY_MAX_ROWS ||
-        !gty_size_mul((size_t)history_rows, (size_t)cols, &history_count) ||
-        !gty_size_mul(history_count, sizeof(gty_cell), &history_bytes) ||
-        history_bytes > GTY_HISTORY_MAX_BYTES) return GTY_CAPACITY_EXCEEDED;
-    *screen = (gty_screen){0};
+    if (screen == NULL || !allocator_valid(allocator) || rows == 0u || cols == 0u ||
+        rows > CLEARTTY_MAX_SCREEN_ROWS || cols > CLEARTTY_MAX_SCREEN_COLS ||
+        !size_mul((size_t)rows, (size_t)cols, &cell_count))
+        return CLEARTTY_INVALID_ARGUMENT;
+    if (history_rows > CLEARTTY_HISTORY_MAX_ROWS ||
+        !size_mul((size_t)history_rows, (size_t)cols, &history_count) ||
+        !size_mul(history_count, sizeof(cleartty_cell), &history_bytes) ||
+        history_bytes > CLEARTTY_HISTORY_MAX_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
+    *screen = (cleartty_screen){0};
     screen->_allocator = allocator;
     screen->dirty_word_count = ((size_t)rows + 63u) / 64u;
     void *arrays[13] = {0};
     const size_t counts[13] = {cell_count, cell_count, screen->dirty_word_count,
         rows, rows, rows, rows, history_count, history_rows, history_rows,
         (size_t)rows*(cols+1u), (size_t)rows*(cols+1u), (size_t)history_rows*(cols+1u)};
-    const size_t sizes[13] = {sizeof(gty_cell), sizeof(gty_cell), sizeof(uint64_t),
-        sizeof(uint64_t), sizeof(uint64_t), sizeof(gty_row_state), sizeof(gty_row_state),
-        sizeof(gty_cell), sizeof(uint64_t), sizeof(gty_row_state), 1u, 1u, 1u};
-    gty_status status = GTY_OK;
-    for (size_t i = 0u; i < 13u && status == GTY_OK; ++i)
-        if (counts[i] != 0u) status = gty_array_allocate(allocator, counts[i], sizes[i], &arrays[i], &screen->_array_bytes[i]);
+    const size_t sizes[13] = {sizeof(cleartty_cell), sizeof(cleartty_cell), sizeof(uint64_t),
+        sizeof(uint64_t), sizeof(uint64_t), sizeof(cleartty_row_state), sizeof(cleartty_row_state),
+        sizeof(cleartty_cell), sizeof(uint64_t), sizeof(cleartty_row_state), 1u, 1u, 1u};
+    cleartty_status status = CLEARTTY_OK;
+    for (size_t i = 0u; i < 13u && status == CLEARTTY_OK; ++i)
+        if (counts[i] != 0u) status = array_allocate(allocator, counts[i], sizes[i], &arrays[i], &screen->_array_bytes[i]);
     screen->cells = arrays[0]; screen->other_cells = arrays[1]; screen->dirty_words = arrays[2];
     screen->row_tokens = arrays[3]; screen->other_row_tokens = arrays[4];
     screen->row_states = arrays[5]; screen->other_row_states = arrays[6];
     screen->history_cells = arrays[7]; screen->history_row_tokens = arrays[8]; screen->history_row_states = arrays[9];
     screen->semantic_marks = arrays[10]; screen->other_semantic_marks = arrays[11];
     screen->history_semantic_marks = arrays[12];
-    if (status == GTY_OK) status = gty_grapheme_store_create(allocator, &screen->graphemes);
-    if (status != GTY_OK) {
-        gty_screen_destroy(screen); return status;
+    if (status == CLEARTTY_OK) status = cleartty_grapheme_store_create(allocator, &screen->graphemes);
+    if (status != CLEARTTY_OK) {
+        cleartty_screen_destroy(screen); return status;
     }
     screen->rows = rows;
     screen->cols = cols;
     screen->history_capacity = history_rows;
     screen->next_row_token = 1u;
-    screen->initial_cursor_style = GTY_CURSOR_DEFAULT_STYLE;
-    screen->colors = gty_terminal_colors_defaults();
-    gty_screen_reset(screen);
-    return GTY_OK;
+    screen->initial_cursor_style = CLEARTTY_CURSOR_DEFAULT_STYLE;
+    screen->colors = cleartty_terminal_colors_defaults();
+    cleartty_screen_reset(screen);
+    return CLEARTTY_OK;
 }
 
-void gty_screen_destroy(gty_screen *screen) {
+void cleartty_screen_destroy(cleartty_screen *screen) {
     if (screen == NULL) return;
-    gty_images_destroy(screen->images);
-    gty_hyperlinks_destroy(screen->hyperlinks);
-    gty_grapheme_store_destroy(screen->graphemes);
+    images_destroy(screen->images);
+    hyperlinks_destroy(screen->hyperlinks);
+    cleartty_grapheme_store_destroy(screen->graphemes);
     void *arrays[13] = {screen->cells, screen->other_cells, screen->dirty_words,
         screen->row_tokens, screen->other_row_tokens, screen->row_states, screen->other_row_states,
         screen->history_cells, screen->history_row_tokens, screen->history_row_states,
         screen->semantic_marks, screen->other_semantic_marks, screen->history_semantic_marks};
     for (size_t i = 0u; i < 13u; ++i) if (arrays[i] != NULL)
         screen->_allocator.deallocate(screen->_allocator.context, arrays[i], screen->_array_bytes[i]);
-    *screen = (gty_screen){0};
+    *screen = (cleartty_screen){0};
 }
 
-void gty_screen_soft_reset(gty_screen *screen) {
+void cleartty_screen_soft_reset(cleartty_screen *screen) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL) return;
-    (void)gty_screen_set_synchronized_output(screen,false);
+    (void)cleartty_screen_set_synchronized_output(screen,false);
     screen->active_hyperlink = 0u;
     screen->origin_mode = screen->insert_mode = false;
     screen->auto_wrap = true;
     screen->input_modes.application_cursor = false;
     screen->input_modes.application_keypad = false;
-    screen->charsets = (gty_charset_state){{0}, 0u, GTY_CHARSET_NO_SINGLE_SHIFT};
+    screen->charsets = (cleartty_charset_state){{0}, 0u, CLEARTTY_CHARSET_NO_SINGLE_SHIFT};
     screen->scroll_top = 0u;
     screen->scroll_bottom = screen->rows - 1u;
     screen->cursor_visible = true;
     screen->cursor_style = screen->initial_cursor_style;
     if (screen->cursor_col == screen->cols) --screen->cursor_col;
-    screen->current = (gty_cell){
-        (uint32_t)' ', 0u, 0u, 0u, 1u, GTY_CELL_FG_DEFAULT|GTY_CELL_BG_DEFAULT
+    screen->current = (cleartty_cell){
+        (uint32_t)' ', 0u, 0u, 0u, 1u, CLEARTTY_CELL_FG_DEFAULT|CLEARTTY_CELL_BG_DEFAULT
     };
-    screen->color_metadata = (gty_grapheme_metadata){GTY_COLOR_DEFAULT, 0u, GTY_COLOR_DIRECT, 0u};
+    screen->color_metadata = (cleartty_grapheme_metadata){CLEARTTY_COLOR_DEFAULT, 0u, CLEARTTY_COLOR_DIRECT, 0u};
     screen->saved_cursor[screen->alternate_active ? 1u : 0u] =
-        (gty_saved_cursor){0u, 0u, screen->current, false, true, screen->charsets, screen->color_metadata};
+        (cleartty_saved_cursor){0u, 0u, screen->current, false, true, screen->charsets, screen->color_metadata};
 }
 
-void gty_screen_reset(gty_screen *screen) {
+void cleartty_screen_reset(cleartty_screen *screen) {
     size_t count, index;
     if (screen == NULL || screen->cells == NULL) return;
-    screen->shell_directory = (gty_shell_directory){0};
-    screen->progress = (gty_progress){0};
-    screen->dynamic_colors = gty_dynamic_colors_initial(&screen->colors);
-    gty_images_clear(screen, true);
+    screen->shell_directory = (cleartty_shell_directory){0};
+    screen->progress = (cleartty_progress){0};
+    screen->dynamic_colors = cleartty_dynamic_colors_initial(&screen->colors);
+    images_clear(screen, true);
     screen->grapheme_pending = false;
-    gty_grapheme_store_clear(screen->graphemes);
-    gty_hyperlinks_destroy(screen->hyperlinks);
+    cleartty_grapheme_store_clear(screen->graphemes);
+    hyperlinks_destroy(screen->hyperlinks);
     screen->hyperlinks = NULL; screen->hyperlink_rejections = 0u;
     if (screen->alternate_active) {
-        gty_cell *swap = screen->cells;
+        cleartty_cell *swap = screen->cells;
         uint64_t *tokens = screen->row_tokens;
-        gty_row_state *states = screen->row_states;
+        cleartty_row_state *states = screen->row_states;
         screen->cells = screen->other_cells;
         screen->other_cells = swap;
         screen->row_tokens = screen->other_row_tokens;
@@ -221,76 +221,76 @@ void gty_screen_reset(gty_screen *screen) {
         screen->other_semantic_marks = marks;
     }
     screen->alternate_active = false;
-    screen->input_modes = (gty_vt_input_modes){0};
+    screen->input_modes = (cleartty_vt_input_modes){0};
     memset(screen->_keyboard,0,sizeof(screen->_keyboard));
     memset(screen->shell_state,0,sizeof(screen->shell_state));
     memset(screen->semantic_marks,0,(size_t)screen->rows*(screen->cols+1u));
     memset(screen->other_semantic_marks,0,(size_t)screen->rows*(screen->cols+1u));
     if (screen->history_capacity != 0u)
         memset(screen->history_semantic_marks,0,(size_t)screen->history_capacity*(screen->cols+1u));
-    gty_screen_soft_reset(screen);
+    cleartty_screen_soft_reset(screen);
     screen->cursor_row = 0u;
     screen->cursor_col = 0u;
     screen->history_count = screen->history_start = screen->view_offset = 0u;
-    screen->_browse.point = (gty_text_point){0}; screen->_browse.preferred_col = 0u;
+    screen->_browse.point = (cleartty_text_point){0}; screen->_browse.preferred_col = 0u;
     memset(screen->tab_stops, 0, sizeof(screen->tab_stops));
-    for (index = 8u; index < GTY_MAX_SCREEN_COLS; index += 8u)
+    for (index = 8u; index < CLEARTTY_MAX_SCREEN_COLS; index += 8u)
         screen->tab_stops[index / 64u] |= UINT64_C(1) << (index % 64u);
     count = (size_t)screen->rows * (size_t)screen->cols;
-    memset(screen->row_states, 0, (size_t)screen->rows * sizeof(gty_row_state));
-    memset(screen->other_row_states, 0, (size_t)screen->rows * sizeof(gty_row_state));
+    memset(screen->row_states, 0, (size_t)screen->rows * sizeof(cleartty_row_state));
+    memset(screen->other_row_states, 0, (size_t)screen->rows * sizeof(cleartty_row_state));
     clear_cells(screen, 0u, count);
     for (index = 0u; index < count; ++index) screen->other_cells[index] = blank_cell(screen);
     for (index = 0u; index < screen->rows; ++index)
-        screen->other_row_tokens[index] = gty_screen_issue_row_token(screen);
+        screen->other_row_tokens[index] = screen_issue_row_token(screen);
     screen->saved_cursor[0] = screen->saved_cursor[1] =
-        (gty_saved_cursor){0u, 0u, screen->current, false, true, screen->charsets, screen->color_metadata};
-    gty_screen_mark_all_dirty(screen);
+        (cleartty_saved_cursor){0u, 0u, screen->current, false, true, screen->charsets, screen->color_metadata};
+    cleartty_screen_mark_all_dirty(screen);
 }
 
-const gty_cell *gty_screen_cell(const gty_screen *screen, uint32_t row, uint32_t col) {
+const cleartty_cell *cleartty_screen_cell(const cleartty_screen *screen, uint32_t row, uint32_t col) {
     if (screen == NULL || row >= screen->rows || col >= screen->cols) return NULL;
     return &screen->cells[(size_t)row * screen->cols + col];
 }
 
-const gty_cell *gty_screen_logical_cell(const gty_screen *screen, uint32_t row, uint32_t col) {
+const cleartty_cell *cleartty_screen_logical_cell(const cleartty_screen *screen, uint32_t row, uint32_t col) {
     if (screen == NULL || screen->cells == NULL || col >= screen->cols ||
         row >= screen->rows + (screen->alternate_active ? 0u : screen->history_count)) return NULL;
-    if (screen->alternate_active) return gty_screen_cell(screen, row, col);
+    if (screen->alternate_active) return cleartty_screen_cell(screen, row, col);
     if (row < screen->history_count) {
         uint32_t slot = (screen->history_start + row) % screen->history_capacity;
         return &screen->history_cells[(size_t)slot * screen->cols + col];
     }
-    return gty_screen_cell(screen, row - screen->history_count, col);
+    return cleartty_screen_cell(screen, row - screen->history_count, col);
 }
 
-const gty_cell *gty_screen_view_cell(const gty_screen *screen, uint32_t row, uint32_t col) {
+const cleartty_cell *cleartty_screen_view_cell(const cleartty_screen *screen, uint32_t row, uint32_t col) {
     if (screen == NULL || row >= screen->rows) return NULL;
-    return gty_screen_logical_cell(screen,
+    return cleartty_screen_logical_cell(screen,
         row + (screen->alternate_active ? 0u : screen->history_count - screen->view_offset), col);
 }
 
-gty_status gty_screen_text_row(const gty_screen *screen, uint32_t row,
-    const gty_cell **out_cells, gty_row_state *out_state) {
-    const gty_row_state *state;
+cleartty_status screen_text_row(const cleartty_screen *screen, uint32_t row,
+    const cleartty_cell **out_cells, cleartty_row_state *out_state) {
+    const cleartty_row_state *state;
     if (screen == NULL || screen->cells == NULL || out_cells == NULL || out_state == NULL ||
         screen->rows == 0u || screen->cols == 0u ||
-        row >= screen->rows + (screen->alternate_active ? 0u : screen->history_count)) return GTY_INVALID_ARGUMENT;
-    if (screen->history_count > screen->history_capacity || screen->history_capacity > GTY_HISTORY_MAX_ROWS ||
-        screen->rows > GTY_MAX_SCREEN_ROWS || screen->cols > GTY_MAX_SCREEN_COLS || screen->row_states == NULL)
-        return GTY_INVALID_STATE;
+        row >= screen->rows + (screen->alternate_active ? 0u : screen->history_count)) return CLEARTTY_INVALID_ARGUMENT;
+    if (screen->history_count > screen->history_capacity || screen->history_capacity > CLEARTTY_HISTORY_MAX_ROWS ||
+        screen->rows > CLEARTTY_MAX_SCREEN_ROWS || screen->cols > CLEARTTY_MAX_SCREEN_COLS || screen->row_states == NULL)
+        return CLEARTTY_INVALID_STATE;
     if (!screen->alternate_active && row < screen->history_count) {
-        if (screen->history_cells == NULL || screen->history_row_states == NULL) return GTY_INVALID_STATE;
+        if (screen->history_cells == NULL || screen->history_row_states == NULL) return CLEARTTY_INVALID_STATE;
         state = &screen->history_row_states[(screen->history_start + row) % screen->history_capacity];
     } else state = &screen->row_states[row - (screen->alternate_active ? 0u : screen->history_count)];
     if (state->used > screen->cols || state->wrap_at > screen->cols ||
-        (state->wrap_at != 0u && state->wrap_at < state->used)) return GTY_INVALID_DATA;
-    *out_cells = gty_screen_logical_cell(screen, row, 0u);
+        (state->wrap_at != 0u && state->wrap_at < state->used)) return CLEARTTY_INVALID_DATA;
+    *out_cells = cleartty_screen_logical_cell(screen, row, 0u);
     *out_state = *state;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-uint64_t gty_screen_logical_row_token(const gty_screen *screen, uint32_t row) {
+uint64_t cleartty_screen_logical_row_token(const cleartty_screen *screen, uint32_t row) {
     if (screen == NULL || screen->cells == NULL || screen->row_tokens == NULL ||
         row >= screen->rows + (screen->alternate_active ? 0u : screen->history_count)) return 0u;
     if (screen->alternate_active) return screen->row_tokens[row];
@@ -299,13 +299,13 @@ uint64_t gty_screen_logical_row_token(const gty_screen *screen, uint32_t row) {
     return screen->row_tokens[row - screen->history_count];
 }
 
-uint64_t gty_screen_view_row_token(const gty_screen *screen, uint32_t row) {
+uint64_t cleartty_screen_view_row_token(const cleartty_screen *screen, uint32_t row) {
     if (screen == NULL || row >= screen->rows) return 0u;
-    return gty_screen_logical_row_token(screen,
+    return cleartty_screen_logical_row_token(screen,
         row + (screen->alternate_active ? 0u : screen->history_count - screen->view_offset));
 }
 
-bool gty_screen_scroll_view(gty_screen *screen, int64_t rows) {
+bool cleartty_screen_scroll_view(cleartty_screen *screen, int64_t rows) {
     uint32_t offset;
     if (screen == NULL || screen->cells == NULL || screen->alternate_active) return false;
     offset = screen->view_offset;
@@ -319,11 +319,11 @@ bool gty_screen_scroll_view(gty_screen *screen, int64_t rows) {
     }
     if (offset == screen->view_offset) return false;
     screen->view_offset = offset;
-    gty_screen_mark_all_dirty(screen);
+    cleartty_screen_mark_all_dirty(screen);
     return true;
 }
 
-void gty_screen_clear_history(gty_screen *screen) {
+void cleartty_screen_clear_history(cleartty_screen *screen) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL || screen->alternate_active) return;
     if (screen->_browse.active) {
@@ -331,11 +331,11 @@ void gty_screen_clear_history(gty_screen *screen) {
         screen->_browse.point.row = row < screen->history_count ? 0u : row-screen->history_count;
     }
     screen->history_count = screen->history_start = screen->view_offset = 0u;
-    gty_screen_mark_all_dirty(screen);
+    cleartty_screen_mark_all_dirty(screen);
 }
 
-static void history_append(gty_screen *screen, const gty_cell *row, uint64_t token,
-                               gty_row_state state, const uint8_t *marks) {
+static void history_append(cleartty_screen *screen, const cleartty_cell *row, uint64_t token,
+                               cleartty_row_state state, const uint8_t *marks) {
     uint32_t slot;
     if (screen->history_capacity == 0u) return;
     if (screen->history_count < screen->history_capacity) {
@@ -346,7 +346,7 @@ static void history_append(gty_screen *screen, const gty_cell *row, uint64_t tok
         screen->history_start = (screen->history_start + 1u) % screen->history_capacity;
     }
     memcpy(screen->history_cells + (size_t)slot * screen->cols, row,
-           (size_t)screen->cols * sizeof(gty_cell));
+           (size_t)screen->cols * sizeof(cleartty_cell));
     screen->history_row_tokens[slot] = token;
     screen->history_row_states[slot] = state;
     memcpy(screen->history_semantic_marks+(size_t)slot*(screen->cols+1u),marks,screen->cols+1u);
@@ -356,17 +356,17 @@ static void history_append(gty_screen *screen, const gty_cell *row, uint64_t tok
         ++screen->view_offset;
 }
 
-static void scroll_region(gty_screen *screen, uint32_t top, uint32_t bottom,
+static void scroll_region(cleartty_screen *screen, uint32_t top, uint32_t bottom,
                                uint32_t rows, bool down, bool retain, bool soft) {
     uint32_t row, height = bottom - top + 1u;
-    size_t row_bytes = (size_t)screen->cols * sizeof(gty_cell);
-    gty_cell *first = screen->cells + (size_t)top * screen->cols;
+    size_t row_bytes = (size_t)screen->cols * sizeof(cleartty_cell);
+    cleartty_cell *first = screen->cells + (size_t)top * screen->cols;
     size_t blank_start;
     if (rows == 0u) return;
     if (rows > height) rows = height;
     uint32_t old_history = screen->alternate_active ? 0u : screen->history_count;
     bool full_retain = retain && !down && !screen->alternate_active && top == 0u && bottom+1u == screen->rows;
-    gty_images_scroll(screen, top, bottom, rows, down, retain);
+    images_scroll(screen, top, bottom, rows, down, retain);
     if (top != 0u) set_wrap(screen, top - 1u, 0u);
     if (!soft) set_wrap(screen, bottom, 0u);
     if (full_retain)
@@ -397,39 +397,39 @@ static void scroll_region(gty_screen *screen, uint32_t top, uint32_t bottom,
     else memmove(screen->row_tokens + top, screen->row_tokens + top + rows,
         (size_t)(height - rows) * sizeof(uint64_t));
     if (down) memmove(screen->row_states + top + rows, screen->row_states + top,
-        (size_t)(height - rows) * sizeof(gty_row_state));
+        (size_t)(height - rows) * sizeof(cleartty_row_state));
     else memmove(screen->row_states + top, screen->row_states + top + rows,
-        (size_t)(height - rows) * sizeof(gty_row_state));
+        (size_t)(height - rows) * sizeof(cleartty_row_state));
     blank_start = (size_t)(down ? top : bottom + 1u - rows) * screen->cols;
     clear_cells(screen, blank_start, (size_t)rows * screen->cols);
     for (row = (uint32_t)(blank_start / screen->cols); row < blank_start / screen->cols + rows; ++row)
         screen->row_states[row].wrap_at = 0u;
     if (down) set_wrap(screen, bottom, 0u);
-    gty_screen_mark_all_dirty(screen);
+    cleartty_screen_mark_all_dirty(screen);
 }
 
-void gty_screen_scroll_up(gty_screen *screen, uint32_t rows) {
+void cleartty_screen_scroll_up(cleartty_screen *screen, uint32_t rows) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL || rows == 0u) return;
     scroll_region(screen, screen->scroll_top, screen->scroll_bottom, rows, false, true, false);
 }
 
-void gty_screen_scroll_down(gty_screen *screen, uint32_t rows) {
+void cleartty_screen_scroll_down(cleartty_screen *screen, uint32_t rows) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL || rows == 0u) return;
     scroll_region(screen, screen->scroll_top, screen->scroll_bottom, rows, true, false, false);
 }
 
-void gty_screen_save_cursor(gty_screen *screen) {
+void cleartty_screen_save_cursor(cleartty_screen *screen) {
     if (screen == NULL || screen->cells == NULL) return;
-    screen->saved_cursor[screen->alternate_active ? 1u : 0u] = (gty_saved_cursor){
+    screen->saved_cursor[screen->alternate_active ? 1u : 0u] = (cleartty_saved_cursor){
         screen->cursor_row, screen->cursor_col, screen->current, screen->origin_mode,
         screen->auto_wrap, screen->charsets, screen->color_metadata};
 }
 
-void gty_screen_restore_cursor(gty_screen *screen) {
+void cleartty_screen_restore_cursor(cleartty_screen *screen) {
     if (screen != NULL) screen->grapheme_pending = false;
-    gty_saved_cursor saved;
+    cleartty_saved_cursor saved;
     if (screen == NULL || screen->cells == NULL) return;
     saved = screen->saved_cursor[screen->alternate_active ? 1u : 0u];
     screen->current = saved.rendition;
@@ -445,23 +445,23 @@ void gty_screen_restore_cursor(gty_screen *screen) {
     }
 }
 
-void gty_screen_buffer_mode(gty_screen *screen, unsigned mode, bool enabled) {
+void cleartty_screen_buffer_mode(cleartty_screen *screen, unsigned mode, bool enabled) {
     if (screen != NULL) screen->grapheme_pending = false;
-    gty_cell *swap;
+    cleartty_cell *swap;
     uint64_t *tokens;
-    gty_row_state *states;
+    cleartty_row_state *states;
     if (screen == NULL || screen->cells == NULL) return;
     if (mode == 1048u) {
-        if (enabled) gty_screen_save_cursor(screen);
-        else gty_screen_restore_cursor(screen);
+        if (enabled) cleartty_screen_save_cursor(screen);
+        else cleartty_screen_restore_cursor(screen);
         return;
     }
     if (mode != 47u && mode != 1047u && mode != 1049u) return;
     if (enabled == screen->alternate_active) return;
-    if (mode == 1049u && enabled) gty_screen_save_cursor(screen);
+    if (mode == 1049u && enabled) cleartty_screen_save_cursor(screen);
     if (!enabled && mode == 1047u) {
         memset(screen->semantic_marks,0,(size_t)screen->rows*(screen->cols+1u));
-        screen->shell_state[1] = (gty_shell_state){0};
+        screen->shell_state[1] = (cleartty_shell_state){0};
         clear_cells(screen, 0u, (size_t)screen->rows * screen->cols);
         break_wrap(screen, 0u, screen->rows - 1u);
     }
@@ -478,30 +478,30 @@ void gty_screen_buffer_mode(gty_screen *screen, unsigned mode, bool enabled) {
     screen->semantic_marks = screen->other_semantic_marks;
     screen->other_semantic_marks = marks;
     screen->alternate_active = enabled;
-    const gty_keyboard_stack *keyboard = &screen->_keyboard[enabled ? 1u : 0u];
+    const cleartty_keyboard_stack *keyboard = &screen->_keyboard[enabled ? 1u : 0u];
     screen->input_modes.keyboard_flags = keyboard->count == 0u ? 0u : keyboard->entries[keyboard->count-1u];
-    gty_images_cancel(screen->images);
-    if (enabled && mode == 1049u) gty_images_clear(screen, false);
+    images_cancel(screen->images);
+    if (enabled && mode == 1049u) images_clear(screen, false);
     screen->view_offset = 0u;
     if (mode == 1049u) {
         if (enabled) {
             clear_cells(screen, 0u, (size_t)screen->rows * screen->cols);
             memset(screen->semantic_marks,0,(size_t)screen->rows*(screen->cols+1u));
-            screen->shell_state[1] = (gty_shell_state){0};
+            screen->shell_state[1] = (cleartty_shell_state){0};
         }
-        else gty_screen_restore_cursor(screen);
+        else cleartty_screen_restore_cursor(screen);
     }
     if (enabled && mode == 1049u)
         for (uint32_t row = 0u; row < screen->rows; ++row) screen->row_states[row].wrap_at = 0u;
     if (screen->_browse.active) {
         uint32_t col = screen->cursor_col == screen->cols ? screen->cols-1u : screen->cursor_col;
-        screen->_browse.point = (gty_text_point){(enabled ? 0u : screen->history_count)+screen->cursor_row,col};
+        screen->_browse.point = (cleartty_text_point){(enabled ? 0u : screen->history_count)+screen->cursor_row,col};
         screen->_browse.preferred_col = col;
     }
-    gty_screen_mark_all_dirty(screen);
+    cleartty_screen_mark_all_dirty(screen);
 }
 
-void gty_screen_set_margins(gty_screen *screen, uint32_t top, uint32_t bottom) {
+void cleartty_screen_set_margins(cleartty_screen *screen, uint32_t top, uint32_t bottom) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || bottom >= screen->rows || top > bottom ||
         (top == bottom && screen->rows != 1u)) return;
@@ -511,7 +511,7 @@ void gty_screen_set_margins(gty_screen *screen, uint32_t top, uint32_t bottom) {
     screen->cursor_col = 0u;
 }
 
-void gty_screen_set_origin(gty_screen *screen, bool enabled) {
+void cleartty_screen_set_origin(cleartty_screen *screen, bool enabled) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL) return;
     screen->origin_mode = enabled;
@@ -519,7 +519,7 @@ void gty_screen_set_origin(gty_screen *screen, bool enabled) {
     screen->cursor_col = 0u;
 }
 
-void gty_screen_insert_lines(gty_screen *screen, uint32_t count) {
+void cleartty_screen_insert_lines(cleartty_screen *screen, uint32_t count) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL || screen->cursor_row < screen->scroll_top ||
         screen->cursor_row > screen->scroll_bottom) return;
@@ -527,7 +527,7 @@ void gty_screen_insert_lines(gty_screen *screen, uint32_t count) {
     screen->cursor_col = 0u;
 }
 
-void gty_screen_delete_lines(gty_screen *screen, uint32_t count) {
+void cleartty_screen_delete_lines(cleartty_screen *screen, uint32_t count) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL || screen->cursor_row < screen->scroll_top ||
         screen->cursor_row > screen->scroll_bottom) return;
@@ -535,54 +535,54 @@ void gty_screen_delete_lines(gty_screen *screen, uint32_t count) {
     screen->cursor_col = 0u;
 }
 
-static void copy_clipped_row(gty_cell *destination, const gty_cell *source, uint32_t cols) {
-    memcpy(destination, source, (size_t)cols * sizeof(gty_cell));
+static void copy_clipped_row(cleartty_cell *destination, const cleartty_cell *source, uint32_t cols) {
+    memcpy(destination, source, (size_t)cols * sizeof(cleartty_cell));
     if (destination[cols - 1u].width == 2u) {
         destination[cols - 1u].codepoint = ' ';
         destination[cols - 1u].width = 1u;
-        destination[cols - 1u].flags &= (uint8_t)~GTY_CELL_CONTINUATION;
-        destination[cols - 1u].attrs &= GTY_ATTR_CELL_MASK;
+        destination[cols - 1u].flags &= (uint8_t)~CLEARTTY_CELL_CONTINUATION;
+        destination[cols - 1u].attrs &= CLEARTTY_ATTR_CELL_MASK;
     }
 }
 
-gty_status gty_screen_copy_resized(const gty_screen *source, gty_screen *destination) {
+cleartty_status cleartty_screen_copy_resized(const cleartty_screen *source, cleartty_screen *destination) {
     uint32_t rows, cols, row, history, first, bank;
-    struct gty_hyperlinks *links = NULL;
-    struct gty_image_store *images = NULL;
-    gty_status status;
+    struct cleartty_hyperlinks *links = NULL;
+    struct cleartty_image_store *images = NULL;
+    cleartty_status status;
     if (source == NULL || destination == NULL || source == destination ||
-        source->cells == NULL || destination->cells == NULL) return GTY_INVALID_ARGUMENT;
+        source->cells == NULL || destination->cells == NULL) return CLEARTTY_INVALID_ARGUMENT;
     bool same_size = source->rows == destination->rows && source->cols == destination->cols;
-    if (!gty_shell_directory_valid(&source->shell_directory)) return GTY_INVALID_STATE;
-    if (!gty_progress_valid(&source->progress)) return GTY_INVALID_STATE;
-    if (!gty_screen_semantic_valid(source)) return GTY_INVALID_STATE;
-    gty_browse_cursor browse;
-    status = gty_screen_browse_get(source,&browse);
-    if (status != GTY_OK) return status;
+    if (!cleartty_shell_directory_valid(&source->shell_directory)) return CLEARTTY_INVALID_STATE;
+    if (!cleartty_progress_valid(&source->progress)) return CLEARTTY_INVALID_STATE;
+    if (!screen_semantic_valid(source)) return CLEARTTY_INVALID_STATE;
+    cleartty_browse_cursor browse;
+    status = cleartty_screen_browse_get(source,&browse);
+    if (status != CLEARTTY_OK) return status;
     uint8_t keyboard_flags[2];
     for (size_t i = 0u; i < 2u; ++i) {
-        status = gty_keyboard_current(&source->_keyboard[i],&keyboard_flags[i]);
-        if (status != GTY_OK) return status;
+        status = cleartty_keyboard_current(&source->_keyboard[i],&keyboard_flags[i]);
+        if (status != CLEARTTY_OK) return status;
     }
     if (source->input_modes.keyboard_flags != keyboard_flags[source->alternate_active ? 1u : 0u])
-        return GTY_INVALID_STATE;
-    status = gty_hyperlinks_clone(destination->_allocator, source->hyperlinks, &links);
-    if (status != GTY_OK) return status;
-    status = gty_images_clone(destination->_allocator, source->images, &images);
-    if (status != GTY_OK) { gty_hyperlinks_destroy(links); return status; }
+        return CLEARTTY_INVALID_STATE;
+    status = hyperlinks_clone(destination->_allocator, source->hyperlinks, &links);
+    if (status != CLEARTTY_OK) return status;
+    status = images_clone(destination->_allocator, source->images, &images);
+    if (status != CLEARTTY_OK) { hyperlinks_destroy(links); return status; }
     rows = source->rows < destination->rows ? source->rows : destination->rows;
     cols = source->cols < destination->cols ? source->cols : destination->cols;
     destination->colors = source->colors;
     destination->initial_cursor_style = source->initial_cursor_style;
-    gty_screen_reset(destination);
+    cleartty_screen_reset(destination);
     destination->dynamic_colors = source->dynamic_colors;
     destination->shell_directory = source->shell_directory;
     destination->progress = source->progress;
-    (void)gty_grapheme_store_copy(destination->graphemes, source->graphemes);
+    (void)cleartty_grapheme_store_copy(destination->graphemes, source->graphemes);
     destination->hyperlinks = links;
     destination->active_hyperlink = source->active_hyperlink;
     destination->hyperlink_rejections = source->hyperlink_rejections;
-    if (source->alternate_active) gty_screen_buffer_mode(destination, 47u, true);
+    if (source->alternate_active) cleartty_screen_buffer_mode(destination, 47u, true);
     destination->current = source->current;
     destination->color_metadata = source->color_metadata;
     destination->origin_mode = source->origin_mode;
@@ -636,19 +636,19 @@ gty_status gty_screen_copy_resized(const gty_screen *source, gty_screen *destina
     first = source->history_count - history;
     for (row = 0u; row < history; ++row) {
         uint32_t slot = (source->history_start + first + row) % source->history_capacity;
-        gty_cell *target = destination->history_cells + (size_t)row * destination->cols;
-        gty_cell blank = blank_cell(destination);
+        cleartty_cell *target = destination->history_cells + (size_t)row * destination->cols;
+        cleartty_cell blank = blank_cell(destination);
         uint32_t col;
         for (col = 0u; col < destination->cols; ++col) target[col] = blank;
         copy_clipped_row(target, source->history_cells + (size_t)slot * source->cols, cols);
-        destination->history_row_tokens[row] = gty_screen_issue_row_token(destination);
+        destination->history_row_tokens[row] = screen_issue_row_token(destination);
         destination->history_row_states[row] = source->history_row_states[slot];
         memcpy(destination->history_semantic_marks+(size_t)row*(destination->cols+1u),
             source->history_semantic_marks+(size_t)slot*(source->cols+1u),cols+1u);
         if (destination->history_row_states[row].used > cols) destination->history_row_states[row].used = cols;
         if (source->cols != destination->cols) destination->history_row_states[row].wrap_at = 0u;
     }
-    gty_images_destroy(destination->images); destination->images = images;
+    images_destroy(destination->images); destination->images = images;
     destination->cell_width = source->cell_width; destination->cell_height = source->cell_height;
     destination->clock_ms = source->clock_ms;
     destination->history_count = history;
@@ -661,66 +661,66 @@ gty_status gty_screen_copy_resized(const gty_screen *source, gty_screen *destina
             browse_row -= source->history_count;
             browse_row = history+(browse_row < destination->rows ? browse_row : destination->rows-1u);
         }
-        destination->_browse.point = (gty_text_point){browse_row,
+        destination->_browse.point = (cleartty_text_point){browse_row,
             browse.point.col < destination->cols ? browse.point.col : destination->cols-1u};
         destination->_browse.preferred_col = browse.preferred_col < destination->cols ?
             browse.preferred_col : destination->cols-1u;
-        gty_screen_browse_reveal(destination);
+        screen_browse_reveal(destination);
     }
     destination->generation = source->generation;
-    gty_screen_mark_all_dirty(destination);
-    gty_screen_restore_grapheme_anchor(source, destination);
-    return GTY_OK;
+    cleartty_screen_mark_all_dirty(destination);
+    screen_restore_grapheme_anchor(source, destination);
+    return CLEARTTY_OK;
 }
 
-bool gty_screen_row_dirty(const gty_screen *screen, uint32_t row) {
+bool cleartty_screen_row_dirty(const cleartty_screen *screen, uint32_t row) {
     if (screen == NULL || row >= screen->rows) return false;
     return (screen->dirty_words[row / 64u] & (UINT64_C(1) << (row % 64u))) != 0u;
 }
 
-static const gty_cell *selection_cell(const gty_screen *screen, uint32_t row, uint32_t col, bool logical) {
-    return logical ? gty_screen_logical_cell(screen, row, col) : gty_screen_view_cell(screen, row, col);
+static const cleartty_cell *selection_cell(const cleartty_screen *screen, uint32_t row, uint32_t col, bool logical) {
+    return logical ? cleartty_screen_logical_cell(screen, row, col) : cleartty_screen_view_cell(screen, row, col);
 }
 
-static uint32_t text_row_end(const gty_screen *screen, uint32_t row, bool logical) {
+static uint32_t text_row_end(const cleartty_screen *screen, uint32_t row, bool logical) {
     uint32_t end = screen->cols;
     while (end != 0u) {
-        const gty_cell *cell = selection_cell(screen, row, end - 1u, logical);
-        if (!gty_cell_is_continuation(cell) && !gty_grapheme_is_plain_space(screen->graphemes, &cell->codepoint)) break;
+        const cleartty_cell *cell = selection_cell(screen, row, end - 1u, logical);
+        if (!cleartty_cell_is_continuation(cell) && !grapheme_is_plain_space(screen->graphemes, &cell->codepoint)) break;
         --end;
     }
     return end;
 }
 
 static size_t text_scalar(uint32_t value, char *bytes) {
-    return gty_grapheme_utf8(value == 0u ? ' ' : value, bytes);
+    return grapheme_utf8(value == 0u ? ' ' : value, bytes);
 }
 
-static gty_status selection_set_range(gty_selection *selection, const gty_screen *screen,
+static cleartty_status selection_set_range(cleartty_selection *selection, const cleartty_screen *screen,
                               uint32_t anchor_row, uint32_t anchor_col,
                               uint32_t extent_row, uint32_t extent_col, bool logical) {
-    gty_selection candidate;
+    cleartty_selection candidate;
     if (selection == NULL || screen == NULL || screen->cells == NULL ||
         anchor_row >= screen->rows + (logical && !screen->alternate_active ? screen->history_count : 0u) ||
         extent_row >= screen->rows + (logical && !screen->alternate_active ? screen->history_count : 0u) ||
-        anchor_col >= screen->cols || extent_col >= screen->cols) return GTY_INVALID_ARGUMENT;
+        anchor_col >= screen->cols || extent_col >= screen->cols) return CLEARTTY_INVALID_ARGUMENT;
     if (anchor_row > extent_row || (anchor_row == extent_row && anchor_col > extent_col))
-        candidate = (gty_selection){extent_row, extent_col, anchor_row, anchor_col, true, false};
-    else candidate = (gty_selection){anchor_row, anchor_col, extent_row, extent_col, true, false};
-    if (gty_cell_is_continuation(selection_cell(screen, candidate.first_row, candidate.first_col, logical)) &&
+        candidate = (cleartty_selection){extent_row, extent_col, anchor_row, anchor_col, true, false};
+    else candidate = (cleartty_selection){anchor_row, anchor_col, extent_row, extent_col, true, false};
+    if (cleartty_cell_is_continuation(selection_cell(screen, candidate.first_row, candidate.first_col, logical)) &&
         candidate.first_col != 0u) --candidate.first_col;
     if (selection_cell(screen, candidate.last_row, candidate.last_col, logical)->width == 2u &&
         candidate.last_col + 1u < screen->cols) ++candidate.last_col;
     *selection = candidate;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-gty_status gty_selection_set(gty_selection *selection, const gty_screen *screen,
+cleartty_status cleartty_selection_set(cleartty_selection *selection, const cleartty_screen *screen,
     uint32_t anchor_row, uint32_t anchor_col, uint32_t extent_row, uint32_t extent_col) {
     return selection_set_range(selection, screen, anchor_row, anchor_col, extent_row, extent_col, false);
 }
 
-unsigned gty_screen_word_class(uint32_t c) {
+unsigned screen_word_class(uint32_t c) {
     /* A fixed terminal separator policy, deliberately independent of locale.
      * This is not Unicode dictionary or grapheme segmentation. */
     if (c == ' ' || (c >= 9u && c <= 13u) || c == 0x85u || c == 0xa0u || c == 0x1680u ||
@@ -736,75 +736,75 @@ unsigned gty_screen_word_class(uint32_t c) {
     }
 }
 
-static gty_status selection_word_span(const gty_grapheme_store *store, const gty_cell *cells, uint32_t cols, uint32_t col,
+static cleartty_status selection_word_span(const cleartty_grapheme_store *store, const cleartty_cell *cells, uint32_t cols, uint32_t col,
                                     uint32_t *first, uint32_t *last) {
     unsigned kind;
-    gty_grapheme_view text;
-    if (gty_cell_is_continuation(&cells[col]) && col != 0u) --col;
+    cleartty_grapheme_view text;
+    if (cleartty_cell_is_continuation(&cells[col]) && col != 0u) --col;
     *first = col;
     *last = col + (cells[col].width == 2u && col + 1u < cols ? 1u : 0u);
-    if (gty_grapheme_decode(store, &cells[col].codepoint, &text) != GTY_OK) return GTY_INVALID_DATA;
-    kind = gty_screen_word_class(text.scalars[0]);
-    if (kind == 2u) return GTY_OK;
+    if (cleartty_grapheme_decode(store, &cells[col].codepoint, &text) != CLEARTTY_OK) return CLEARTTY_INVALID_DATA;
+    kind = screen_word_class(text.scalars[0]);
+    if (kind == 2u) return CLEARTTY_OK;
     while (*first != 0u) {
         uint32_t previous = *first - 1u;
-        if (gty_cell_is_continuation(&cells[previous]) && previous != 0u) --previous;
-        if (gty_grapheme_decode(store, &cells[previous].codepoint, &text) != GTY_OK) return GTY_INVALID_DATA;
-        if (gty_screen_word_class(text.scalars[0]) != kind) break;
+        if (cleartty_cell_is_continuation(&cells[previous]) && previous != 0u) --previous;
+        if (cleartty_grapheme_decode(store, &cells[previous].codepoint, &text) != CLEARTTY_OK) return CLEARTTY_INVALID_DATA;
+        if (screen_word_class(text.scalars[0]) != kind) break;
         *first = previous;
     }
     while (*last + 1u < cols) {
         uint32_t next = *last + 1u;
-        if (gty_grapheme_decode(store, &cells[next].codepoint, &text) != GTY_OK) return GTY_INVALID_DATA;
-        if (gty_screen_word_class(text.scalars[0]) != kind) break;
+        if (cleartty_grapheme_decode(store, &cells[next].codepoint, &text) != CLEARTTY_OK) return CLEARTTY_INVALID_DATA;
+        if (screen_word_class(text.scalars[0]) != kind) break;
         *last = next + (cells[next].width == 2u && next + 1u < cols ? 1u : 0u);
     }
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-static gty_status selection_set_domain(gty_selection *selection, const gty_screen *screen,
+static cleartty_status selection_set_domain(cleartty_selection *selection, const cleartty_screen *screen,
                                   uint32_t anchor_row, uint32_t anchor_col,
                                   uint32_t extent_row, uint32_t extent_col,
-                                  gty_selection_unit unit, bool logical) {
-    gty_selection candidate;
-    gty_status status;
+                                  cleartty_selection_unit unit, bool logical) {
+    cleartty_selection candidate;
+    cleartty_status status;
     uint32_t unused;
-    if (selection == NULL || (unit != GTY_SELECT_CHARACTER && unit != GTY_SELECT_WORD &&
-        unit != GTY_SELECT_LINE && unit != GTY_SELECT_RECTANGLE))
-        return GTY_INVALID_ARGUMENT;
+    if (selection == NULL || (unit != CLEARTTY_SELECT_CHARACTER && unit != CLEARTTY_SELECT_WORD &&
+        unit != CLEARTTY_SELECT_LINE && unit != CLEARTTY_SELECT_RECTANGLE))
+        return CLEARTTY_INVALID_ARGUMENT;
     status = selection_set_range(&candidate, screen, anchor_row, anchor_col, extent_row, extent_col, logical);
-    if (status != GTY_OK) return status;
-    if (unit == GTY_SELECT_RECTANGLE) {
+    if (status != CLEARTTY_OK) return status;
+    if (unit == CLEARTTY_SELECT_RECTANGLE) {
         candidate.first_col = anchor_col < extent_col ? anchor_col : extent_col;
         candidate.last_col = anchor_col > extent_col ? anchor_col : extent_col;
         candidate.rectangular = true;
-    } else if (unit == GTY_SELECT_LINE) {
+    } else if (unit == CLEARTTY_SELECT_LINE) {
         candidate.first_col = 0u; candidate.last_col = screen->cols - 1u;
-    } else if (unit == GTY_SELECT_WORD) {
+    } else if (unit == CLEARTTY_SELECT_WORD) {
         status = selection_word_span(screen->graphemes, selection_cell(screen, candidate.first_row, 0u, logical), screen->cols,
             candidate.first_col, &candidate.first_col, &unused);
-        if (status != GTY_OK) return status;
+        if (status != CLEARTTY_OK) return status;
         status = selection_word_span(screen->graphemes, selection_cell(screen, candidate.last_row, 0u, logical), screen->cols,
             candidate.last_col, &unused, &candidate.last_col);
-        if (status != GTY_OK) return status;
+        if (status != CLEARTTY_OK) return status;
     }
     *selection = candidate;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-gty_status gty_selection_set_unit(gty_selection *selection, const gty_screen *screen,
+cleartty_status cleartty_selection_set_unit(cleartty_selection *selection, const cleartty_screen *screen,
     uint32_t anchor_row, uint32_t anchor_col, uint32_t extent_row, uint32_t extent_col,
-    gty_selection_unit unit) {
+    cleartty_selection_unit unit) {
     return selection_set_domain(selection, screen, anchor_row, anchor_col, extent_row, extent_col, unit, false);
 }
 
-gty_status gty_selection_set_logical_unit(gty_selection *selection, const gty_screen *screen,
+cleartty_status cleartty_selection_set_logical_unit(cleartty_selection *selection, const cleartty_screen *screen,
     uint32_t anchor_row, uint32_t anchor_col, uint32_t extent_row, uint32_t extent_col,
-    gty_selection_unit unit) {
+    cleartty_selection_unit unit) {
     return selection_set_domain(selection, screen, anchor_row, anchor_col, extent_row, extent_col, unit, true);
 }
 
-bool gty_selection_contains(const gty_selection *selection, uint32_t row, uint32_t col) {
+bool cleartty_selection_contains(const cleartty_selection *selection, uint32_t row, uint32_t col) {
     return selection != NULL && selection->active && row >= selection->first_row &&
         row <= selection->last_row &&
         (selection->rectangular ? col >= selection->first_col && col <= selection->last_col :
@@ -812,26 +812,26 @@ bool gty_selection_contains(const gty_selection *selection, uint32_t row, uint32
             (row != selection->last_row || col <= selection->last_col));
 }
 
-static gty_status selection_export_columns(const gty_screen *screen, const gty_selection *range,
+static cleartty_status selection_export_columns(const cleartty_screen *screen, const cleartty_selection *range,
     uint32_t row, bool logical, bool join_wraps, uint32_t *first, uint32_t *end, bool *soft) {
     *first = range->rectangular || row == range->first_row ? range->first_col : 0u;
     *end = text_row_end(screen, row, logical);
     *soft = false;
     if (join_wraps && !range->rectangular) {
-        const gty_cell *cells; gty_row_state state;
+        const cleartty_cell *cells; cleartty_row_state state;
         uint32_t logical_row = row + (logical || screen->alternate_active ? 0u : screen->history_count - screen->view_offset);
-        gty_status status = gty_screen_text_row(screen, logical_row, &cells, &state);
-        if (status != GTY_OK) return status;
+        cleartty_status status = screen_text_row(screen, logical_row, &cells, &state);
+        if (status != CLEARTTY_OK) return status;
         if (state.wrap_at != 0u) { *end = state.wrap_at; *soft = true; }
     }
     if ((range->rectangular || row == range->last_row) && *end > range->last_col + 1u) *end = range->last_col + 1u;
-    if (gty_cell_is_continuation(selection_cell(screen, row, *first, logical)) && *first != 0u) --*first;
+    if (cleartty_cell_is_continuation(selection_cell(screen, row, *first, logical)) && *first != 0u) --*first;
     if (*end != 0u && *end < screen->cols && selection_cell(screen, row, *end - 1u, logical)->width == 2u) ++*end;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-static gty_status screen_export_range(const gty_screen *screen,
-                                          const gty_selection *range, char *destination,
+static cleartty_status screen_export_range(const cleartty_screen *screen,
+                                          const cleartty_selection *range, char *destination,
                                           size_t capacity, size_t *out_length, bool logical, bool join_wraps) {
     uint32_t row, col;
     size_t length = 0u, offset = 0u;
@@ -840,185 +840,185 @@ static gty_status screen_export_range(const gty_screen *screen,
     for (row = range->first_row; row <= range->last_row; ++row) {
         uint32_t first, end;
         bool soft;
-        gty_status status = selection_export_columns(screen, range, row, logical, join_wraps, &first, &end, &soft);
-        if (status != GTY_OK) return status;
-        if (row != range->first_row && !previous_soft && !gty_size_add(length, 2u, &length)) return GTY_CAPACITY_EXCEEDED;
+        cleartty_status status = selection_export_columns(screen, range, row, logical, join_wraps, &first, &end, &soft);
+        if (status != CLEARTTY_OK) return status;
+        if (row != range->first_row && !previous_soft && !size_add(length, 2u, &length)) return CLEARTTY_CAPACITY_EXCEEDED;
         previous_soft = soft;
         for (col = first; col < end; ++col) {
-            const gty_cell *cell = selection_cell(screen, row, col, logical);
-            gty_grapheme_view text;
+            const cleartty_cell *cell = selection_cell(screen, row, col, logical);
+            cleartty_grapheme_view text;
             size_t scalar;
-            if (gty_cell_is_continuation(cell)) continue;
-            if (gty_grapheme_decode(screen->graphemes, &cell->codepoint, &text) != GTY_OK) return GTY_INVALID_DATA;
+            if (cleartty_cell_is_continuation(cell)) continue;
+            if (cleartty_grapheme_decode(screen->graphemes, &cell->codepoint, &text) != CLEARTTY_OK) return CLEARTTY_INVALID_DATA;
             for (scalar = 0u; scalar < text.length; ++scalar)
-                if (!gty_size_add(length, text_scalar(text.scalars[scalar], NULL), &length)) return GTY_CAPACITY_EXCEEDED;
+                if (!size_add(length, text_scalar(text.scalars[scalar], NULL), &length)) return CLEARTTY_CAPACITY_EXCEEDED;
         }
     }
     *out_length = length;
-    if (length >= capacity) return GTY_CAPACITY_EXCEEDED;
+    if (length >= capacity) return CLEARTTY_CAPACITY_EXCEEDED;
     previous_soft = false;
     for (row = range->first_row; row <= range->last_row; ++row) {
         uint32_t first, end;
         bool soft;
-        gty_status status = selection_export_columns(screen, range, row, logical, join_wraps, &first, &end, &soft);
-        if (status != GTY_OK) return status;
+        cleartty_status status = selection_export_columns(screen, range, row, logical, join_wraps, &first, &end, &soft);
+        if (status != CLEARTTY_OK) return status;
         if (row != range->first_row && !previous_soft) { destination[offset++] = '\r'; destination[offset++] = '\n'; }
         previous_soft = soft;
         for (col = first; col < end; ++col) {
-            const gty_cell *cell = selection_cell(screen, row, col, logical);
-            gty_grapheme_view text;
+            const cleartty_cell *cell = selection_cell(screen, row, col, logical);
+            cleartty_grapheme_view text;
             size_t scalar;
-            if (gty_cell_is_continuation(cell)) continue;
-            if (gty_grapheme_decode(screen->graphemes, &cell->codepoint, &text) != GTY_OK) return GTY_INVALID_DATA;
+            if (cleartty_cell_is_continuation(cell)) continue;
+            if (cleartty_grapheme_decode(screen->graphemes, &cell->codepoint, &text) != CLEARTTY_OK) return CLEARTTY_INVALID_DATA;
             for (scalar = 0u; scalar < text.length; ++scalar)
                 offset += text_scalar(text.scalars[scalar], destination + offset);
         }
     }
     destination[offset] = '\0';
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-gty_status gty_screen_copy_text(const gty_screen *screen, char *destination,
+cleartty_status cleartty_screen_copy_text(const cleartty_screen *screen, char *destination,
                                 size_t capacity, size_t *out_length) {
     uint32_t rows;
-    gty_selection range;
+    cleartty_selection range;
     if (screen == NULL || screen->cells == NULL || out_length == NULL ||
-        (capacity != 0u && destination == NULL)) return GTY_INVALID_ARGUMENT;
+        (capacity != 0u && destination == NULL)) return CLEARTTY_INVALID_ARGUMENT;
     rows = screen->rows;
     while (rows != 0u && text_row_end(screen, rows - 1u, false) == 0u) --rows;
     if (rows == 0u) {
         *out_length = 0u;
-        if (capacity == 0u) return GTY_CAPACITY_EXCEEDED;
-        destination[0] = '\0'; return GTY_OK;
+        if (capacity == 0u) return CLEARTTY_CAPACITY_EXCEEDED;
+        destination[0] = '\0'; return CLEARTTY_OK;
     }
-    range = (gty_selection){0u, 0u, rows - 1u, screen->cols - 1u, true, false};
+    range = (cleartty_selection){0u, 0u, rows - 1u, screen->cols - 1u, true, false};
     return screen_export_range(screen, &range, destination, capacity, out_length, false, false);
 }
 
-static gty_status transcript_bank(const gty_screen *screen, char *destination,
+static cleartty_status transcript_bank(const cleartty_screen *screen, char *destination,
     size_t *offset) {
     uint32_t history = screen->alternate_active ? 0u : screen->history_count;
     uint32_t live = screen->rows;
     while (live != 0u) {
-        const gty_cell *cells; gty_row_state state;
-        gty_status status = gty_screen_text_row(screen, history + live - 1u, &cells, &state);
-        if (status != GTY_OK) return status;
+        const cleartty_cell *cells; cleartty_row_state state;
+        cleartty_status status = screen_text_row(screen, history + live - 1u, &cells, &state);
+        if (status != CLEARTTY_OK) return status;
         if (state.used != 0u || state.wrap_at != 0u) break;
         --live;
     }
     uint32_t rows = history + live;
     for (uint32_t row = 0u; row < rows; ++row) {
-        const gty_cell *cells; gty_row_state state;
-        gty_status status = gty_screen_text_row(screen, row, &cells, &state);
-        if (status != GTY_OK) return status;
+        const cleartty_cell *cells; cleartty_row_state state;
+        cleartty_status status = screen_text_row(screen, row, &cells, &state);
+        if (status != CLEARTTY_OK) return status;
         uint32_t end = state.wrap_at != 0u ? state.wrap_at : state.used;
         for (uint32_t col = 0u; col < end; ++col) {
-            const gty_cell *cell = &cells[col];
-            if (gty_cell_is_continuation(cell)) {
-                if (col == 0u || cells[col-1u].width != 2u || gty_cell_is_continuation(&cells[col-1u])) return GTY_INVALID_DATA;
+            const cleartty_cell *cell = &cells[col];
+            if (cleartty_cell_is_continuation(cell)) {
+                if (col == 0u || cells[col-1u].width != 2u || cleartty_cell_is_continuation(&cells[col-1u])) return CLEARTTY_INVALID_DATA;
                 continue;
             }
             if ((cell->width != 1u && cell->width != 2u) ||
-                (cell->width == 2u && (col+1u >= end || !gty_cell_is_continuation(&cells[col+1u])))) return GTY_INVALID_DATA;
-            gty_grapheme_view text;
-            status = gty_grapheme_decode(screen->graphemes, &cell->codepoint, &text);
-            if (status != GTY_OK) return status;
+                (cell->width == 2u && (col+1u >= end || !cleartty_cell_is_continuation(&cells[col+1u])))) return CLEARTTY_INVALID_DATA;
+            cleartty_grapheme_view text;
+            status = cleartty_grapheme_decode(screen->graphemes, &cell->codepoint, &text);
+            if (status != CLEARTTY_OK) return status;
             for (size_t i = 0u; i < text.length; ++i) {
                 uint32_t scalar = text.scalars[i] == 0u ? ' ' : text.scalars[i];
-                if (scalar < 0x20u || (scalar >= 0x7fu && scalar <= 0x9fu)) return GTY_INVALID_DATA;
+                if (scalar < 0x20u || (scalar >= 0x7fu && scalar <= 0x9fu)) return CLEARTTY_INVALID_DATA;
                 size_t bytes = text_scalar(scalar, NULL), next;
-                if (bytes == 0u) return GTY_INVALID_DATA;
-                if (!gty_size_add(*offset, bytes, &next)) return GTY_CAPACITY_EXCEEDED;
+                if (bytes == 0u) return CLEARTTY_INVALID_DATA;
+                if (!size_add(*offset, bytes, &next)) return CLEARTTY_CAPACITY_EXCEEDED;
                 if (destination != NULL) (void)text_scalar(scalar, destination + *offset);
                 *offset = next;
             }
         }
         if (state.wrap_at == 0u || row+1u == rows) {
             size_t next;
-            if (!gty_size_add(*offset, 1u, &next)) return GTY_CAPACITY_EXCEEDED;
+            if (!size_add(*offset, 1u, &next)) return CLEARTTY_CAPACITY_EXCEEDED;
             if (destination != NULL) destination[*offset] = '\n';
             *offset = next;
         }
     }
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
-static gty_status transcript_export(const gty_screen *screen, char *destination, size_t *length) {
-    gty_screen primary = *screen;
+static cleartty_status transcript_export(const cleartty_screen *screen, char *destination, size_t *length) {
+    cleartty_screen primary = *screen;
     if (screen->alternate_active) {
         primary.alternate_active = false; primary.cells = screen->other_cells;
         primary.row_states = screen->other_row_states;
     }
     size_t offset = 0u;
-    gty_status status = transcript_bank(&primary, destination, &offset);
-    if (status == GTY_OK && screen->alternate_active) status = transcript_bank(screen, destination, &offset);
-    if (status == GTY_OK) *length = offset;
+    cleartty_status status = transcript_bank(&primary, destination, &offset);
+    if (status == CLEARTTY_OK && screen->alternate_active) status = transcript_bank(screen, destination, &offset);
+    if (status == CLEARTTY_OK) *length = offset;
     return status;
 }
-gty_status gty_screen_copy_transcript(const gty_screen *screen, char *destination,
+cleartty_status cleartty_screen_copy_transcript(const cleartty_screen *screen, char *destination,
     size_t capacity, size_t *out_length) {
     if (screen == NULL || screen->cells == NULL || out_length == NULL ||
-        (capacity != 0u && destination == NULL)) return GTY_INVALID_ARGUMENT;
-    if (screen->rows == 0u || screen->rows > GTY_MAX_SCREEN_ROWS || screen->cols == 0u || screen->cols > GTY_MAX_SCREEN_COLS ||
-        screen->history_count > screen->history_capacity || screen->history_capacity > GTY_HISTORY_MAX_ROWS) return GTY_INVALID_STATE;
+        (capacity != 0u && destination == NULL)) return CLEARTTY_INVALID_ARGUMENT;
+    if (screen->rows == 0u || screen->rows > CLEARTTY_MAX_SCREEN_ROWS || screen->cols == 0u || screen->cols > CLEARTTY_MAX_SCREEN_COLS ||
+        screen->history_count > screen->history_capacity || screen->history_capacity > CLEARTTY_HISTORY_MAX_ROWS) return CLEARTTY_INVALID_STATE;
     size_t length;
-    gty_status status = transcript_export(screen, NULL, &length);
-    if (status != GTY_OK) return status;
+    cleartty_status status = transcript_export(screen, NULL, &length);
+    if (status != CLEARTTY_OK) return status;
     *out_length = length;
-    if (length >= capacity) return GTY_CAPACITY_EXCEEDED;
+    if (length >= capacity) return CLEARTTY_CAPACITY_EXCEEDED;
     status = transcript_export(screen, destination, &length);
-    if (status == GTY_OK) destination[length] = '\0';
+    if (status == CLEARTTY_OK) destination[length] = '\0';
     return status;
 }
 
-static gty_status screen_copy_selection_domain(const gty_screen *screen,
-                                     const gty_selection *selection,
+static cleartty_status screen_copy_selection_domain(const cleartty_screen *screen,
+                                     const cleartty_selection *selection,
                                      char *destination, size_t capacity, size_t *out_length, bool logical, bool join_wraps) {
-    gty_selection range;
-    gty_status status;
+    cleartty_selection range;
+    cleartty_status status;
     if (selection == NULL || !selection->active || out_length == NULL ||
-        (capacity != 0u && destination == NULL)) return GTY_INVALID_ARGUMENT;
+        (capacity != 0u && destination == NULL)) return CLEARTTY_INVALID_ARGUMENT;
     status = selection_set_domain(&range, screen, selection->first_row, selection->first_col,
         selection->last_row, selection->last_col,
-        selection->rectangular ? GTY_SELECT_RECTANGLE : GTY_SELECT_CHARACTER, logical);
-    if (status != GTY_OK) return status;
+        selection->rectangular ? CLEARTTY_SELECT_RECTANGLE : CLEARTTY_SELECT_CHARACTER, logical);
+    if (status != CLEARTTY_OK) return status;
     return screen_export_range(screen, &range, destination, capacity, out_length, logical, join_wraps);
 }
 
-gty_status gty_screen_copy_selection(const gty_screen *screen, const gty_selection *selection,
+cleartty_status cleartty_screen_copy_selection(const cleartty_screen *screen, const cleartty_selection *selection,
     char *destination, size_t capacity, size_t *out_length) {
     return screen_copy_selection_domain(screen, selection, destination, capacity, out_length, false, false);
 }
 
-gty_status gty_screen_copy_logical_selection(const gty_screen *screen, const gty_selection *selection,
+cleartty_status cleartty_screen_copy_logical_selection(const cleartty_screen *screen, const cleartty_selection *selection,
     char *destination, size_t capacity, size_t *out_length) {
     return screen_copy_selection_domain(screen, selection, destination, capacity, out_length, true, false);
 }
 
-gty_status gty_screen_copy_logical_lines(const gty_screen *screen, const gty_selection *selection,
+cleartty_status cleartty_screen_copy_logical_lines(const cleartty_screen *screen, const cleartty_selection *selection,
     char *destination, size_t capacity, size_t *out_length) {
     if (selection != NULL)
         return screen_copy_selection_domain(screen, selection, destination, capacity, out_length, true, true);
     if (screen == NULL || screen->cells == NULL || out_length == NULL ||
-        (capacity != 0u && destination == NULL)) return GTY_INVALID_ARGUMENT;
+        (capacity != 0u && destination == NULL)) return CLEARTTY_INVALID_ARGUMENT;
     uint32_t top = screen->alternate_active ? 0u : screen->history_count - screen->view_offset;
     uint32_t rows = screen->rows;
     while (rows != 0u) {
-        const gty_cell *cells; gty_row_state state;
-        gty_status status = gty_screen_text_row(screen, top + rows - 1u, &cells, &state);
-        if (status != GTY_OK) return status;
+        const cleartty_cell *cells; cleartty_row_state state;
+        cleartty_status status = screen_text_row(screen, top + rows - 1u, &cells, &state);
+        if (status != CLEARTTY_OK) return status;
         if (state.wrap_at != 0u || text_row_end(screen, top + rows - 1u, true) != 0u) break;
         --rows;
     }
     if (rows == 0u) {
         *out_length = 0u;
-        if (capacity == 0u) return GTY_CAPACITY_EXCEEDED;
-        destination[0] = '\0'; return GTY_OK;
+        if (capacity == 0u) return CLEARTTY_CAPACITY_EXCEEDED;
+        destination[0] = '\0'; return CLEARTTY_OK;
     }
-    gty_selection range = {top, 0u, top + rows - 1u, screen->cols - 1u, true, false};
+    cleartty_selection range = {top, 0u, top + rows - 1u, screen->cols - 1u, true, false};
     return screen_export_range(screen, &range, destination, capacity, out_length, true, true);
 }
 
-void gty_screen_mark_all_dirty(gty_screen *screen) {
+void cleartty_screen_mark_all_dirty(cleartty_screen *screen) {
     size_t word;
     if (screen == NULL || screen->dirty_words == NULL) return;
     for (word = 0u; word < screen->dirty_word_count; ++word)
@@ -1029,12 +1029,12 @@ void gty_screen_mark_all_dirty(gty_screen *screen) {
     ++screen->generation;
 }
 
-void gty_screen_clear_row_dirty(gty_screen *screen, uint32_t row) {
+void cleartty_screen_clear_row_dirty(cleartty_screen *screen, uint32_t row) {
     if (screen == NULL || row >= screen->rows) return;
     screen->dirty_words[row / 64u] &= ~(UINT64_C(1) << (row % 64u));
 }
 
-static void advance_line(gty_screen *screen, bool soft) {
+static void advance_line(cleartty_screen *screen, bool soft) {
     uint32_t wrap_at = soft ?
         (screen->cursor_col < screen->cols ? screen->cursor_col : screen->cols) : 0u;
     if (soft && screen->row_states[screen->cursor_row].used > wrap_at)
@@ -1048,45 +1048,45 @@ static void advance_line(gty_screen *screen, bool soft) {
     else if (screen->cursor_row + 1u < screen->rows) ++screen->cursor_row;
 }
 
-gty_status gty_screen_put(gty_screen *screen, uint32_t codepoint) {
+cleartty_status cleartty_screen_put(cleartty_screen *screen, uint32_t codepoint) {
     size_t index;
     uint8_t width;
-    gty_cell incoming;
+    cleartty_cell incoming;
     bool extending = false;
-    if (screen == NULL || screen->cells == NULL) return GTY_INVALID_ARGUMENT;
-    if (codepoint == 0u) return GTY_OK;
-    if (codepoint > 0x10ffffu || (codepoint >= 0xd800u && codepoint <= 0xdfffu)) return GTY_INVALID_DATA;
+    if (screen == NULL || screen->cells == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (codepoint == 0u) return CLEARTTY_OK;
+    if (codepoint > 0x10ffffu || (codepoint >= 0xd800u && codepoint <= 0xdfffu)) return CLEARTTY_INVALID_DATA;
     incoming = screen->current;
-    incoming.attrs = (uint16_t)((screen->current.attrs & GTY_ATTR_CELL_MASK) |
-        (screen->active_hyperlink << GTY_ATTR_LINK_SHIFT));
+    incoming.attrs = (uint16_t)((screen->current.attrs & CLEARTTY_ATTR_CELL_MASK) |
+        (screen->active_hyperlink << CLEARTTY_ATTR_LINK_SHIFT));
     incoming.codepoint = codepoint;
-    width = gty_grapheme_width((gty_grapheme_view){&codepoint, 1u});
-    if (width > screen->cols) return GTY_CAPACITY_EXCEEDED;
+    width = grapheme_width((cleartty_grapheme_view){&codepoint, 1u});
+    if (width > screen->cols) return CLEARTTY_CAPACITY_EXCEEDED;
     if (screen->grapheme_pending && screen->grapheme_row == screen->cursor_row &&
         screen->grapheme_row_token == screen->row_tokens[screen->cursor_row]) {
-        const gty_cell *previous = screen->cells + (size_t)screen->grapheme_row * screen->cols + screen->grapheme_col;
+        const cleartty_cell *previous = screen->cells + (size_t)screen->grapheme_row * screen->cols + screen->grapheme_col;
         uint32_t expected = screen->grapheme_col + previous->width;
         if (!screen->auto_wrap && expected == screen->cols) --expected;
         if (screen->cursor_col == expected) {
-            gty_grapheme_view text;
-            gty_status status = gty_grapheme_decode(screen->graphemes, &previous->codepoint, &text);
-            if (status != GTY_OK) return status;
-            status = gty_grapheme_extends(text, codepoint, &extending);
-            if (status != GTY_OK) return status;
+            cleartty_grapheme_view text;
+            cleartty_status status = cleartty_grapheme_decode(screen->graphemes, &previous->codepoint, &text);
+            if (status != CLEARTTY_OK) return status;
+            status = grapheme_extends(text, codepoint, &extending);
+            if (status != CLEARTTY_OK) return status;
             if (extending) {
-                uint32_t scalars[GTY_GRAPHEME_MAX_SCALARS];
-                if (text.length == GTY_GRAPHEME_MAX_SCALARS) return GTY_CAPACITY_EXCEEDED;
+                uint32_t scalars[CLEARTTY_GRAPHEME_MAX_SCALARS];
+                if (text.length == CLEARTTY_GRAPHEME_MAX_SCALARS) return CLEARTTY_CAPACITY_EXCEEDED;
                 memcpy(scalars, text.scalars, text.length * sizeof(uint32_t));
                 scalars[text.length] = codepoint;
                 incoming = *previous;
-                gty_grapheme_metadata metadata;
-                status = gty_grapheme_get_metadata(screen->graphemes, &previous->codepoint, &metadata);
-                if (status != GTY_OK) return status;
-                status = gty_grapheme_intern_metadata(screen, scalars, text.length + 1u, &metadata, &incoming.codepoint);
-                if (status != GTY_OK) return status;
-                width = gty_grapheme_width((gty_grapheme_view){scalars, text.length + 1u});
+                cleartty_grapheme_metadata metadata;
+                status = cleartty_grapheme_get_metadata(screen->graphemes, &previous->codepoint, &metadata);
+                if (status != CLEARTTY_OK) return status;
+                status = grapheme_intern_metadata(screen, scalars, text.length + 1u, &metadata, &incoming.codepoint);
+                if (status != CLEARTTY_OK) return status;
+                width = grapheme_width((cleartty_grapheme_view){scalars, text.length + 1u});
                 if (width > screen->cols || (!screen->auto_wrap && width > screen->cols - screen->grapheme_col))
-                    return GTY_CAPACITY_EXCEEDED;
+                    return CLEARTTY_CAPACITY_EXCEEDED;
                 if (screen->row_states[screen->cursor_row].used == screen->grapheme_col + previous->width)
                     screen->row_states[screen->cursor_row].used = screen->grapheme_col;
                 screen->cursor_col = screen->grapheme_col;
@@ -1097,39 +1097,39 @@ gty_status gty_screen_put(gty_screen *screen, uint32_t codepoint) {
             }
         }
     }
-    if (width > screen->cols) return GTY_CAPACITY_EXCEEDED;
+    if (width > screen->cols) return CLEARTTY_CAPACITY_EXCEEDED;
     if (!extending) {
-        gty_grapheme_metadata metadata = screen->color_metadata;
-        if (codepoint != GTY_IMAGE_PLACEHOLDER) {
-            metadata.foreground_index = GTY_COLOR_DIRECT;
+        cleartty_grapheme_metadata metadata = screen->color_metadata;
+        if (codepoint != CLEARTTY_IMAGE_PLACEHOLDER) {
+            metadata.foreground_index = CLEARTTY_COLOR_DIRECT;
         }
-        gty_status status = gty_grapheme_intern_metadata(screen, &codepoint, 1u, &metadata, &incoming.codepoint);
-        if (status != GTY_OK) return status;
+        cleartty_status status = grapheme_intern_metadata(screen, &codepoint, 1u, &metadata, &incoming.codepoint);
+        if (status != CLEARTTY_OK) return status;
     }
     if (screen->cursor_col >= screen->cols || width > screen->cols - screen->cursor_col) {
         if (screen->auto_wrap) {
             advance_line(screen, true);
         } else {
             if (screen->cursor_col >= screen->cols) screen->cursor_col = screen->cols - 1u;
-            if (width > screen->cols - screen->cursor_col) return GTY_CAPACITY_EXCEEDED;
+            if (width > screen->cols - screen->cursor_col) return CLEARTTY_CAPACITY_EXCEEDED;
         }
     }
     if (screen->insert_mode && !extending) {
         uint32_t incoming_wrap = screen->cursor_row != 0u ? screen->row_states[screen->cursor_row - 1u].wrap_at : 0u;
-        gty_screen_insert_chars(screen, width);
+        cleartty_screen_insert_chars(screen, width);
         if (screen->cursor_row != 0u) screen->row_states[screen->cursor_row - 1u].wrap_at = incoming_wrap;
     }
     index = (size_t)screen->cursor_row * screen->cols + screen->cursor_col;
     clear_cells(screen, index, width);
     screen->cells[index] = incoming;
     screen->cells[index].width = width;
-    screen->cells[index].flags &= (uint8_t)~GTY_CELL_CONTINUATION;
+    screen->cells[index].flags &= (uint8_t)~CLEARTTY_CELL_CONTINUATION;
     if (width == 2u) {
         screen->cells[index + 1u] = incoming;
         screen->cells[index + 1u].attrs = screen->cells[index].attrs;
         screen->cells[index + 1u].codepoint = 0u;
         screen->cells[index + 1u].width = 0u;
-        screen->cells[index + 1u].flags |= GTY_CELL_CONTINUATION;
+        screen->cells[index + 1u].flags |= CLEARTTY_CELL_CONTINUATION;
     }
     if (screen->cursor_col + width > screen->row_states[screen->cursor_row].used)
         screen->row_states[screen->cursor_row].used = screen->cursor_col + width;
@@ -1141,39 +1141,39 @@ gty_status gty_screen_put(gty_screen *screen, uint32_t codepoint) {
     screen->grapheme_row_token = screen->row_tokens[screen->cursor_row]; screen->grapheme_pending = true;
     screen->cursor_col += width;
     if (!screen->auto_wrap && screen->cursor_col == screen->cols) --screen->cursor_col;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-void gty_screen_carriage_return(gty_screen *screen) {
+void cleartty_screen_carriage_return(cleartty_screen *screen) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen != NULL) screen->cursor_col = 0u;
 }
 
-void gty_screen_line_feed(gty_screen *screen) {
+void cleartty_screen_line_feed(cleartty_screen *screen) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL) return;
     advance_line(screen, false);
 }
 
-void gty_screen_reverse_index(gty_screen *screen) {
+void cleartty_screen_reverse_index(cleartty_screen *screen) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL) return;
     if (screen->cursor_col == screen->cols) --screen->cursor_col;
-    if (screen->cursor_row == screen->scroll_top) gty_screen_scroll_down(screen, 1u);
+    if (screen->cursor_row == screen->scroll_top) cleartty_screen_scroll_down(screen, 1u);
     else if (screen->cursor_row != 0u) --screen->cursor_row;
 }
 
-void gty_screen_backspace(gty_screen *screen) {
+void cleartty_screen_backspace(cleartty_screen *screen) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen != NULL && screen->cursor_col == screen->cols) --screen->cursor_col;
     if (screen != NULL && screen->cursor_col != 0u) --screen->cursor_col;
 }
 
-void gty_screen_tab(gty_screen *screen) {
-    gty_screen_tabs(screen, 1u, false);
+void cleartty_screen_tab(cleartty_screen *screen) {
+    cleartty_screen_tabs(screen, 1u, false);
 }
 
-void gty_screen_tabs(gty_screen *screen, uint32_t count, bool backward) {
+void cleartty_screen_tabs(cleartty_screen *screen, uint32_t count, bool backward) {
     if (screen != NULL) screen->grapheme_pending = false;
     uint32_t col;
     if (screen == NULL || screen->cells == NULL) return;
@@ -1189,14 +1189,14 @@ void gty_screen_tabs(gty_screen *screen, uint32_t count, bool backward) {
     screen->cursor_col = col;
 }
 
-void gty_screen_set_tab(gty_screen *screen) {
+void cleartty_screen_set_tab(cleartty_screen *screen) {
     uint32_t col;
     if (screen == NULL || screen->cells == NULL) return;
     col = screen->cursor_col < screen->cols ? screen->cursor_col : screen->cols - 1u;
     screen->tab_stops[col / 64u] |= UINT64_C(1) << (col % 64u);
 }
 
-void gty_screen_clear_tabs(gty_screen *screen, unsigned mode) {
+void cleartty_screen_clear_tabs(cleartty_screen *screen, unsigned mode) {
     uint32_t col;
     if (screen == NULL || screen->cells == NULL) return;
     if (mode == 3u) memset(screen->tab_stops, 0, sizeof(screen->tab_stops));
@@ -1206,7 +1206,7 @@ void gty_screen_clear_tabs(gty_screen *screen, unsigned mode) {
     }
 }
 
-void gty_screen_move_cursor(gty_screen *screen, int row_delta, int col_delta) {
+void cleartty_screen_move_cursor(cleartty_screen *screen, int row_delta, int col_delta) {
     if (screen != NULL) screen->grapheme_pending = false;
     int64_t row;
     int64_t col;
@@ -1225,14 +1225,14 @@ void gty_screen_move_cursor(gty_screen *screen, int row_delta, int col_delta) {
     screen->cursor_col = (uint32_t)col;
 }
 
-void gty_screen_set_cursor(gty_screen *screen, uint32_t row, uint32_t col) {
+void cleartty_screen_set_cursor(cleartty_screen *screen, uint32_t row, uint32_t col) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL) return;
     screen->cursor_row = row < screen->rows ? row : screen->rows - 1u;
     screen->cursor_col = col < screen->cols ? col : screen->cols - 1u;
 }
 
-void gty_screen_erase_display(gty_screen *screen, unsigned mode) {
+void cleartty_screen_erase_display(cleartty_screen *screen, unsigned mode) {
     if (screen != NULL) screen->grapheme_pending = false;
     size_t cursor;
     size_t count;
@@ -1243,17 +1243,17 @@ void gty_screen_erase_display(gty_screen *screen, unsigned mode) {
         (screen->cursor_col < screen->cols ? screen->cursor_col : screen->cols - 1u);
     if (mode == 0u) { first = cursor; length = count - cursor; }
     else if (mode == 1u) { first = 0u; length = cursor + 1u; }
-    else if (mode == 2u) { first = 0u; length = count; gty_images_clear(screen, false); }
-    else if (mode == 3u) { gty_screen_clear_history(screen); return; }
+    else if (mode == 2u) { first = 0u; length = count; images_clear(screen, false); }
+    else if (mode == 3u) { cleartty_screen_clear_history(screen); return; }
     else return;
     clear_cells(screen, first, length);
-    gty_screen_semantic_erase(screen,first,length,mode == 2u);
+    screen_semantic_erase(screen,first,length,mode == 2u);
     break_wrap(screen, (uint32_t)(first / screen->cols),
         (uint32_t)((first + length - 1u) / screen->cols));
-    gty_screen_mark_all_dirty(screen);
+    cleartty_screen_mark_all_dirty(screen);
 }
 
-void gty_screen_erase_line(gty_screen *screen, unsigned mode) {
+void cleartty_screen_erase_line(cleartty_screen *screen, unsigned mode) {
     if (screen != NULL) screen->grapheme_pending = false;
     size_t row_start;
     uint32_t col;
@@ -1267,27 +1267,27 @@ void gty_screen_erase_line(gty_screen *screen, unsigned mode) {
     else if (mode == 2u)
         clear_cells(screen, row_start, screen->cols);
     else return;
-    gty_screen_semantic_erase(screen,row_start+(mode == 0u ? col : 0u),
+    screen_semantic_erase(screen,row_start+(mode == 0u ? col : 0u),
         mode == 0u ? screen->cols-col : mode == 1u ? col+1u : screen->cols,mode == 2u);
     break_wrap(screen, screen->cursor_row, screen->cursor_row);
     mark_row(screen, screen->cursor_row);
 }
 
 /* Repair only glyphs split by a column edit; complete moved pairs survive. */
-static void repair_row(gty_screen *screen, uint32_t row) {
+static void repair_row(cleartty_screen *screen, uint32_t row) {
     uint32_t col;
-    gty_cell *cells = screen->cells + (size_t)row * screen->cols;
+    cleartty_cell *cells = screen->cells + (size_t)row * screen->cols;
     for (col = 0u; col < screen->cols; ++col) {
         if (cells[col].width == 2u) {
-            if (col + 1u < screen->cols && gty_cell_is_continuation(&cells[col + 1u])) ++col;
+            if (col + 1u < screen->cols && cleartty_cell_is_continuation(&cells[col + 1u])) ++col;
             else cells[col] = blank_cell(screen);
-        } else if (gty_cell_is_continuation(&cells[col])) cells[col] = blank_cell(screen);
+        } else if (cleartty_cell_is_continuation(&cells[col])) cells[col] = blank_cell(screen);
     }
 }
 
-static void edit_chars(gty_screen *screen, uint32_t count, bool insert) {
+static void edit_chars(cleartty_screen *screen, uint32_t count, bool insert) {
     uint32_t col, remaining, index, blank_col, used;
-    gty_cell *row;
+    cleartty_cell *row;
     if (screen == NULL || screen->cells == NULL || count == 0u) return;
     col = screen->cursor_col < screen->cols ? screen->cursor_col : screen->cols - 1u;
     screen->cursor_col = col;
@@ -1304,13 +1304,13 @@ static void edit_chars(gty_screen *screen, uint32_t count, bool insert) {
         memset(marks+screen->cols-count+1u,0,count);
     }
     if (insert) {
-        if (gty_cell_is_continuation(&row[col]))
+        if (cleartty_cell_is_continuation(&row[col]))
             clear_cells(screen, (size_t)screen->cursor_row * screen->cols + col, 1u);
-        memmove(row + col + count, row + col, (size_t)(remaining - count) * sizeof(gty_cell));
+        memmove(row + col + count, row + col, (size_t)(remaining - count) * sizeof(cleartty_cell));
         blank_col = col;
     } else {
         clear_cells(screen, (size_t)screen->cursor_row * screen->cols + col, count);
-        memmove(row + col, row + col + count, (size_t)(remaining - count) * sizeof(gty_cell));
+        memmove(row + col, row + col + count, (size_t)(remaining - count) * sizeof(cleartty_cell));
         blank_col = screen->cols - count;
     }
     for (index = 0u; index < count; ++index) row[blank_col + index] = blank_cell(screen);
@@ -1319,14 +1319,14 @@ static void edit_chars(gty_screen *screen, uint32_t count, bool insert) {
     else if (!insert && used > col) used = used > col + count ? used - count : col;
     screen->row_states[screen->cursor_row].used = used;
     break_wrap(screen, screen->cursor_row, screen->cursor_row);
-    screen->row_tokens[screen->cursor_row] = gty_screen_issue_row_token(screen);
+    screen->row_tokens[screen->cursor_row] = screen_issue_row_token(screen);
     mark_row(screen, screen->cursor_row);
 }
 
-void gty_screen_insert_chars(gty_screen *screen, uint32_t count) { edit_chars(screen, count, true); }
-void gty_screen_delete_chars(gty_screen *screen, uint32_t count) { edit_chars(screen, count, false); }
+void cleartty_screen_insert_chars(cleartty_screen *screen, uint32_t count) { edit_chars(screen, count, true); }
+void cleartty_screen_delete_chars(cleartty_screen *screen, uint32_t count) { edit_chars(screen, count, false); }
 
-void gty_screen_erase_chars(gty_screen *screen, uint32_t count) {
+void cleartty_screen_erase_chars(cleartty_screen *screen, uint32_t count) {
     if (screen != NULL) screen->grapheme_pending = false;
     uint32_t col;
     if (screen == NULL || screen->cells == NULL || count == 0u) return;
@@ -1334,7 +1334,7 @@ void gty_screen_erase_chars(gty_screen *screen, uint32_t count) {
     screen->cursor_col = col;
     if (count > screen->cols - col) count = screen->cols - col;
     clear_cells(screen, (size_t)screen->cursor_row * screen->cols + col, count);
-    gty_screen_semantic_erase(screen,(size_t)screen->cursor_row*screen->cols+col,count,false);
+    screen_semantic_erase(screen,(size_t)screen->cursor_row*screen->cols+col,count,false);
     break_wrap(screen, screen->cursor_row, screen->cursor_row);
     mark_row(screen, screen->cursor_row);
 }

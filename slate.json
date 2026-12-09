@@ -8,6 +8,7 @@
     "LLVM_MINGW_ROOT",
     "SALTS_BASE_ROOT",
     "CMETA_ROOT",
+    "GCANVAS_ROOT",
     "VCPKG_ROOT",
     "VCPKG_CACHE_REPOSITORY_ROOT",
     "LLVM_MINGW_HOST_DEPENDENCY_TOOLCHAIN_FILE"
@@ -149,7 +150,7 @@
       "program": "python",
       "args": [
         "$root/tools/restore_gcanvas.py",
-        "$root/build/dependencies/gcanvas-0.0.9"
+        "$root/build/dependencies/gcanvas-0.0.12"
       ],
       "description": "Restore the pinned gCanvas source release"
     },
@@ -186,7 +187,7 @@
       "args": [
         "$root/tools/restore_gcanvas_sdk.py",
         "windows-llvm-mingw-x64",
-        "$root/build/gcanvas-0.0.9"
+        "${envPath:GCANVAS_ROOT}"
       ]
     },
     "restore-gcanvas-sdk-linux-clang-x64": {
@@ -194,7 +195,7 @@
       "args": [
         "$root/tools/restore_gcanvas_sdk.py",
         "linux-clang-x64",
-        "$root/build/gcanvas-0.0.9"
+        "${envPath:GCANVAS_ROOT}"
       ]
     },
     "restore-gcanvas-sdk-linux-clang-arm64": {
@@ -202,7 +203,7 @@
       "args": [
         "$root/tools/restore_gcanvas_sdk.py",
         "linux-clang-arm64",
-        "$root/build/gcanvas-0.0.9"
+        "${envPath:GCANVAS_ROOT}"
       ]
     },
     "restore-gcanvas-sdk-macos-clang-arm64": {
@@ -210,7 +211,7 @@
       "args": [
         "$root/tools/restore_gcanvas_sdk.py",
         "macos-clang-arm64",
-        "$root/build/gcanvas-0.0.9"
+        "${envPath:GCANVAS_ROOT}"
       ]
     },
     "restore-dependencies-linux-x64": {

@@ -8,8 +8,8 @@ import tempfile
 
 
 REPOSITORY = "https://github.com/qigao/gCanvas.git"
-TAG = "v0.0.9"
-COMMIT = "3c1a6a58b14b6156f85c220ceac83322e73b3c1f"
+TAG = "v0.0.12"
+COMMIT = "c145dbf16db28ac3b8c62640106d66fd51162656"
 
 
 def git_output(source, *args):

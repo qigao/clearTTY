@@ -12,11 +12,11 @@
  * expire at destroy. Selected physical default weight is100..1000, index0..255.
  * Variable instances retain the file's default weight here; create_configured
  * resolves their requested weight/axes, rather than modifying asset bytes. */
-typedef struct gty_font_asset {
+typedef struct cleartty_font_asset {
     vstr bytes;
     stl_allocator allocator;
     uint32_t face_index, weight;
-} gty_font_asset;
+} cleartty_font_asset;
 
 /* GUI-controller synchronous operations; output must be zero/empty.
  * Required explicit allocator owns retained bytes and file/name-table/FT scratch;
@@ -71,9 +71,9 @@ typedef struct gty_font_asset {
  * -> INVALID_ARGUMENT; bounds -> CAPACITY_EXCEEDED; allocation -> OUT_OF_MEMORY;
  * native service failure -> DEPENDENCY_ERROR; nonempty output -> INVALID_STATE.
  * No font registration, disk write, synthesis or retained GDI/FT handle.
- * Example: gty_font_asset a={0}; gty_font_asset_file(allocator,"primary.ttf",
+ * Example: cleartty_font_asset a={0}; cleartty_font_asset_file(allocator,"primary.ttf",
  * 400u,&a); create with {a.bytes,a.face_index}; destroy(a). */
-gty_status gty_font_asset_file(stl_allocator allocator, const char *path, uint32_t weight, gty_font_asset *out);
+cleartty_status cleartty_font_asset_file(stl_allocator allocator, const char *path, uint32_t weight, cleartty_font_asset *out);
 /* File selection with an explicit4..128 pixel-height request. Static bitmap
  * candidates require one exact nominal y_ppem strike; absent or ambiguous final
  * selection -> INVALID_DATA. At most256 strikes per face; excess -> CAPACITY_EXCEEDED.
@@ -82,8 +82,8 @@ gty_status gty_font_asset_file(stl_allocator allocator, const char *path, uint32
  * Ownership/errors/output preservation match file(); no construction retry.
  * Example: file_sized(allocator,"primary.fon",400u,20u,&asset), then create_configured with
  * {asset.bytes,asset.face_index} and pixel_height20; destroy(asset). */
-gty_status gty_font_asset_file_sized(stl_allocator allocator, const char *path, uint32_t weight, uint32_t pixel_height, gty_font_asset *out);
-gty_status gty_font_asset_family(stl_allocator allocator, vstr family, uint32_t weight, gty_font_asset *out);
-void gty_font_asset_destroy(gty_font_asset *asset);
+cleartty_status cleartty_font_asset_file_sized(stl_allocator allocator, const char *path, uint32_t weight, uint32_t pixel_height, cleartty_font_asset *out);
+cleartty_status cleartty_font_asset_family(stl_allocator allocator, vstr family, uint32_t weight, cleartty_font_asset *out);
+void cleartty_font_asset_destroy(cleartty_font_asset *asset);
 
 #endif

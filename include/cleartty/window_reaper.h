@@ -6,23 +6,23 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-typedef struct gty_window_session_inventory {
+typedef struct cleartty_window_session_inventory {
     size_t tabs, slots, sessions; /* Derived current extent/count, not a registry. */
-} gty_window_session_inventory;
-typedef enum gty_window_session_phase {
-    GTY_WINDOW_SESSION_EMPTY = 0, GTY_WINDOW_SESSION_RUNNING, GTY_WINDOW_SESSION_EXITED
-} gty_window_session_phase;
-typedef struct gty_window_session_observation {
-    gty_window_session_phase phase;
+} cleartty_window_session_inventory;
+typedef enum cleartty_window_session_phase {
+    CLEARTTY_WINDOW_SESSION_EMPTY = 0, CLEARTTY_WINDOW_SESSION_RUNNING, CLEARTTY_WINDOW_SESSION_EXITED
+} cleartty_window_session_phase;
+typedef struct cleartty_window_session_observation {
+    cleartty_window_session_phase phase;
     uint32_t exit_code; /* Meaningful only for EXITED. */
-} gty_window_session_observation;
+} cleartty_window_session_observation;
 
-#define GTY_WINDOW_REAP_METHODS(X, I) \
-    X(I, R1, gty_status, inspect, gty_window_session_inventory *, out) \
-    X(I, R3, gty_status, poll, size_t, tab, size_t, slot, gty_window_session_observation *, out) \
-    X(I, R2, gty_status, remove, size_t, tab, size_t, slot) \
-    X(I, R1, gty_status, close, uint32_t, exit_code)
-CMETA_INTERFACE(gty_window_reap_backend, GTY_WINDOW_REAP_METHODS);
+#define CLEARTTY_WINDOW_REAP_METHODS(X, I) \
+    X(I, R1, cleartty_status, inspect, cleartty_window_session_inventory *, out) \
+    X(I, R3, cleartty_status, poll, size_t, tab, size_t, slot, cleartty_window_session_observation *, out) \
+    X(I, R2, cleartty_status, remove, size_t, tab, size_t, slot) \
+    X(I, R1, cleartty_status, close, uint32_t, exit_code)
+CMETA_INTERFACE(cleartty_window_reap_backend, CLEARTTY_WINDOW_REAP_METHODS);
 
 /* One exclusive GUI-owner value per window, initially {0}; no copying while
  * active, no concurrent or nested drive. Provider self/vtable and native owner
@@ -32,7 +32,7 @@ CMETA_INTERFACE(gty_window_reap_backend, GTY_WINDOW_REAP_METHODS);
  * remove may compact/free owners or dispatch UI callbacks; success must strictly
  * reduce sessions. close requests final-window closure and preserves32-bit code;
  * no callback occurs after it returns. This API never borrows/destroys Sessions. */
-typedef struct gty_window_reaper { bool active; } gty_window_reaper;
+typedef struct cleartty_window_reaper { bool active; } cleartty_window_reaper;
 
 /* All methods admit before callbacks. Invalid call => INVALID_ARGUMENT, nested
  * drive => INVALID_STATE. Invalid extent/observation/no progress => INVALID_DATA;
@@ -42,6 +42,6 @@ typedef struct gty_window_reaper { bool active; } gty_window_reaper;
  * on return; this is not a second error latch. No allocation/product count cap.
  * Example: reap(&window.reaper, bind(&window,&native_vtable)); feed any non-OK
  * result into the window's existing first-error/shutdown boundary. */
-gty_status gty_window_reap_exits(gty_window_reaper *state, gty_window_reap_backend backend);
+cleartty_status cleartty_window_reap_exits(cleartty_window_reaper *state, cleartty_window_reap_backend backend);
 
 #endif

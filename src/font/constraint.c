@@ -4,10 +4,10 @@
 
 static double lesser_scale(double left, double right) { return left < right ? left : right; }
 
-gty_nf_transform gty_nf_transform_for_height(const gty_nf_constraint *constraint,
+cleartty_nf_transform nf_transform_for_height(const cleartty_nf_constraint *constraint,
     double glyph_width, double glyph_height, double cell_width, double cell_height,
     unsigned constraint_width, double icon_height_scale) {
-    gty_nf_transform transform = {1.0, 1.0, 0.0, 0.0};
+    cleartty_nf_transform transform = {1.0, 1.0, 0.0, 0.0};
     double target_width;
     double target_height;
     double align_height;
@@ -28,7 +28,7 @@ gty_nf_transform gty_nf_transform_for_height(const gty_nf_constraint *constraint
     group_height = glyph_height / constraint->rel_h;
     for (index = 0u; index < 4u; ++index) {
         pad[index] = constraint->pad[index];
-        if (constraint->size == GTY_NF_SIZE_STRETCH && pad[index] < 0.0) pad[index] = 0.0;
+        if (constraint->size == CLEARTTY_NF_SIZE_STRETCH && pad[index] < 0.0) pad[index] = 0.0;
     }
     target_width = cell_width *
         ((double)constraint_width - pad[0] - pad[1]);
@@ -40,9 +40,9 @@ gty_nf_transform gty_nf_transform_for_height(const gty_nf_constraint *constraint
     if (align_height < 0.0) align_height = 0.0;
     sx = target_width / group_width;
     sy = target_height / group_height;
-    if (constraint->size == GTY_NF_SIZE_FIT) sx = sy = lesser_scale(1.0, lesser_scale(sx, sy));
-    else if (constraint->size == GTY_NF_SIZE_COVER) sx = sy = lesser_scale(sx, sy);
-    else if (constraint->size == GTY_NF_SIZE_FIT_COVER1) {
+    if (constraint->size == CLEARTTY_NF_SIZE_FIT) sx = sy = lesser_scale(1.0, lesser_scale(sx, sy));
+    else if (constraint->size == CLEARTTY_NF_SIZE_COVER) sx = sy = lesser_scale(sx, sy);
+    else if (constraint->size == CLEARTTY_NF_SIZE_FIT_COVER1) {
         sy = lesser_scale(sx, sy);
         if (constraint_width > 1u && sy > 1.0) {
             double single_width = cell_width *
@@ -53,7 +53,7 @@ gty_nf_transform gty_nf_transform_for_height(const gty_nf_constraint *constraint
         }
         sx = sy;
     }
-    else if (constraint->size == GTY_NF_SIZE_NONE) sx = sy = 1.0;
+    else if (constraint->size == CLEARTTY_NF_SIZE_NONE) sx = sy = 1.0;
     if (constraint->max_xy_ratio > 0.0f &&
         group_width * sx > group_height * sy * constraint->max_xy_ratio)
         sx = group_height * sy * constraint->max_xy_ratio / group_width;
@@ -61,18 +61,18 @@ gty_nf_transform gty_nf_transform_for_height(const gty_nf_constraint *constraint
     transform.scale_y = sy;
     left = pad[0] * cell_width;
     top = pad[2] * cell_height;
-    if (constraint->align_h == GTY_NF_ALIGN_CENTER)
+    if (constraint->align_h == CLEARTTY_NF_ALIGN_CENTER)
         transform.translate_x = left + (target_width - group_width * sx) * 0.5;
-    else if (constraint->align_h == GTY_NF_ALIGN_CENTER1)
+    else if (constraint->align_h == CLEARTTY_NF_ALIGN_CENTER1)
         transform.translate_x = lesser_scale(cell_width, cell_width * (double)constraint_width) * 0.5 -
             group_width * sx * 0.5;
-    else if (constraint->align_h == GTY_NF_ALIGN_END)
+    else if (constraint->align_h == CLEARTTY_NF_ALIGN_END)
         transform.translate_x = left + target_width - group_width * sx;
     else transform.translate_x = left;
     if (transform.translate_x < left) transform.translate_x = left;
-    if (constraint->align_v == GTY_NF_ALIGN_CENTER || constraint->align_v == GTY_NF_ALIGN_CENTER1)
+    if (constraint->align_v == CLEARTTY_NF_ALIGN_CENTER || constraint->align_v == CLEARTTY_NF_ALIGN_CENTER1)
         transform.translate_y = top + (align_height - group_height * sy) * 0.5;
-    else if (constraint->align_v == GTY_NF_ALIGN_END)
+    else if (constraint->align_v == CLEARTTY_NF_ALIGN_END)
         transform.translate_y = top + align_height - group_height * sy;
     else transform.translate_y = top;
     transform.translate_x += group_width * sx * constraint->rel_x;
@@ -80,9 +80,9 @@ gty_nf_transform gty_nf_transform_for_height(const gty_nf_constraint *constraint
     return transform;
 }
 
-gty_nf_transform gty_nf_transform_for(const gty_nf_constraint *constraint,
+cleartty_nf_transform cleartty_nf_transform_for(const cleartty_nf_constraint *constraint,
     double glyph_width, double glyph_height, double cell_width, double cell_height,
     unsigned constraint_width) {
-    return gty_nf_transform_for_height(constraint, glyph_width, glyph_height,
+    return nf_transform_for_height(constraint, glyph_width, glyph_height,
         cell_width, cell_height, constraint_width, 1.0);
 }

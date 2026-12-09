@@ -54,35 +54,35 @@ static inline bool private_pipe(int fd[2], bool nonblocking) {
     return true;
 }
 
-static inline gty_status clock_ms(uint64_t *out) {
+static inline cleartty_status clock_ms(uint64_t *out) {
     struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return GTY_DEPENDENCY_ERROR;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return CLEARTTY_DEPENDENCY_ERROR;
     *out = (uint64_t)now.tv_sec * UINT64_C(1000) + (uint64_t)now.tv_nsec / UINT64_C(1000000);
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
 /* One monotonic budget across EINTR and INT_MAX chunks. The caller owns
  * descriptor lifetimes and interprets returned revents. */
-static inline gty_status poll_ready(struct pollfd *fds, nfds_t count, uint32_t timeout_ms) {
+static inline cleartty_status poll_ready(struct pollfd *fds, nfds_t count, uint32_t timeout_ms) {
     const bool infinite = timeout_ms == UINT32_MAX;
     uint64_t start = 0u;
     if (!infinite) {
-        const gty_status status = clock_ms(&start);
-        if (status != GTY_OK) return status;
+        const cleartty_status status = clock_ms(&start);
+        if (status != CLEARTTY_OK) return status;
     }
     uint64_t remaining = timeout_ms;
     for (;;) {
         const int delay = infinite ? -1 : remaining > (uint64_t)INT_MAX ? INT_MAX : (int)remaining;
         const int result = poll(fds, count, delay);
-        if (result > 0) return GTY_OK;
-        if (result < 0 && errno != EINTR) return GTY_DEPENDENCY_ERROR;
+        if (result > 0) return CLEARTTY_OK;
+        if (result < 0 && errno != EINTR) return CLEARTTY_DEPENDENCY_ERROR;
         if (!infinite) {
-            if (result == 0 && remaining <= (uint64_t)INT_MAX) return GTY_TIMEOUT;
+            if (result == 0 && remaining <= (uint64_t)INT_MAX) return CLEARTTY_TIMEOUT;
             uint64_t now;
-            const gty_status status = clock_ms(&now);
-            if (status != GTY_OK) return status;
-            if (now < start) return GTY_INVALID_DATA;
-            if (now - start >= timeout_ms) return GTY_TIMEOUT;
+            const cleartty_status status = clock_ms(&now);
+            if (status != CLEARTTY_OK) return status;
+            if (now < start) return CLEARTTY_INVALID_DATA;
+            if (now - start >= timeout_ms) return CLEARTTY_TIMEOUT;
             remaining = timeout_ms - (now - start);
         }
     }

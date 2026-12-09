@@ -14,7 +14,7 @@ enum class ImageLayer { BelowBackground, BehindText, AboveText };
 
 class TerminalImages {
 public:
-    void prepare(gcanvas::Context& context, const gty_render_state& snapshot);
+    void prepare(gcanvas::Context& context, const cleartty_render_state& snapshot);
     void clear();
     bool has(ImageLayer layer) const;
     bool draw(gcanvas::Context& context, ImageLayer layer, float cell_width, float cell_height,
@@ -22,11 +22,11 @@ public:
 
 private:
     struct Slot {
-        const gty_image_pixels* identity;
+        const cleartty_image_pixels* identity;
         uint32_t x, y;
     };
 
-    void upload(gcanvas::Context& context, const gty_render_state& snapshot,
+    void upload(gcanvas::Context& context, const cleartty_render_state& snapshot,
         const std::vector<const canvas_image_draw*>& sources);
 
     static constexpr std::array<uint32_t, 3> edges_{256, 1024, 4096};

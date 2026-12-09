@@ -4,7 +4,7 @@
 #include <cleartty/termio_posix.h>
 #include <cleartty/termio.h>
 
-/* The managed POSIX owner is the actual gty_termio from termio.h. Launch,
+/* The managed POSIX owner is the actual cleartty_termio from termio.h. Launch,
  * enqueue, resize, sync, stop and destroy use that single native API.
  * Exactly one Salts Core thread owns the host-driven PosixTermIO. All calls
  * belong to one serialized controller; no raw Screen or I/O owner escapes.
@@ -20,7 +20,7 @@
  * no newer sequence return CLOSED, or the original execution error.
  * One serialized controller; indefinite wait, no polling or lost wake.
  * Output changes only on OK. Do not pass a future sequence. */
-gty_status gty_posix_termio_worker_wait_activity(gty_termio *worker,
+cleartty_status cleartty_posix_termio_worker_wait_activity(cleartty_termio *worker,
     uint64_t after, uint64_t *out_sequence);
 
 /* One coalesced, level-triggered activity/completion notification. The
@@ -28,17 +28,17 @@ gty_status gty_posix_termio_worker_wait_activity(gty_termio *worker,
  * finished identifies worker completion (not necessarily child exit);
  * execution is meaningful on completion. The terminal event is published
  * even when no output or geometry changed. */
-typedef struct gty_posix_termio_notification {
+typedef struct cleartty_posix_termio_notification {
     uint64_t sequence;
     bool finished;
-    gty_status execution;
-} gty_posix_termio_notification;
+    cleartty_status execution;
+} cleartty_posix_termio_notification;
 
 /* Borrow the read descriptor for native poll/select/kqueue/epoll registration.
  * Do not read, write, duplicate, close or change its flags. Keep the worker
  * pinned and deregister before destroy; stop/join alone retain the descriptor.
  * Only the serialized controller consumes notifications. */
-gty_status gty_posix_termio_worker_activity_fd(gty_termio *worker,
+cleartty_status cleartty_posix_termio_worker_activity_fd(cleartty_termio *worker,
     int *out_fd);
 
 /* Wait and consume one latest notification. timeout_ms=0 is nonblocking;
@@ -50,24 +50,24 @@ gty_status gty_posix_termio_worker_activity_fd(gty_termio *worker,
  * unchanged on non-OK. A later retained-model update can rearm the latch even
  * after terminal completion. Existing wait_activity observes the same sequence
  * without consuming this native notification. */
-gty_status gty_posix_termio_worker_wait_notification(gty_termio *worker,
-    uint32_t timeout_ms, gty_posix_termio_notification *out);
+cleartty_status cleartty_posix_termio_worker_wait_notification(cleartty_termio *worker,
+    uint32_t timeout_ms, cleartty_posix_termio_notification *out);
 
 /* Observe worker completion independently of child exit. Poll is nonblocking;
  * TIMEOUT means active. Join waits for EOF, requested stop or execution error,
  * never signals a child and may block until completion; do not use join as
  * cancellation. Both publish execution status (including parser errors) only
  * on OK; clean EOF/stop is execution OK. Join itself is idempotent. */
-gty_status gty_posix_termio_worker_poll(gty_termio *worker,
-    gty_status *out_execution);
-gty_status gty_posix_termio_worker_join(gty_termio *worker,
-    gty_status *out_execution);
+cleartty_status cleartty_posix_termio_worker_poll(cleartty_termio *worker,
+    cleartty_status *out_execution);
+cleartty_status cleartty_posix_termio_worker_join(cleartty_termio *worker,
+    cleartty_status *out_execution);
 
-/* Use gty_termio_poll_exit (termio.h) for root-child observation while the
+/* Use cleartty_termio_poll_exit (termio.h) for root-child observation while the
  * worker runs or after completion. Poll does not reap. The explicit wait
  * below still requires verified join and can block; for a natural exit wait
  * before stop. EOF/worker completion need not mean root exit. */
-gty_status gty_posix_termio_worker_wait_exit(gty_termio *worker,
+cleartty_status cleartty_posix_termio_worker_wait_exit(cleartty_termio *worker,
     uint32_t *out_code);
 
 #endif

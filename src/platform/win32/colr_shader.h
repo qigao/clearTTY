@@ -1,7 +1,7 @@
 #ifndef CLEARTTY_COLR_SHADER_H
 #define CLEARTTY_COLR_SHADER_H
 /* All opcodes/indices/modes are admitted by the immutable constructor tape. */
-#define GTY_COLR_SHADER \
+#define COLR_SHADER \
 "layout(std430,binding=2) readonly buffer P{uvec4 paints[];};" \
 "float lum(vec3 c){return dot(c,vec3(.3,.59,.11));}" \
 "float sat(vec3 c){return max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));}" \

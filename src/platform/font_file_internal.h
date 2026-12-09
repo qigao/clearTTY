@@ -5,9 +5,9 @@
 /* Selected native exact-path reader. Inputs passed public admission, out
  * initially empty. Exact size, EOF and close precede publication of selected
  * length+1 bytes. No alternate path or allocator. */
-gty_status gty_native_font_file_read(stl_allocator allocator, const char *path,
-    gty_owned_bytes *out);
+cleartty_status native_font_file_read(stl_allocator allocator, const char *path,
+    cleartty_owned_bytes *out);
 /* One read/decode/physical selection path, after public admission. */
-gty_status gty_native_font_asset_read(stl_allocator allocator, const char *path,
-    const gty_font_face_query *query, gty_font_asset *out);
+cleartty_status native_font_asset_read(stl_allocator allocator, const char *path,
+    const font_face_query *query, cleartty_font_asset *out);
 #endif

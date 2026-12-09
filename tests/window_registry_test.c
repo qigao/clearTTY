@@ -8,8 +8,8 @@ typedef struct registry_fixture {
     registry_allocation blocks[REGISTRY_TEST_BLOCKS];
     size_t calls, successes, frees, bytes, live, fail_at;
     int owners[REGISTRY_TEST_SLOTS];
-    gty_window_token tokens[REGISTRY_TEST_SLOTS];
-    gty_window_registry *registry, *other;
+    cleartty_window_token tokens[REGISTRY_TEST_SLOTS];
+    cleartty_window_registry *registry, *other;
     stl_allocator allocator;
 } registry_fixture;
 static stl_status registry_allocate(void *self, size_t bytes, void **out) {
@@ -29,15 +29,15 @@ static void registry_deallocate(void *self, void *pointer, size_t bytes) {
     check_greater_equal(f->bytes, bytes); check_greater(f->live, (size_t)0u);
     f->blocks[slot] = (registry_allocation){0}; f->bytes -= bytes; --f->live; ++f->frees; free(pointer);
 }
-static void registry_cleanup(gty_window_registry **owner) {
+static void registry_cleanup(cleartty_window_registry **owner) {
     if (*owner == NULL) return;
-    for (size_t i = 0u; i < gty_window_registry_capacity(*owner); ++i) {
-        gty_window_binding binding;
-        check_equal(gty_window_registry_inspect(*owner, i, &binding), GTY_OK);
+    for (size_t i = 0u; i < cleartty_window_registry_capacity(*owner); ++i) {
+        cleartty_window_binding binding;
+        check_equal(cleartty_window_registry_inspect(*owner, i, &binding), CLEARTTY_OK);
         if (binding.token.id != 0u)
-            check_equal(gty_window_registry_retire(*owner, binding.token, binding.owner), GTY_OK);
+            check_equal(cleartty_window_registry_retire(*owner, binding.token, binding.owner), CLEARTTY_OK);
     }
-    gty_window_registry_destroy(*owner); *owner = NULL;
+    cleartty_window_registry_destroy(*owner); *owner = NULL;
 }
 
 suite("CSTL-backed process window reservations") {
@@ -51,135 +51,135 @@ suite("CSTL-backed process window reservations") {
     }
     it("requires an explicit positive quota, complete allocator and empty output") {
         stl_allocator incomplete = {0};
-        check_equal(gty_window_registry_create(0u, &f.allocator, &f.registry), GTY_INVALID_ARGUMENT);
-        check_equal(gty_window_registry_create(9u, NULL, &f.registry), GTY_INVALID_ARGUMENT);
-        check_equal(gty_window_registry_create(9u, &incomplete, &f.registry), GTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_create(0u, &f.allocator, &f.registry), CLEARTTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_create(9u, NULL, &f.registry), CLEARTTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_create(9u, &incomplete, &f.registry), CLEARTTY_INVALID_ARGUMENT);
         incomplete.allocate = registry_allocate;
-        check_equal(gty_window_registry_create(9u, &incomplete, &f.registry), GTY_INVALID_ARGUMENT);
-        check_equal(gty_window_registry_create(9u, &f.allocator, NULL), GTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_create(9u, &incomplete, &f.registry), CLEARTTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_create(9u, &f.allocator, NULL), CLEARTTY_INVALID_ARGUMENT);
         check_equal(f.calls, (size_t)0u);
-        check_equal(gty_window_registry_create(9u, &f.allocator, &f.registry), GTY_OK);
+        check_equal(cleartty_window_registry_create(9u, &f.allocator, &f.registry), CLEARTTY_OK);
         size_t calls = f.calls;
-        check_equal(gty_window_registry_create(9u, &f.allocator, &f.registry), GTY_INVALID_STATE);
+        check_equal(cleartty_window_registry_create(9u, &f.allocator, &f.registry), CLEARTTY_INVALID_STATE);
         check_equal(f.calls, calls);
     }
     it("rejects impossible allocation arithmetic before requesting storage") {
-        check_equal(gty_window_registry_create(UINT64_MAX, &f.allocator, &f.registry), GTY_CAPACITY_EXCEEDED);
+        check_equal(cleartty_window_registry_create(UINT64_MAX, &f.allocator, &f.registry), CLEARTTY_CAPACITY_EXCEEDED);
         check_null(f.registry); check_equal(f.calls, (size_t)0u);
     }
     it("balances every allocator failure point without an alternate allocation path") {
-        check_equal(gty_window_registry_create(12u, &f.allocator, &f.registry), GTY_OK);
+        check_equal(cleartty_window_registry_create(12u, &f.allocator, &f.registry), CLEARTTY_OK);
         size_t allocation_count = f.calls;
         registry_cleanup(&f.registry); check_equal(f.bytes, (size_t)0u);
         for (size_t failure = 1u; failure <= allocation_count; ++failure) {
             f.calls = 0u; f.fail_at = failure;
-            check_equal(gty_window_registry_create(12u, &f.allocator, &f.registry), GTY_OUT_OF_MEMORY);
+            check_equal(cleartty_window_registry_create(12u, &f.allocator, &f.registry), CLEARTTY_OUT_OF_MEMORY);
             check_null(f.registry); check_equal(f.calls, failure);
             check_equal(f.bytes, (size_t)0u); check_equal(f.live, (size_t)0u);
         }
     }
     it("uses the configured capacity beyond eight and charges reserved windows before publish") {
-        check_equal(gty_window_registry_create(12u, &f.allocator, &f.registry), GTY_OK);
+        check_equal(cleartty_window_registry_create(12u, &f.allocator, &f.registry), CLEARTTY_OK);
         size_t calls = f.calls, bytes = f.bytes;
-        check_equal(gty_window_registry_capacity(f.registry), (size_t)12u);
-        check_equal(gty_window_registry_reserve(f.registry, 12u, f.tokens), GTY_OK);
-        check_equal(gty_window_registry_used(f.registry), (size_t)12u);
+        check_equal(cleartty_window_registry_capacity(f.registry), (size_t)12u);
+        check_equal(cleartty_window_registry_reserve(f.registry, 12u, f.tokens), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)12u);
         for (size_t i = 0u; i < 12u; ++i) {
             check_equal(f.tokens[i].slot, i); check_equal(f.tokens[i].id, (uint64_t)i + 1u);
-            check_equal(gty_window_registry_publish(f.registry, f.tokens[i], &f.owners[i]), GTY_OK);
+            check_equal(cleartty_window_registry_publish(f.registry, f.tokens[i], &f.owners[i]), CLEARTTY_OK);
         }
-        gty_window_token rejected = {.id = UINT64_C(999)};
-        check_equal(gty_window_registry_reserve(f.registry, 1u, &rejected), GTY_CAPACITY_EXCEEDED);
+        cleartty_window_token rejected = {.id = UINT64_C(999)};
+        check_equal(cleartty_window_registry_reserve(f.registry, 1u, &rejected), CLEARTTY_CAPACITY_EXCEEDED);
         check_equal(rejected.id, UINT64_C(999)); check_equal(f.calls, calls); check_equal(f.bytes, bytes);
     }
     it("reserves a whole restore atomically and leaves outputs unchanged when full") {
-        check_equal(gty_window_registry_create(3u, &f.allocator, &f.registry), GTY_OK);
-        check_equal(gty_window_registry_reserve(f.registry, 1u, f.tokens), GTY_OK);
+        check_equal(cleartty_window_registry_create(3u, &f.allocator, &f.registry), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_reserve(f.registry, 1u, f.tokens), CLEARTTY_OK);
         f.tokens[1].id = f.tokens[2].id = f.tokens[3].id = UINT64_C(999);
-        check_equal(gty_window_registry_reserve(f.registry, 3u, &f.tokens[1]), GTY_CAPACITY_EXCEEDED);
-        check_equal(gty_window_registry_used(f.registry), (size_t)1u);
+        check_equal(cleartty_window_registry_reserve(f.registry, 3u, &f.tokens[1]), CLEARTTY_CAPACITY_EXCEEDED);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)1u);
         check_equal(f.tokens[1].id, UINT64_C(999)); check_equal(f.tokens[2].id, UINT64_C(999));
-        check_equal(gty_window_registry_reserve(f.registry, 2u, &f.tokens[1]), GTY_OK);
-        check_equal(gty_window_registry_used(f.registry), (size_t)3u);
+        check_equal(cleartty_window_registry_reserve(f.registry, 2u, &f.tokens[1]), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)3u);
     }
     it("rejects invalid reservation arguments before changing IDs or occupancy") {
-        check_equal(gty_window_registry_create(2u, &f.allocator, &f.registry), GTY_OK);
-        check_equal(gty_window_registry_reserve(NULL, 1u, f.tokens), GTY_INVALID_ARGUMENT);
-        check_equal(gty_window_registry_reserve(f.registry, 0u, f.tokens), GTY_INVALID_ARGUMENT);
-        check_equal(gty_window_registry_reserve(f.registry, 1u, NULL), GTY_INVALID_ARGUMENT);
-        check_equal(gty_window_registry_used(f.registry), (size_t)0u);
+        check_equal(cleartty_window_registry_create(2u, &f.allocator, &f.registry), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_reserve(NULL, 1u, f.tokens), CLEARTTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_reserve(f.registry, 0u, f.tokens), CLEARTTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_reserve(f.registry, 1u, NULL), CLEARTTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)0u);
         check_equal(f.registry->next_id, UINT64_C(1));
     }
     it("reuses a retired slot with a new ID and rejects stale owners or tokens") {
-        check_equal(gty_window_registry_create(1u, &f.allocator, &f.registry), GTY_OK);
-        check_equal(gty_window_registry_reserve(f.registry, 1u, f.tokens), GTY_OK);
-        check_equal(gty_window_registry_publish(f.registry, f.tokens[0], &f.owners[0]), GTY_OK);
-        check_equal(gty_window_registry_retire(f.registry, f.tokens[0], &f.owners[1]), GTY_INVALID_ARGUMENT);
-        check_equal(gty_window_registry_used(f.registry), (size_t)1u);
-        check_equal(gty_window_registry_retire(f.registry, f.tokens[0], &f.owners[0]), GTY_OK);
-        check_equal(gty_window_registry_reserve(f.registry, 1u, &f.tokens[1]), GTY_OK);
+        check_equal(cleartty_window_registry_create(1u, &f.allocator, &f.registry), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_reserve(f.registry, 1u, f.tokens), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_publish(f.registry, f.tokens[0], &f.owners[0]), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_retire(f.registry, f.tokens[0], &f.owners[1]), CLEARTTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)1u);
+        check_equal(cleartty_window_registry_retire(f.registry, f.tokens[0], &f.owners[0]), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_reserve(f.registry, 1u, &f.tokens[1]), CLEARTTY_OK);
         check_equal(f.tokens[1].slot, f.tokens[0].slot); check_greater(f.tokens[1].id, f.tokens[0].id);
-        check_equal(gty_window_registry_publish(f.registry, f.tokens[1], &f.owners[1]), GTY_OK);
-        gty_window_binding binding = {.owner = &f.owners[3]};
-        check_equal(gty_window_registry_lookup(f.registry, f.tokens[0], &binding), GTY_INVALID_STATE);
+        check_equal(cleartty_window_registry_publish(f.registry, f.tokens[1], &f.owners[1]), CLEARTTY_OK);
+        cleartty_window_binding binding = {.owner = &f.owners[3]};
+        check_equal(cleartty_window_registry_lookup(f.registry, f.tokens[0], &binding), CLEARTTY_INVALID_STATE);
         check_equal((void *)binding.owner, (void *)&f.owners[3]);
-        check_equal(gty_window_registry_retire(f.registry, f.tokens[0], &f.owners[0]), GTY_INVALID_STATE);
+        check_equal(cleartty_window_registry_retire(f.registry, f.tokens[0], &f.owners[0]), CLEARTTY_INVALID_STATE);
     }
     it("keeps token identity scoped to its original live registry") {
-        check_equal(gty_window_registry_create(2u, &f.allocator, &f.registry), GTY_OK);
-        check_equal(gty_window_registry_create(2u, &f.allocator, &f.other), GTY_OK);
-        check_equal(gty_window_registry_reserve(f.registry, 1u, f.tokens), GTY_OK);
-        check_equal(gty_window_registry_reserve(f.other, 1u, &f.tokens[1]), GTY_OK);
+        check_equal(cleartty_window_registry_create(2u, &f.allocator, &f.registry), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_create(2u, &f.allocator, &f.other), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_reserve(f.registry, 1u, f.tokens), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_reserve(f.other, 1u, &f.tokens[1]), CLEARTTY_OK);
         check_equal(f.tokens[0].id, f.tokens[1].id);
-        check_equal(gty_window_registry_publish(f.other, f.tokens[0], &f.owners[0]), GTY_INVALID_STATE);
-        check_equal(gty_window_registry_retire(f.registry, f.tokens[1], NULL), GTY_INVALID_STATE);
-        check_equal(gty_window_registry_used(f.registry), (size_t)1u);
-        check_equal(gty_window_registry_used(f.other), (size_t)1u);
+        check_equal(cleartty_window_registry_publish(f.other, f.tokens[0], &f.owners[0]), CLEARTTY_INVALID_STATE);
+        check_equal(cleartty_window_registry_retire(f.registry, f.tokens[1], NULL), CLEARTTY_INVALID_STATE);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)1u);
+        check_equal(cleartty_window_registry_used(f.other), (size_t)1u);
     }
     it("prevents duplicate publication and duplicate owner bindings") {
-        check_equal(gty_window_registry_create(3u, &f.allocator, &f.registry), GTY_OK);
-        check_equal(gty_window_registry_reserve(f.registry, 2u, f.tokens), GTY_OK);
-        check_equal(gty_window_registry_publish(f.registry, f.tokens[0], NULL), GTY_INVALID_ARGUMENT);
-        check_equal(gty_window_registry_publish(f.registry, f.tokens[0], &f.owners[0]), GTY_OK);
-        check_equal(gty_window_registry_publish(f.registry, f.tokens[0], &f.owners[1]), GTY_INVALID_STATE);
-        check_equal(gty_window_registry_publish(f.registry, f.tokens[1], &f.owners[0]), GTY_INVALID_STATE);
-        check_equal(gty_window_registry_retire(f.registry, f.tokens[0], NULL), GTY_INVALID_ARGUMENT);
-        check_equal(gty_window_registry_used(f.registry), (size_t)2u);
+        check_equal(cleartty_window_registry_create(3u, &f.allocator, &f.registry), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_reserve(f.registry, 2u, f.tokens), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_publish(f.registry, f.tokens[0], NULL), CLEARTTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_publish(f.registry, f.tokens[0], &f.owners[0]), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_publish(f.registry, f.tokens[0], &f.owners[1]), CLEARTTY_INVALID_STATE);
+        check_equal(cleartty_window_registry_publish(f.registry, f.tokens[1], &f.owners[0]), CLEARTTY_INVALID_STATE);
+        check_equal(cleartty_window_registry_retire(f.registry, f.tokens[0], NULL), CLEARTTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)2u);
     }
     it("cancels pending reservations only after every bound owner is retired") {
-        check_equal(gty_window_registry_create(4u, &f.allocator, &f.registry), GTY_OK);
-        check_equal(gty_window_registry_reserve(f.registry, 4u, f.tokens), GTY_OK);
-        check_equal(gty_window_registry_publish(f.registry, f.tokens[1], &f.owners[0]), GTY_OK);
-        check_equal(gty_window_registry_cancel_pending(f.registry), GTY_INVALID_STATE);
-        check_equal(gty_window_registry_used(f.registry), (size_t)4u);
-        check_equal(gty_window_registry_retire(f.registry, f.tokens[1], &f.owners[0]), GTY_OK);
-        check_equal(gty_window_registry_cancel_pending(f.registry), GTY_OK);
-        check_equal(gty_window_registry_used(f.registry), (size_t)0u);
-        check_equal(gty_window_registry_retire(f.registry, f.tokens[0], NULL), GTY_INVALID_STATE);
+        check_equal(cleartty_window_registry_create(4u, &f.allocator, &f.registry), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_reserve(f.registry, 4u, f.tokens), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_publish(f.registry, f.tokens[1], &f.owners[0]), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_cancel_pending(f.registry), CLEARTTY_INVALID_STATE);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)4u);
+        check_equal(cleartty_window_registry_retire(f.registry, f.tokens[1], &f.owners[0]), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_cancel_pending(f.registry), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)0u);
+        check_equal(cleartty_window_registry_retire(f.registry, f.tokens[0], NULL), CLEARTTY_INVALID_STATE);
     }
     it("fails ID exhaustion before mutation and never wraps or reuses an ID") {
-        check_equal(gty_window_registry_create(3u, &f.allocator, &f.registry), GTY_OK);
+        check_equal(cleartty_window_registry_create(3u, &f.allocator, &f.registry), CLEARTTY_OK);
         f.registry->next_id = UINT64_MAX - 1u;
-        check_equal(gty_window_registry_reserve(f.registry, 2u, f.tokens), GTY_CAPACITY_EXCEEDED);
-        check_equal(gty_window_registry_used(f.registry), (size_t)0u);
-        check_equal(gty_window_registry_reserve(f.registry, 1u, f.tokens), GTY_OK);
+        check_equal(cleartty_window_registry_reserve(f.registry, 2u, f.tokens), CLEARTTY_CAPACITY_EXCEEDED);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)0u);
+        check_equal(cleartty_window_registry_reserve(f.registry, 1u, f.tokens), CLEARTTY_OK);
         check_equal(f.tokens[0].id, UINT64_MAX - 1u);
-        check_equal(gty_window_registry_retire(f.registry, f.tokens[0], NULL), GTY_OK);
-        check_equal(gty_window_registry_reserve(f.registry, 1u, &f.tokens[1]), GTY_CAPACITY_EXCEEDED);
-        check_equal(gty_window_registry_used(f.registry), (size_t)0u);
+        check_equal(cleartty_window_registry_retire(f.registry, f.tokens[0], NULL), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_reserve(f.registry, 1u, &f.tokens[1]), CLEARTTY_CAPACITY_EXCEEDED);
+        check_equal(cleartty_window_registry_used(f.registry), (size_t)0u);
     }
     it("copies binding facts without relocating CSTL storage or retaining owner views") {
-        check_equal(gty_window_registry_create(3u, &f.allocator, &f.registry), GTY_OK);
+        check_equal(cleartty_window_registry_create(3u, &f.allocator, &f.registry), CLEARTTY_OK);
         const void *storage = vec_alloc_view(f.registry->slots)->data;
-        gty_window_binding binding;
-        check_equal(gty_window_registry_inspect(f.registry, 0u, &binding), GTY_OK);
+        cleartty_window_binding binding;
+        check_equal(cleartty_window_registry_inspect(f.registry, 0u, &binding), CLEARTTY_OK);
         check_equal(binding.token.id, UINT64_C(0)); check_null(binding.owner);
-        check_equal(gty_window_registry_reserve(f.registry, 1u, f.tokens), GTY_OK);
-        check_equal(gty_window_registry_lookup(f.registry, f.tokens[0], &binding), GTY_OK); check_null(binding.owner);
-        check_equal(gty_window_registry_publish(f.registry, f.tokens[0], &f.owners[0]), GTY_OK);
-        check_equal(gty_window_registry_lookup(f.registry, f.tokens[0], &binding), GTY_OK);
+        check_equal(cleartty_window_registry_reserve(f.registry, 1u, f.tokens), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_lookup(f.registry, f.tokens[0], &binding), CLEARTTY_OK); check_null(binding.owner);
+        check_equal(cleartty_window_registry_publish(f.registry, f.tokens[0], &f.owners[0]), CLEARTTY_OK);
+        check_equal(cleartty_window_registry_lookup(f.registry, f.tokens[0], &binding), CLEARTTY_OK);
         check_equal((void *)binding.owner, (void *)&f.owners[0]);
-        check_equal(gty_window_registry_inspect(f.registry, 3u, &binding), GTY_INVALID_ARGUMENT);
+        check_equal(cleartty_window_registry_inspect(f.registry, 3u, &binding), CLEARTTY_INVALID_ARGUMENT);
         check_equal((void *)binding.owner, (void *)&f.owners[0]);
         check_equal((const void *)vec_alloc_view(f.registry->slots)->data, storage);
     }

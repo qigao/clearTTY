@@ -21,7 +21,7 @@ uint32_t padded_extent(uint32_t size, uint32_t edge) {
 
 }
 
-void TerminalImages::prepare(gcanvas::Context& context, const gty_render_state& snapshot) {
+void TerminalImages::prepare(gcanvas::Context& context, const cleartty_render_state& snapshot) {
     draws_.clear();
     for (size_t i = 0; i < canvas_image_count(&snapshot); ++i) {
         canvas_image_draw draw{};
@@ -63,7 +63,7 @@ void TerminalImages::clear() {
     refs_.reset();
 }
 
-void TerminalImages::upload(gcanvas::Context& context, const gty_render_state& snapshot,
+void TerminalImages::upload(gcanvas::Context& context, const cleartty_render_state& snapshot,
     const std::vector<const canvas_image_draw*>& sources) {
     struct Packed {
         uint32_t x, y, width, height;

@@ -5,7 +5,7 @@
 
 /* Private geometry entry: scale changes only icon sizing, not cell alignment.
  * Constructor validates scale; public default transform remains ratio1. */
-gty_nf_transform gty_nf_transform_for_height(const gty_nf_constraint *constraint,
+cleartty_nf_transform nf_transform_for_height(const cleartty_nf_constraint *constraint,
     double glyph_width, double glyph_height, double cell_width, double cell_height,
     unsigned constraint_width, double icon_height_scale);
 

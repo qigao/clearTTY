@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static gty_gpu_budget test_gpu_budget;
+static cleartty_gpu_budget test_gpu_budget;
 
 enum { GPU_ROWS = 10, GPU_COLS = 48, MATRIX_ROWS = 8, MATRIX_COLS = 16,
        MATRIX_WIDTH = 384, MATRIX_HEIGHT = 224, GPU_RGB_TOLERANCE = 1 };
@@ -62,21 +62,21 @@ static void gpu_identity(void) {
         (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
 }
 
-static gty_status gpu_capture(gty_gl_renderer *renderer, const gty_render_thread_backend *backend,
-    const gty_pass *pass, UINT width, UINT height, uint8_t *raw, uint8_t *top_down) {
+static cleartty_status gpu_capture(cleartty_gl_renderer *renderer, const cleartty_render_thread_backend *backend,
+    const cleartty_pass *pass, UINT width, UINT height, uint8_t *raw, uint8_t *top_down) {
     UINT row;
-    gty_status status;
-    if (!backend->frame.begin_frame(renderer)) return GTY_INVALID_STATE;
+    cleartty_status status;
+    if (!backend->frame.begin_frame(renderer)) return CLEARTTY_INVALID_STATE;
     backend->frame.submit(renderer, pass);
     status = backend->frame_status(renderer);
-    if (status != GTY_OK) return status;
-    status = gty_gl_renderer_read_pixels(renderer, 0u, 0u, width, height, raw,
+    if (status != CLEARTTY_OK) return status;
+    status = cleartty_gl_renderer_read_pixels(renderer, 0u, 0u, width, height, raw,
         (size_t)width * height * 4u);
-    if (status != GTY_OK) return status;
+    if (status != CLEARTTY_OK) return status;
     for (row = 0u; row < height; ++row)
         memcpy(top_down + (size_t)row * width * 4u,
             raw + (size_t)(height - row - 1u) * width * 4u, (size_t)width * 4u);
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
 static HRESULT gpu_baseline(IWICImagingFactory *factory, const char *name, UINT width,
@@ -103,7 +103,7 @@ static HRESULT gpu_baseline(IWICImagingFactory *factory, const char *name, UINT 
     return S_OK;
 }
 
-static void gpu_matrix(uint8_t atlas[512], uint32_t backgrounds[128], gty_cell_text cells[128]) {
+static void gpu_matrix(uint8_t atlas[512], uint32_t backgrounds[128], cleartty_cell_text cells[128]) {
     static const uint32_t palette[16] = {
         0x101820ffu,0xcd3131ffu,0x0dbc79ffu,0xe5e510ffu,0x2472c8ffu,0xbc3fbcffu,0x11a8cdffu,0xe5e5e5ffu,
         0x666666ffu,0xf14c4cffu,0x23d18bffu,0xf5f543ffu,0x3b8eeaffu,0xd670d6ffu,0x29b8dbffu,0xffffffffu
@@ -120,8 +120,8 @@ static void gpu_matrix(uint8_t atlas[512], uint32_t backgrounds[128], gty_cell_t
         for (x = 0u; x < MATRIX_COLS; ++x) {
             unsigned i = y * MATRIX_COLS + x;
             uint32_t foreground = 0xf0e8d8ffu;
-            gty_cell_text *cell = &cells[i];
-            *cell = (gty_cell_text){0};
+            cleartty_cell_text *cell = &cells[i];
+            *cell = (cleartty_cell_text){0};
             backgrounds[i] = 0x101820ffu;
             if (y == 0u) foreground = 0xf0e8d800u | (x * 17u);
             if (y == 1u) { backgrounds[i] = 0xe0e8f0ffu; foreground = 0x10182000u | (x * 17u); }
@@ -141,9 +141,9 @@ static void gpu_matrix(uint8_t atlas[512], uint32_t backgrounds[128], gty_cell_t
             cell->color[1] = (uint8_t)(foreground >> 16u);
             cell->color[2] = (uint8_t)(foreground >> 8u);
             cell->color[3] = (uint8_t)foreground;
-            if (y == 2u && x % 2u != 0u) cell->flags |= GTY_CELL_NO_MIN_CONTRAST;
+            if (y == 2u && x % 2u != 0u) cell->flags |= CLEARTTY_CELL_NO_MIN_CONTRAST;
             if (y == 4u || y == 5u) {
-                cell->flags |= GTY_CELL_SCALED;
+                cell->flags |= CLEARTTY_CELL_SCALED;
                 cell->padding[0] = (uint8_t)(x % 2u != 0u ? 20u : 8u);
                 cell->padding[1] = (uint8_t)(x % 2u != 0u ? 24u : 10u);
             }
@@ -156,17 +156,17 @@ suite("GPU golden frames") {
     static HWND window;
     static IWICImagingFactory *factory;
     static HRESULT com_status;
-    static gty_gl_renderer *renderer;
-    static gty_render_thread_backend backend;
+    static cleartty_gl_renderer *renderer;
+    static cleartty_render_thread_backend backend;
     static bool entered;
-    static gty_font *font;
+    static cleartty_font *font;
     static fs_buf_t source, symbols;
-    static gty_terminal terminal;
-    static gty_render_state state, full;
+    static cleartty_terminal terminal;
+    static cleartty_render_state state, full;
     static uint8_t *actual, *expected, *raw;
 
     before_each() {
-        check_equal(gty_gpu_budget_init(&test_gpu_budget,UINT64_C(1073741824)),GTY_OK);
+        check_equal(cleartty_gpu_budget_init(&test_gpu_budget,UINT64_C(1073741824)),CLEARTTY_OK);
         com_status = CoInitializeEx(NULL, COINIT_MULTITHREADED);
         check_true(SUCCEEDED(com_status));
         check_true(SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL,
@@ -178,17 +178,17 @@ suite("GPU golden frames") {
     after_each() {
         if (entered) backend.thread_exit(renderer);
         entered = false;
-        gty_gl_renderer_destroy(renderer); renderer = NULL;
-        gty_font_destroy(font); font = NULL;
-        gty_render_state_destroy(&state); gty_render_state_destroy(&full);
-        gty_terminal_destroy(&terminal);
+        cleartty_gl_renderer_destroy(renderer); renderer = NULL;
+        cleartty_font_destroy(font); font = NULL;
+        cleartty_render_state_destroy(&state); cleartty_render_state_destroy(&full);
+        cleartty_terminal_destroy(&terminal);
         fs_buf_free(&source); fs_buf_free(&symbols);
         free(actual); free(expected); free(raw); actual = expected = raw = NULL;
         if (factory != NULL) IWICImagingFactory_Release(factory);
         factory = NULL;
         if (SUCCEEDED(com_status)) CoUninitialize(); com_status = E_FAIL;
         if (window != NULL) (void)DestroyWindow(window); window = NULL;
-        check_equal(gty_gpu_budget_destroy(&test_gpu_budget),GTY_OK);
+        check_equal(cleartty_gpu_budget_destroy(&test_gpu_budget),CLEARTTY_OK);
     }
 
     it("preserves RGBA and enforces RGB-one alpha-exact comparison bounds") {
@@ -214,9 +214,9 @@ suite("GPU golden frames") {
     for (unsigned contrast = 0u; contrast < 2u; ++contrast) {
         for (unsigned correction = 0u; correction < 2u; ++correction) {
             it("captures color opacity scaling and cursor modes contrast=%u correction=%u", contrast, correction) {
-                uint8_t atlas[512]; uint32_t backgrounds[128]; gty_cell_text cells[128];
-                gty_gl_renderer_config config = {.allocator=gty_heap_allocator(), .gpu_budget = &test_gpu_budget, .cursor_color = UINT32_C(0xffffffff), .cursor_text_color = UINT32_C(0x000000ff)};
-                gty_pass pass;
+                uint8_t atlas[512]; uint32_t backgrounds[128]; cleartty_cell_text cells[128];
+                cleartty_gl_renderer_config config = {.allocator=cleartty_heap_allocator(), .gpu_budget = &test_gpu_budget, .cursor_color = UINT32_C(0xffffffff), .cursor_text_color = UINT32_C(0x000000ff)};
+                cleartty_pass pass;
                 gpu_difference difference;
                 unsigned panel;
                 size_t copied, frame_bytes = MATRIX_WIDTH * MATRIX_HEIGHT * 4u;
@@ -232,25 +232,25 @@ suite("GPU golden frames") {
                 config.atlas_pixels = atlas; config.atlas_length = sizeof(atlas);
                 config.min_contrast = contrast != 0u ? 4.5f : 1.0f;
                 config.linear_correction = correction != 0u; config.show_cursor = true;
-                check_equal(gty_gl_renderer_create(&config, &renderer), GTY_OK);
-                backend = gty_gl_renderer_backend(renderer);
-                check_equal(backend.thread_enter(renderer), GTY_OK); entered = true; gpu_identity();
-                check_equal(gty_terminal_init(gty_heap_allocator(), &terminal, MATRIX_ROWS, MATRIX_COLS), GTY_OK);
-                gty_screen_set_cursor(&terminal.screen, 7u, 6u); gty_screen_put(&terminal.screen, 0x4e2du);
-                gty_screen_set_cursor(&terminal.screen, 7u, 6u);
-                check_equal(gty_render_state_init(gty_heap_allocator(), &state, MATRIX_ROWS, MATRIX_COLS), GTY_OK);
-                check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
+                check_equal(cleartty_gl_renderer_create(&config, &renderer), CLEARTTY_OK);
+                backend = cleartty_gl_renderer_backend(renderer);
+                check_equal(backend.thread_enter(renderer), CLEARTTY_OK); entered = true; gpu_identity();
+                check_equal(cleartty_terminal_init(cleartty_heap_allocator(), &terminal, MATRIX_ROWS, MATRIX_COLS), CLEARTTY_OK);
+                cleartty_screen_set_cursor(&terminal.screen, 7u, 6u); cleartty_screen_put(&terminal.screen, 0x4e2du);
+                cleartty_screen_set_cursor(&terminal.screen, 7u, 6u);
+                check_equal(cleartty_render_state_init(cleartty_heap_allocator(), &state, MATRIX_ROWS, MATRIX_COLS), CLEARTTY_OK);
+                check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
                 for (panel = 0u; panel < 4u; ++panel) {
-                    state.cursor_style = (gty_cursor_style)(panel < 3u ? panel * 2u + 2u : 2u);
+                    state.cursor_style = (cleartty_cursor_style)(panel < 3u ? panel * 2u + 2u : 2u);
                     state.cursor_visible = panel != 3u;
-                    check_equal(backend.upload_snapshot(renderer, &state), GTY_OK);
-                    check_equal(gty_gl_renderer_upload_backgrounds(renderer, backgrounds, 128u), GTY_OK);
-                    check_equal(backend.upload_cells(renderer, cells, 128u), GTY_OK);
-                    check_equal(gty_frame_build(&pass, panel == 3u ? 0x20304080u : 0x203040ffu, 128u), GTY_OK);
+                    check_equal(backend.upload_snapshot(renderer, &state), CLEARTTY_OK);
+                    check_equal(cleartty_gl_renderer_upload_backgrounds(renderer, backgrounds, 128u), CLEARTTY_OK);
+                    check_equal(backend.upload_cells(renderer, cells, 128u), CLEARTTY_OK);
+                    check_equal(cleartty_frame_build(&pass, panel == 3u ? 0x20304080u : 0x203040ffu, 128u), CLEARTTY_OK);
                     check_equal(gpu_capture(renderer, &backend, &pass, MATRIX_WIDTH, MATRIX_HEIGHT,
-                        raw, actual + panel * frame_bytes), GTY_OK);
+                        raw, actual + panel * frame_bytes), CLEARTTY_OK);
                     check_equal(gpu_capture(renderer, &backend, &pass, MATRIX_WIDTH, MATRIX_HEIGHT,
-                        raw, expected + panel * frame_bytes), GTY_OK);
+                        raw, expected + panel * frame_bytes), CLEARTTY_OK);
                     check_equal(memcmp(actual + panel * frame_bytes, expected + panel * frame_bytes, frame_bytes), 0);
                 }
                 length = fmt(name, sizeof(name), "gpu-color-{}-{}", contrast, correction);

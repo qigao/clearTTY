@@ -4,7 +4,7 @@
 #include <math.h>
 #include <string.h>
 
-enum { GTY_COLOR_OP_MAX = 256, GTY_COLOR_FOREGROUND = 256, GTY_COLOR_BACKGROUND, GTY_COLOR_CURSOR };
+enum { COLOR_OP_MAX = 256, COLOR_FOREGROUND = 256, COLOR_BACKGROUND, COLOR_CURSOR };
 typedef struct color_op { unsigned index; uint32_t value; bool query; } color_op;
 typedef struct color_name { const char *name; uint32_t rgba; } color_name;
 static const color_name x11_colors[] = {
@@ -30,24 +30,24 @@ static int color_name_compare(vstr text, const char *name) {
     }
     return i < text.len ? 1 : name[i] != '\0' ? -1 : 0;
 }
-static gty_status color_named(vstr text, uint32_t *out) {
-    if (text.len == 0u || text.len > 22u) return GTY_INVALID_DATA;
+static cleartty_status color_named(vstr text, uint32_t *out) {
+    if (text.len == 0u || text.len > 22u) return CLEARTTY_INVALID_DATA;
     size_t first = 0u, last = sizeof(x11_colors)/sizeof(*x11_colors);
     while (first < last) {
         size_t middle = first+(last-first)/2u;
         int order = color_name_compare(text,x11_colors[middle].name);
-        if (order == 0) { *out = x11_colors[middle].rgba; return GTY_OK; }
+        if (order == 0) { *out = x11_colors[middle].rgba; return CLEARTTY_OK; }
         if (order < 0) last = middle; else first = middle+1u;
     }
-    return GTY_INVALID_DATA;
+    return CLEARTTY_INVALID_DATA;
 }
 
 /* Locale-independent bounded decimal grammar. Exact first/last nonzero digit
  * positions admit the mathematical domain before the rounded sRGB conversion.
  * Every digit participates; <=128 digits cannot overflow a double mantissa. */
-static gty_status color_intensity(vstr text, unsigned *out) {
-    if (text.len > 128u) return GTY_CAPACITY_EXCEEDED;
-    if (text.len == 0u) return GTY_INVALID_DATA;
+static cleartty_status color_intensity(vstr text, unsigned *out) {
+    if (text.len > 128u) return CLEARTTY_CAPACITY_EXCEEDED;
+    if (text.len == 0u) return CLEARTTY_INVALID_DATA;
     size_t i = 0u; bool negative = false, point = false, digit = false;
     if (text.data[i] == '+' || text.data[i] == '-') { negative = text.data[i] == '-'; ++i; }
     double mantissa = 0.; int digits = 0, first = -1, last = -1, leading = 0;
@@ -64,29 +64,29 @@ static gty_status color_intensity(vstr text, unsigned *out) {
         }
         mantissa = mantissa*10.+(c-'0'); ++digits;
     }
-    if (!digit) return GTY_INVALID_DATA;
+    if (!digit) return CLEARTTY_INVALID_DATA;
     if (i < text.len && (text.data[i] == 'e' || text.data[i] == 'E')) {
         ++i; bool minus = false;
         if (i < text.len && (text.data[i] == '+' || text.data[i] == '-')) { minus = text.data[i] == '-'; ++i; }
         size_t start = i;
         for (; i < text.len && text.data[i] >= '0' && text.data[i] <= '9'; ++i) {
-            if (exponent > 1000) return GTY_CAPACITY_EXCEEDED;
+            if (exponent > 1000) return CLEARTTY_CAPACITY_EXCEEDED;
             exponent = exponent*10+(text.data[i]-'0');
         }
-        if (start == i) return GTY_INVALID_DATA;
+        if (start == i) return CLEARTTY_INVALID_DATA;
         if (minus) exponent = -exponent;
     }
-    if (i != text.len) return GTY_INVALID_DATA;
+    if (i != text.len) return CLEARTTY_INVALID_DATA;
     int scale = exponent-fraction;
-    if (scale < -300 || scale > 300) return GTY_CAPACITY_EXCEEDED;
+    if (scale < -300 || scale > 300) return CLEARTTY_CAPACITY_EXCEEDED;
     if (first >= 0) {
-        if (negative) return GTY_INVALID_DATA;
+        if (negative) return CLEARTTY_INVALID_DATA;
         int position = digits-fraction+exponent-first;
-        if (position > 1 || (position == 1 && (leading != 1 || last != first))) return GTY_INVALID_DATA;
+        if (position > 1 || (position == 1 && (leading != 1 || last != first))) return CLEARTTY_INVALID_DATA;
     }
     double linear = mantissa*pow(10.,(double)scale);
     double srgb = linear <= .0031308 ? 12.92*linear : 1.055*pow(linear,1./2.4)-.055;
-    *out = (unsigned)(srgb*255.+.5); return GTY_OK;
+    *out = (unsigned)(srgb*255.+.5); return CLEARTTY_OK;
 }
 
 static bool color_field(vstr *input, vstr *field) {
@@ -121,16 +121,16 @@ static bool color_hex(vstr text, unsigned *out) {
 }
 /* X11 #RGB uses the most significant bits; rgb:r/g/b scales each component.
  * Reduce to the renderer's8-bit channels only after parsing the full component. */
-static gty_status color_spec(vstr text, uint32_t *out) {
+static cleartty_status color_spec(vstr text, uint32_t *out) {
     while (text.len != 0u && text.data[0] == ' ') { ++text.data; --text.len; }
     while (text.len != 0u && text.data[text.len-1u] == ' ') --text.len;
     uint32_t rgba = 255u;
     if (text.len >= 4u && text.data[0] == '#' && (text.len-1u)%3u == 0u) {
         size_t digits = (text.len-1u)/3u;
-        if (digits > 4u) return GTY_INVALID_DATA;
+        if (digits > 4u) return CLEARTTY_INVALID_DATA;
         for (unsigned i = 0u; i < 3u; ++i) {
             unsigned value;
-            if (!color_hex(vstr_from_buf(text.data+1u+i*digits,digits), &value)) return GTY_INVALID_DATA;
+            if (!color_hex(vstr_from_buf(text.data+1u+i*digits,digits), &value)) return CLEARTTY_INVALID_DATA;
             value = (value << (unsigned)((4u-digits)*4u)) >> 8u;
             rgba |= value << (24u-i*8u);
         }
@@ -141,101 +141,101 @@ static gty_status color_spec(vstr text, uint32_t *out) {
             size_t end = start;
             while (end < text.len && text.data[end] != '/') ++end;
             unsigned value;
-            if (i < 2u ? end == text.len : end != text.len) return GTY_INVALID_DATA;
+            if (i < 2u ? end == text.len : end != text.len) return CLEARTTY_INVALID_DATA;
             vstr component = vstr_from_buf(text.data+start,end-start);
             if (intensity) {
-                gty_status status = color_intensity(component,&value);
-                if (status != GTY_OK) return status;
+                cleartty_status status = color_intensity(component,&value);
+                if (status != CLEARTTY_OK) return status;
             } else {
-                if (!color_hex(component,&value)) return GTY_INVALID_DATA;
+                if (!color_hex(component,&value)) return CLEARTTY_INVALID_DATA;
                 unsigned max = (1u << (unsigned)(component.len*4u))-1u;
                 value = (value*65535u/max) >> 8u;
             }
             rgba |= value << (24u-i*8u); start = end+1u;
         }
     } else return color_named(text,out);
-    *out = rgba; return GTY_OK;
+    *out = rgba; return CLEARTTY_OK;
 }
-static uint32_t color_value(const gty_dynamic_colors *colors, unsigned index) {
-    return index < GTY_COLOR_FOREGROUND ? colors->palette[index] : index == GTY_COLOR_FOREGROUND ?
-        colors->foreground : index == GTY_COLOR_BACKGROUND ? colors->background : colors->cursor;
+static uint32_t color_value(const cleartty_dynamic_colors *colors, unsigned index) {
+    return index < COLOR_FOREGROUND ? colors->palette[index] : index == COLOR_FOREGROUND ?
+        colors->foreground : index == COLOR_BACKGROUND ? colors->background : colors->cursor;
 }
-static void color_set(gty_dynamic_colors *colors, unsigned index, uint32_t value, bool reset) {
-    if (index < GTY_COLOR_FOREGROUND) {
+static void color_set(cleartty_dynamic_colors *colors, unsigned index, uint32_t value, bool reset) {
+    if (index < COLOR_FOREGROUND) {
         colors->palette[index] = value;
         uint64_t bit = UINT64_C(1) << (index % 64u);
         if (reset) colors->palette_overrides[index / 64u] &= ~bit;
         else colors->palette_overrides[index / 64u] |= bit;
     }
-    else if (index == GTY_COLOR_FOREGROUND) { colors->foreground = value; colors->foreground_override = !reset; }
-    else if (index == GTY_COLOR_BACKGROUND) { colors->background = value; colors->background_override = !reset; }
+    else if (index == COLOR_FOREGROUND) { colors->foreground = value; colors->foreground_override = !reset; }
+    else if (index == COLOR_BACKGROUND) { colors->background = value; colors->background_override = !reset; }
     else { colors->cursor = value; colors->cursor_override = !reset; }
 }
 
 enum {
-    GTY_COLOR_REPLY_FRAME_BYTES=sizeof("\x1b]4;255;rgb:ffff/ffff/ffff\x1b\\")-1u,
-    GTY_COLOR_REPLY_BYTES=GTY_COLOR_OP_MAX*GTY_COLOR_REPLY_FRAME_BYTES
+    COLOR_REPLY_FRAME_BYTES=sizeof("\x1b]4;255;rgb:ffff/ffff/ffff\x1b\\")-1u,
+    COLOR_REPLY_BYTES=COLOR_OP_MAX*COLOR_REPLY_FRAME_BYTES
 };
 static int color_reply_frame(char *output,size_t capacity,bool palette,bool bel,unsigned index,uint32_t color) {
     const char *end=bel?"\x07":"\x1b\\";
     if (palette) return fmt(output,capacity,"\x1b]4;{};rgb:{:04x}/{:04x}/{:04x}{}",index,
         (color>>24u)*257u,((color>>16u)&255u)*257u,((color>>8u)&255u)*257u,end);
-    return fmt(output,capacity,"\x1b]{};rgb:{:04x}/{:04x}/{:04x}{}",index-GTY_COLOR_FOREGROUND+10u,
+    return fmt(output,capacity,"\x1b]{};rgb:{:04x}/{:04x}/{:04x}{}",index-COLOR_FOREGROUND+10u,
         (color>>24u)*257u,((color>>16u)&255u)*257u,((color>>8u)&255u)*257u,end);
 }
 
-gty_status gty_osc_colors(gty_vt_parser *parser, vstr command, bool bel) {
+cleartty_status osc_colors(cleartty_vt_parser *parser, vstr command, bool bel) {
     vstr field; unsigned code;
-    if (!color_field(&command,&field) || !color_number(field,&code)) return GTY_OK;
+    if (!color_field(&command,&field) || !color_number(field,&code)) return CLEARTTY_OK;
     bool palette = code == 4u || code == 104u;
     bool reset = code == 104u || (code >= 110u && code <= 112u);
-    if (!palette && !reset && (code < 10u || code > 12u)) return GTY_OK;
-    color_op ops[GTY_COLOR_OP_MAX]; size_t count = 0u;
-    const gty_terminal_colors *baseline = &parser->screen->colors;
+    if (!palette && !reset && (code < 10u || code > 12u)) return CLEARTTY_OK;
+    color_op ops[COLOR_OP_MAX]; size_t count = 0u;
+    const cleartty_terminal_colors *baseline = &parser->screen->colors;
     if (reset && !palette) {
-        if (command.data != NULL && command.len != 0u) return GTY_OK;
-        unsigned index = GTY_COLOR_FOREGROUND+code-110u;
+        if (command.data != NULL && command.len != 0u) return CLEARTTY_OK;
+        unsigned index = COLOR_FOREGROUND+code-110u;
         ops[count++] = (color_op){index, code == 110u ? baseline->foreground : code == 111u ? baseline->background : baseline->cursor, false};
     } else if (code == 104u && (command.data == NULL || command.len == 0u)) {
-        for (unsigned i = 0u; i < GTY_PALETTE_SIZE; ++i)
-            ops[count++] = (color_op){i,gty_terminal_initial_color(baseline,i),false};
+        for (unsigned i = 0u; i < CLEARTTY_PALETTE_SIZE; ++i)
+            ops[count++] = (color_op){i,cleartty_terminal_initial_color(baseline,i),false};
     } else {
-        unsigned dynamic = GTY_COLOR_FOREGROUND+code-10u;
+        unsigned dynamic = COLOR_FOREGROUND+code-10u;
         while (color_field(&command,&field)) {
             unsigned index = dynamic;
             if (palette) {
-                if (!color_number(field,&index) || index >= GTY_PALETTE_SIZE) return GTY_OK;
-                if (!reset && !color_field(&command,&field)) return GTY_OK;
-            } else if (dynamic++ > GTY_COLOR_CURSOR) return GTY_OK;
+                if (!color_number(field,&index) || index >= CLEARTTY_PALETTE_SIZE) return CLEARTTY_OK;
+                if (!reset && !color_field(&command,&field)) return CLEARTTY_OK;
+            } else if (dynamic++ > COLOR_CURSOR) return CLEARTTY_OK;
             color_op op = {index,0u,false};
-            if (reset) op.value = gty_terminal_initial_color(baseline,index);
+            if (reset) op.value = cleartty_terminal_initial_color(baseline,index);
             else if (field.len == 1u && field.data[0] == '?') op.query = true;
             else {
-                gty_status status = color_spec(field,&op.value);
-                if (status == GTY_INVALID_DATA) return GTY_OK;
-                if (status != GTY_OK) return status;
+                cleartty_status status = color_spec(field,&op.value);
+                if (status == CLEARTTY_INVALID_DATA) return CLEARTTY_OK;
+                if (status != CLEARTTY_OK) return status;
             }
-            if (count == GTY_COLOR_OP_MAX) return GTY_CAPACITY_EXCEEDED;
+            if (count == COLOR_OP_MAX) return CLEARTTY_CAPACITY_EXCEEDED;
             ops[count++] = op;
         }
-        if (count == 0u) return GTY_OK;
+        if (count == 0u) return CLEARTTY_OK;
     }
-    gty_dynamic_colors candidate=parser->screen->dynamic_colors;
+    cleartty_dynamic_colors candidate=parser->screen->dynamic_colors;
     size_t length=0u;
     for (size_t i=0u;i<count;++i) {
         color_op op=ops[i];
         if (!op.query) { color_set(&candidate,op.index,op.value,reset); continue; }
         if (parser->reply==NULL) continue;
-        char frame[GTY_COLOR_REPLY_FRAME_BYTES+1u];
+        char frame[COLOR_REPLY_FRAME_BYTES+1u];
         int written=color_reply_frame(frame,sizeof(frame),palette,bel,op.index,color_value(&candidate,op.index));
-        if (written<=0 || written>GTY_COLOR_REPLY_FRAME_BYTES) return GTY_INVALID_STATE;
-        if ((size_t)written>GTY_COLOR_REPLY_BYTES-length) return GTY_CAPACITY_EXCEEDED;
+        if (written<=0 || written>COLOR_REPLY_FRAME_BYTES) return CLEARTTY_INVALID_STATE;
+        if ((size_t)written>COLOR_REPLY_BYTES-length) return CLEARTTY_CAPACITY_EXCEEDED;
         length+=(size_t)written;
     }
     if (length!=0u) {
-        gty_owned_bytes reply={0};
-        gty_status status=gty_owned_bytes_allocate(parser->screen->_allocator,length,GTY_COLOR_REPLY_BYTES,&reply);
-        if (status!=GTY_OK) return status;
+        cleartty_owned_bytes reply={0};
+        cleartty_status status=owned_bytes_allocate(parser->screen->_allocator,length,COLOR_REPLY_BYTES,&reply);
+        if (status!=CLEARTTY_OK) return status;
         candidate=parser->screen->dynamic_colors;
         size_t offset=0u;
         for (size_t i=0u;i<count;++i) {
@@ -243,35 +243,35 @@ gty_status gty_osc_colors(gty_vt_parser *parser, vstr command, bool bel) {
             if (!op.query) { color_set(&candidate,op.index,op.value,reset); continue; }
             int written=color_reply_frame((char *)reply.bytes.data+offset,length-offset+1u,
                 palette,bel,op.index,color_value(&candidate,op.index));
-            if (written<=0 || (size_t)written>length-offset) { status=GTY_INVALID_STATE; break; }
+            if (written<=0 || (size_t)written>length-offset) { status=CLEARTTY_INVALID_STATE; break; }
             offset+=(size_t)written;
         }
-        if (status==GTY_OK && offset!=length) status=GTY_INVALID_STATE;
-        if (status==GTY_OK) status=parser->reply(parser->reply_context,(const uint8_t *)reply.bytes.data,length);
-        gty_owned_bytes_destroy(&reply);
-        if (status!=GTY_OK) return status;
+        if (status==CLEARTTY_OK && offset!=length) status=CLEARTTY_INVALID_STATE;
+        if (status==CLEARTTY_OK) status=parser->reply(parser->reply_context,(const uint8_t *)reply.bytes.data,length);
+        cleartty_owned_bytes_destroy(&reply);
+        if (status!=CLEARTTY_OK) return status;
     }
-    const gty_dynamic_colors *old = &parser->screen->dynamic_colors;
+    const cleartty_dynamic_colors *old = &parser->screen->dynamic_colors;
     if (memcmp(old->palette,candidate.palette,sizeof(candidate.palette)) != 0 ||
         old->foreground != candidate.foreground || old->background != candidate.background ||
         old->cursor != candidate.cursor || old->background_override != candidate.background_override ||
         old->cursor_override != candidate.cursor_override) {
-        gty_screen_mark_all_dirty(parser->screen);
+        cleartty_screen_mark_all_dirty(parser->screen);
     }
     /* Equal RGB is still an explicit assignment/reset. Commit provenance even
      * when there is no visual damage; queries copied it without modification. */
     parser->screen->dynamic_colors = candidate;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-gty_status gty_screen_rebase_colors(gty_screen *screen, const gty_terminal_colors *colors) {
-    if (screen == NULL || screen->cells == NULL || colors == NULL || !gty_terminal_colors_valid(*colors))
-        return GTY_INVALID_ARGUMENT;
-    gty_terminal_colors baseline = *colors; /* Also admits &screen->colors. */
-    gty_dynamic_colors candidate = screen->dynamic_colors;
-    for (unsigned i = 0u; i < GTY_PALETTE_SIZE; ++i)
+cleartty_status cleartty_screen_rebase_colors(cleartty_screen *screen, const cleartty_terminal_colors *colors) {
+    if (screen == NULL || screen->cells == NULL || colors == NULL || !cleartty_terminal_colors_valid(*colors))
+        return CLEARTTY_INVALID_ARGUMENT;
+    cleartty_terminal_colors baseline = *colors; /* Also admits &screen->colors. */
+    cleartty_dynamic_colors candidate = screen->dynamic_colors;
+    for (unsigned i = 0u; i < CLEARTTY_PALETTE_SIZE; ++i)
         if ((candidate.palette_overrides[i / 64u] & (UINT64_C(1) << (i % 64u))) == 0u)
-            candidate.palette[i] = gty_terminal_initial_color(&baseline, i);
+            candidate.palette[i] = cleartty_terminal_initial_color(&baseline, i);
     if (!candidate.foreground_override) candidate.foreground = baseline.foreground;
     if (!candidate.background_override) candidate.background = baseline.background;
     if (!candidate.cursor_override) candidate.cursor = baseline.cursor;
@@ -279,7 +279,7 @@ gty_status gty_screen_rebase_colors(gty_screen *screen, const gty_terminal_color
      * releases the hold without changing content versions or borrowed text. */
     screen->colors = baseline;
     screen->dynamic_colors = candidate;
-    (void)gty_screen_set_synchronized_output(screen, false);
-    gty_screen_mark_all_dirty(screen);
-    return GTY_OK;
+    (void)cleartty_screen_set_synchronized_output(screen, false);
+    cleartty_screen_mark_all_dirty(screen);
+    return CLEARTTY_OK;
 }

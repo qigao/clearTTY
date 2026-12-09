@@ -4,9 +4,9 @@
 
 /* Only Session's constructor/destructor mutate registrations. These are
  * synchronous GUI operations; no entry pointer survives a backend callback. */
-bool gty_session_registry_matches(const gty_session_registry *registry, const gty_count_budget *budget);
-gty_status gty_session_registry_reserve(gty_session_registry *registry, gty_session_token *out);
-void gty_session_registry_publish(gty_session_registry *registry, gty_session_token token, gty_session *owner);
-void gty_session_registry_unpublish(gty_session_registry *registry, gty_session_token token, gty_session *expected);
-void gty_session_registry_remove(gty_session_registry *registry, gty_session_token token);
+bool session_registry_matches(const cleartty_session_registry *registry, const cleartty_count_budget *budget);
+cleartty_status session_registry_reserve(cleartty_session_registry *registry, cleartty_session_token *out);
+void session_registry_publish(cleartty_session_registry *registry, cleartty_session_token token, cleartty_session *owner);
+void session_registry_unpublish(cleartty_session_registry *registry, cleartty_session_token token, cleartty_session *expected);
+void session_registry_remove(cleartty_session_registry *registry, cleartty_session_token token);
 #endif

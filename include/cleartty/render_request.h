@@ -4,18 +4,18 @@
 #include <cleartty/render_pipeline.h>
 #include <cmeta/interface.h>
 
-typedef struct gty_render_ack {
-    gty_status status;
+typedef struct cleartty_render_ack {
+    cleartty_status status;
     uint64_t after_frame;
-} gty_render_ack;
+} cleartty_render_ack;
 
-#define GTY_RENDER_REQUEST_METHODS(X, I) \
-    X(I, R1, gty_status, publish, const gty_render_change *, change) \
-    X(I, R0, gty_status, wake, _) \
+#define CLEARTTY_RENDER_REQUEST_METHODS(X, I) \
+    X(I, R1, cleartty_status, publish, const cleartty_render_change *, change) \
+    X(I, R0, cleartty_status, wake, _) \
     X(I, R0, bool, cancel, _) \
-    X(I, R1, gty_status, wait, gty_render_ack *, out) \
-    X(I, V1, void, quiesce, const gty_render_change *, change)
-CMETA_INTERFACE(gty_render_request_backend, GTY_RENDER_REQUEST_METHODS);
+    X(I, R1, cleartty_status, wait, cleartty_render_ack *, out) \
+    X(I, V1, void, quiesce, const cleartty_render_change *, change)
+CMETA_INTERFACE(cleartty_render_request_backend, CLEARTTY_RENDER_REQUEST_METHODS);
 
 /* Single GUI controller; initialize source/layout before worker launch, active
  * false. Source is borrowed, not owned. Native ACK serializes access to the
@@ -28,12 +28,12 @@ CMETA_INTERFACE(gty_render_request_backend, GTY_RENDER_REQUEST_METHODS);
  * status without publishing out. quiesce must stop/join before returning or
  * terminate; wake both old/new wait sources if execution may have switched them.
  * quiesce never frees caller-owned dependencies. */
-typedef struct gty_render_requests {
-    gty_termio *source;
+typedef struct cleartty_render_requests {
+    cleartty_termio *source;
     bool layout, active;
-} gty_render_requests;
+} cleartty_render_requests;
 
-/* Admits all methods and gty_render_change_validate before callbacks. Reentry
+/* Admits all methods and cleartty_render_change_validate before callbacks. Reentry
  * rejects INVALID_STATE. Copies change for the entire drive. Success commits
  * source/layout and publishes out_after_frame, which is the PRE-apply frame
  * count, not a presentation ACK. Outputs/state facts stay unchanged on failure.
@@ -42,8 +42,8 @@ typedef struct gty_render_requests {
  * no retry, rollback or output commit after failure. No allocation or queue.
  * Example: execute(&r, native_port, &active, &change, &seq); then wait_presented.
  */
-gty_status gty_render_request_execute(gty_render_requests *state,
-    gty_render_request_backend backend, const gty_render_thread_backend *active,
-    const gty_render_change *change, uint64_t *out_after_frame);
+cleartty_status cleartty_render_request_execute(cleartty_render_requests *state,
+    cleartty_render_request_backend backend, const cleartty_render_thread_backend *active,
+    const cleartty_render_change *change, uint64_t *out_after_frame);
 
 #endif

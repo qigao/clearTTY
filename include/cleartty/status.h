@@ -1,20 +1,20 @@
 #ifndef CLEARTTY_STATUS_H
 #define CLEARTTY_STATUS_H
 
-typedef enum gty_status {
-    GTY_OK = 0,
-    GTY_INVALID_ARGUMENT,
-    GTY_OUT_OF_MEMORY,
-    GTY_CAPACITY_EXCEEDED,
-    GTY_INVALID_DATA,
-    GTY_INVALID_STATE,
-    GTY_CALLBACK_ERROR,
-    GTY_IO_ERROR,
-    GTY_CLOSED,
-    GTY_TIMEOUT,
-    GTY_DEPENDENCY_ERROR
-} gty_status;
+typedef enum cleartty_status {
+    CLEARTTY_OK = 0,
+    CLEARTTY_INVALID_ARGUMENT,
+    CLEARTTY_OUT_OF_MEMORY,
+    CLEARTTY_CAPACITY_EXCEEDED,
+    CLEARTTY_INVALID_DATA,
+    CLEARTTY_INVALID_STATE,
+    CLEARTTY_CALLBACK_ERROR,
+    CLEARTTY_IO_ERROR,
+    CLEARTTY_CLOSED,
+    CLEARTTY_TIMEOUT,
+    CLEARTTY_DEPENDENCY_ERROR
+} cleartty_status;
 
-const char *gty_status_string(gty_status status);
+const char *cleartty_status_string(cleartty_status status);
 
 #endif

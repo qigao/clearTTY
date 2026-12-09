@@ -8,25 +8,25 @@
 
 /* Fixed blocks/arrays only; selected allocator owns every byte. No growth or
  * container algorithm, fallback or retained entry view. Outputs initially empty. */
-static inline bool gty_allocator_valid(stl_allocator allocator) {
+static inline bool allocator_valid(stl_allocator allocator) {
     return allocator.allocate != NULL && allocator.deallocate != NULL;
 }
-static inline gty_status gty_allocation_status(stl_status status) {
+static inline cleartty_status status_from_allocation(stl_status status) {
     switch (status) {
-    case STL_OK: return GTY_OK;
-    case STL_OUT_OF_MEMORY: return GTY_OUT_OF_MEMORY;
-    case STL_CAPACITY_EXCEEDED: return GTY_CAPACITY_EXCEEDED;
-    case STL_INVALID_ARGUMENT: return GTY_INVALID_ARGUMENT;
-    default: return GTY_DEPENDENCY_ERROR;
+    case STL_OK: return CLEARTTY_OK;
+    case STL_OUT_OF_MEMORY: return CLEARTTY_OUT_OF_MEMORY;
+    case STL_CAPACITY_EXCEEDED: return CLEARTTY_CAPACITY_EXCEEDED;
+    case STL_INVALID_ARGUMENT: return CLEARTTY_INVALID_ARGUMENT;
+    default: return CLEARTTY_DEPENDENCY_ERROR;
     }
 }
-static inline gty_status gty_array_allocate(stl_allocator allocator, size_t count, size_t size,
+static inline cleartty_status array_allocate(stl_allocator allocator, size_t count, size_t size,
     void **out, size_t *out_bytes) {
-    if (count == 0u || size == 0u || count > SIZE_MAX/size) return GTY_CAPACITY_EXCEEDED;
+    if (count == 0u || size == 0u || count > SIZE_MAX/size) return CLEARTTY_CAPACITY_EXCEEDED;
     size_t bytes = count*size; void *storage = NULL;
     stl_status status = allocator.allocate(allocator.context, bytes, &storage);
-    if (status != STL_OK) return gty_allocation_status(status);
-    if (storage == NULL) return GTY_INVALID_DATA;
-    memset(storage, 0, bytes); *out = storage; *out_bytes = bytes; return GTY_OK;
+    if (status != STL_OK) return status_from_allocation(status);
+    if (storage == NULL) return CLEARTTY_INVALID_DATA;
+    memset(storage, 0, bytes); *out = storage; *out_bytes = bytes; return CLEARTTY_OK;
 }
 #endif

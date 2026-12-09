@@ -1,4 +1,4 @@
 #ifndef CLEARTTY_TEST_HYPERLINK_FIXTURE_H
 #define CLEARTTY_TEST_HYPERLINK_FIXTURE_H
-#define GTY_TEST_LINK_OPEN_COUNT L"ClearTTY.test.link.open-count"
+#define TEST_LINK_OPEN_COUNT L"ClearTTY.test.link.open-count"
 #endif

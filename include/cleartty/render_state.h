@@ -4,39 +4,39 @@
 #include <cleartty/screen.h>
 #include <cleartty/allocation.h>
 
-typedef enum gty_dirty_kind { GTY_DIRTY_NONE = 0, GTY_DIRTY_PARTIAL, GTY_DIRTY_FULL } gty_dirty_kind;
+typedef enum cleartty_dirty_kind { CLEARTTY_DIRTY_NONE = 0, CLEARTTY_DIRTY_PARTIAL, CLEARTTY_DIRTY_FULL } cleartty_dirty_kind;
 
-typedef struct gty_render_state {
-    gty_image_draw_list images; /* Snapshot-owned immutable image references. */
+typedef struct cleartty_render_state {
+    cleartty_image_draw_list images; /* Snapshot-owned immutable image references. */
     uint32_t frame_delay_ms; /* Minimum source image/sync deadline; UINT32_MAX idle. */
     uint32_t rows;
     uint32_t cols;
     uint32_t cursor_row;
     uint32_t cursor_col;
     bool cursor_visible;
-    gty_cell *cells; /* Resolved RGBA; flags contain only CONTINUATION. No source references. */
+    cleartty_cell *cells; /* Resolved RGBA; flags contain only CONTINUATION. No source references. */
     uint64_t *dirty_words;
     size_t dirty_word_count;
-    gty_dirty_kind dirty;
+    cleartty_dirty_kind dirty;
     uint64_t source_generation;
     bool has_snapshot; /* First sync defines every row, including initial held blanks. */
-    gty_cursor_style cursor_style;
+    cleartty_cursor_style cursor_style;
     uint32_t background_color, cursor_color;
     bool background_override, cursor_override; /* Focused source's explicit OSC overrides. */
-    gty_grapheme_store *graphemes; /* Independent owned text snapshot; no Screen borrow. */
+    cleartty_grapheme_store *graphemes; /* Independent owned text snapshot; no Screen borrow. */
     bool has_preedit;
     uint32_t preedit_first_row, preedit_last_row; /* Prior derived overlay, restored by sync. */
     stl_allocator _allocator;
     size_t _cells_bytes, _dirty_bytes; /* Allocated extents, never edit/copy live. */
-} gty_render_state;
+} cleartty_render_state;
 
 /* Required copied allocator for cell/dirty arrays and grapheme storage;
  * context/code outlive destroy. Image payloads are separate. Never init
  * over a live owner. Invalid input leaves output untouched; construction failure
  * leaves an empty disposable output. Allocator errors propagate, no replacement.
- * Example: init(gty_heap_allocator(),&snapshot,24,80); destroy(&snapshot). */
-gty_status gty_render_state_init(stl_allocator allocator, gty_render_state *state, uint32_t rows, uint32_t cols);
-void gty_render_state_destroy(gty_render_state *state);
+ * Example: init(cleartty_heap_allocator(),&snapshot,24,80); destroy(&snapshot). */
+cleartty_status cleartty_render_state_init(stl_allocator allocator, cleartty_render_state *state, uint32_t rows, uint32_t cols);
+void cleartty_render_state_destroy(cleartty_render_state *state);
 /* Normal sync copies source dirty rows. Mode2026 keeps the prior owned body,
  * updating only its timeout hint and consuming no source damage. A first held
  * sync publishes the configured blank initial state, hiding cursor. Release
@@ -45,10 +45,10 @@ void gty_render_state_destroy(gty_render_state *state);
  * hide it. Explicit mode exit restores the native cursor policy. No borrowed
  * browse state survives the call. Invalid browse state fails before snapshot
  * mutation. One damage consumer, exclusive Screen ownership. */
-gty_status gty_render_state_sync(gty_render_state *state, gty_screen *screen, size_t *out_rows_copied);
-bool gty_render_state_row_dirty(const gty_render_state *state, uint32_t row);
-void gty_render_state_mark_row_clean(gty_render_state *state, uint32_t row);
-void gty_render_state_mark_clean(gty_render_state *state);
-const gty_cell *gty_render_state_cell(const gty_render_state *state, uint32_t row, uint32_t col);
+cleartty_status cleartty_render_state_sync(cleartty_render_state *state, cleartty_screen *screen, size_t *out_rows_copied);
+bool cleartty_render_state_row_dirty(const cleartty_render_state *state, uint32_t row);
+void cleartty_render_state_mark_row_clean(cleartty_render_state *state, uint32_t row);
+void cleartty_render_state_mark_clean(cleartty_render_state *state);
+const cleartty_cell *cleartty_render_state_cell(const cleartty_render_state *state, uint32_t row, uint32_t col);
 
 #endif

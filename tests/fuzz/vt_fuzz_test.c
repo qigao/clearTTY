@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "vt_fuzz_oracle.h"
-enum { VT_MUTATION_BYTES = GTY_TEST_VT_FUZZ_INPUT_BYTES, VT_MUTATIONS_PER_SEED = 1000 };
+enum { VT_MUTATION_BYTES = TEST_VT_FUZZ_INPUT_BYTES, VT_MUTATIONS_PER_SEED = 1000 };
 /* Deterministic mutation data, not a security RNG. Unsigned modulo arithmetic
  * is intentional. Source corpus is read-only; every mutation is disposable. */
 static uint32_t next_value(uint32_t *state) {
@@ -52,12 +52,12 @@ suite("VT mutation and chunking equivalence") {
     it("preserves complete-feed semantics for authored seed %s and1000 mutations",names[seed]) {
         check_equal(fs_read_file(paths[seed],&source),0);
         check_true(source.len >= 3u && source.len <= VT_MUTATION_BYTES);
-        check_equal(gty_test_vt_fuzz_case((const uint8_t *)source.base,source.len),0);
+        check_equal(test_vt_fuzz_case((const uint8_t *)source.base,source.len),0);
         uint32_t state = UINT32_C(0x6d2b79f5) ^ (uint32_t)seed;
         for (unsigned iteration = 0u; iteration < VT_MUTATIONS_PER_SEED; ++iteration) {
             size_t length = mutate(bytes,(const uint8_t *)source.base,source.len,&state);
             info("seed=%s iteration=%u generator=%u bytes=%zu",names[seed],iteration,state,length);
-            check_equal(gty_test_vt_fuzz_case(bytes,length),0);
+            check_equal(test_vt_fuzz_case(bytes,length),0);
         }
     }
     }

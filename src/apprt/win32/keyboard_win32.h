@@ -5,31 +5,31 @@
 
 /* Exact native ABI boundary, synchronous borrowed table; no erased calls or
  * retained provider. Tests can select a complete explicit provider. */
-typedef struct gty_win32_keyboard_api {
+typedef struct win32_keyboard_api {
     BOOL (WINAPI *state)(PBYTE);
     HKL (WINAPI *layout)(DWORD);
     int (WINAPI *translate)(UINT,UINT,const BYTE *,LPWSTR,int,UINT,HKL);
     UINT (WINAPI *map)(UINT,UINT,HKL);
-} gty_win32_keyboard_api;
+} win32_keyboard_api;
 
-enum { GTY_WIN32_KEY_SLOTS = 768, GTY_WIN32_KEY_UNITS = 64 };
-typedef struct gty_win32_key_slot {
+enum { WIN32_KEY_SLOTS = 768, WIN32_KEY_UNITS = 64 };
+typedef struct win32_key_slot {
     uint32_t key, shifted, base;
     uint32_t consumed;
     bool active, text_key;
-} gty_win32_key_slot;
-typedef struct gty_win32_keyboard {
-    gty_win32_key_slot slots[GTY_WIN32_KEY_SLOTS];
+} win32_key_slot;
+typedef struct win32_keyboard {
+    win32_key_slot slots[WIN32_KEY_SLOTS];
     HKL layout; /* Borrowed native layout for pending translation state. */
     bool dead, alt_numeric, failed;
-} gty_win32_keyboard;
+} win32_keyboard;
 
 /* Initially {0}, exclusive GUI thread. No live copies. Native provider is
  * immutable and owns no user keyboard/foreground state. */
-const gty_win32_keyboard_api *gty_win32_keyboard_native(void);
+const win32_keyboard_api *win32_keyboard_native(void);
 /* Cancels transient press/dead-key state, never clears failed. No synthetic
  * input, retry or forwarded text. Provider is borrowed only through return. */
-gty_status gty_win32_keyboard_cancel(gty_win32_keyboard *, const gty_win32_keyboard_api *);
+cleartty_status win32_keyboard_cancel(win32_keyboard *, const win32_keyboard_api *);
 /* KEYDOWN/SYSKEYDOWN/KEYUP/SYSKEYUP only. Successful handled=false delegates to
  * the OS/IME (PROCESSKEY/PACKET and native Alt+F4). Otherwise do NOT translate
  * the message again. out_packet initially zero; on OK caller owns selected bytes or
@@ -39,8 +39,8 @@ gty_status gty_win32_keyboard_cancel(gty_win32_keyboard *, const gty_win32_keybo
  * Caller fences failed=true if later queue/dispatch fails, then stops its owner.
  * lParam's repeat count0 denotes an explicit single software-dispatched event;
  * physical messages supply their native count. No character identity is guessed.
- * Example: process(...,&packet,&handled); dispatch(packet.bytes); gty_owned_bytes_destroy(&packet). */
-gty_status gty_win32_keyboard_process(stl_allocator allocator,gty_win32_keyboard *, const gty_win32_keyboard_api *,
-    const gty_vt_input_modes *, UINT message, WPARAM key, LPARAM detail,
-    gty_owned_bytes *out_packet, bool *out_handled);
+ * Example: process(...,&packet,&handled); dispatch(packet.bytes); cleartty_owned_bytes_destroy(&packet). */
+cleartty_status win32_keyboard_process(stl_allocator allocator,win32_keyboard *, const win32_keyboard_api *,
+    const cleartty_vt_input_modes *, UINT message, WPARAM key, LPARAM detail,
+    cleartty_owned_bytes *out_packet, bool *out_handled);
 #endif

@@ -11,6 +11,6 @@ static stl_status heap_allocate(void *context, size_t bytes, void **out) {
 static void heap_deallocate(void *context, void *data, size_t bytes) {
     (void)context; (void)bytes; free(data);
 }
-stl_allocator gty_heap_allocator(void) {
+stl_allocator cleartty_heap_allocator(void) {
     return (stl_allocator){NULL, heap_allocate, heap_deallocate};
 }

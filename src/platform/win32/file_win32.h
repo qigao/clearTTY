@@ -11,10 +11,10 @@
  * caller deallocates with out_bytes. Parent is the position after its last slash.
  * Native error output receives a failing OS code, otherwise remains unchanged.
  * No search/device namespace/ADS/ambiguous leaf. Outputs initially empty. */
-gty_status gty_win32_full_path(stl_allocator allocator, vstr path, wchar_t **out,
+cleartty_status win32_full_path(stl_allocator allocator, vstr path, wchar_t **out,
     size_t *out_bytes, size_t *out_parent, uint32_t *native_error);
 
-typedef struct gty_win32_file { vstr bytes; stl_allocator allocator; } gty_win32_file;
+typedef struct win32_file { vstr bytes; stl_allocator allocator; } win32_file;
 /* Synchronous exact UTF-8 path with W APIs, at most32768 UTF16 units incl NUL.
  * Required allocator owns path scratch and returned length+1 bytes (even empty
  * files), NUL beyond view length. max_bytes bounds content. Context/code outlive
@@ -22,28 +22,28 @@ typedef struct gty_win32_file { vstr bytes; stl_allocator allocator; } gty_win32
  * completely zero/empty. Only complete size/EOF/close success transfers storage;
  * failures preserve output and OOM/CAPACITY, retiring unpublished bytes. No native
  * handle survives, alternate encoding/path/allocator or retry. Example:
- * gty_win32_file f={0}; read_file(a,path,limit,&f); consume(f.bytes); destroy(&f). */
-gty_status gty_win32_read_file(stl_allocator allocator,const char *path,size_t max_bytes,gty_win32_file *out);
+ * win32_file f={0}; read_file(a,path,limit,&f); consume(f.bytes); destroy(&f). */
+cleartty_status win32_read_file(stl_allocator allocator,const char *path,size_t max_bytes,win32_file *out);
 /* Exclusive retirement of a valid or zero result after all consumers stop. */
-void gty_win32_file_destroy(gty_win32_file *file);
-typedef struct gty_win32_source {
+void win32_file_destroy(win32_file *file);
+typedef struct win32_source {
     vstr path, text;
     uint64_t device, object, object_high;
     stl_allocator allocator;
-} gty_win32_source;
+} win32_source;
 /* Selected immutable path/text owner, plus canonical absolute logical path and stable
  * physical ID queried from the SAME open handle. No symlink/alias substitution
  * after failure. out must be zero/empty; only success transfers both length+1
  * allocations, with NUL beyond each view. Context/code outlive result/destroy.
  * No live copies, moves clear source; scratch retires before publication.
  * Example: read_source(a,path,limit,&source); borrow; source_destroy(&source). */
-gty_status gty_win32_read_source(stl_allocator allocator, const char *path, size_t max_bytes, gty_win32_source *out);
-void gty_win32_source_destroy(gty_win32_source *source);
-typedef struct gty_win32_publication {
+cleartty_status win32_read_source(stl_allocator allocator, const char *path, size_t max_bytes, win32_source *out);
+void win32_source_destroy(win32_source *source);
+typedef struct win32_publication {
     fs_replace_state_t state;
     bool staging_owned; /* May remain after publication/cleanup failure. */
     uint32_t native_error; /* Zero for validation/success; failing Win32 code. */
-} gty_win32_publication;
+} win32_publication;
 /* Synchronous exact-path staged write, exclusive namespace owner required.
  * Required explicit allocator owns path/security scratch until return. Context/
  * callbacks must survive the call; exact failures propagate without substitution.
@@ -59,15 +59,15 @@ typedef struct gty_win32_publication {
  * true. No handle survives. Caller may inspect retained staging and owns any
  * later cleanup; unrelated collision files never become caller-owned.
  * Example: replace_file(allocator,path,path+unique_suffix,bytes,quota,&publication). */
-gty_status gty_win32_replace_file(stl_allocator allocator, vstr path, vstr staging, vstr contents,
-    size_t max_bytes, gty_win32_publication *out);
+cleartty_status win32_replace_file(stl_allocator allocator, vstr path, vstr staging, vstr contents,
+    size_t max_bytes, win32_publication *out);
 
-typedef struct gty_win32_checkpoint gty_win32_checkpoint;
-typedef gty_status (*gty_win32_checkpoint_validator)(void *context, vstr previous);
-typedef struct gty_win32_checkpoint_result {
+typedef struct win32_checkpoint win32_checkpoint;
+typedef cleartty_status (*win32_checkpoint_validator)(void *context, vstr previous);
+typedef struct win32_checkpoint_result {
     fs_replace_state_t state;
     uint32_t native_error;
-} gty_win32_checkpoint_result;
+} win32_checkpoint_result;
 /* Local TxF-capable NTFS only. No alternate writer on unsupported filesystems.
  * Required explicit allocator is copied; context/callbacks survive destroy.
  * Owns path scratch and exact previous-file bytes+NUL through prepare, and
@@ -88,12 +88,12 @@ typedef struct gty_win32_checkpoint_result {
  * Commit is synchronous; any native failure returns error, never retries or
  * selects another path. Unknown commit outcome is reported, never called OK.
  * Example: prepare(allocator,...,&tx,&result); commit(tx,&result); destroy(tx). */
-gty_status gty_win32_checkpoint_prepare(stl_allocator allocator, vstr path, vstr contents, size_t max_bytes,
-    gty_win32_checkpoint_validator validator, void *context,
-    gty_win32_checkpoint **out, gty_win32_checkpoint_result *result);
-gty_status gty_win32_checkpoint_commit(gty_win32_checkpoint *checkpoint,
-    gty_win32_checkpoint_result *result);
-gty_status gty_win32_checkpoint_abort(gty_win32_checkpoint *checkpoint,
-    gty_win32_checkpoint_result *result);
-void gty_win32_checkpoint_destroy(gty_win32_checkpoint *checkpoint);
+cleartty_status win32_checkpoint_prepare(stl_allocator allocator, vstr path, vstr contents, size_t max_bytes,
+    win32_checkpoint_validator validator, void *context,
+    win32_checkpoint **out, win32_checkpoint_result *result);
+cleartty_status win32_checkpoint_commit(win32_checkpoint *checkpoint,
+    win32_checkpoint_result *result);
+cleartty_status win32_checkpoint_abort(win32_checkpoint *checkpoint,
+    win32_checkpoint_result *result);
+void win32_checkpoint_destroy(win32_checkpoint *checkpoint);
 #endif

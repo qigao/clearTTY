@@ -11,59 +11,59 @@ static bool hint_absolute(vstr path) {
     size_t server=2u;while(server<path.len && path.data[server]!='\\' && path.data[server]!='/') ++server;
     return server>2u && server+1u<path.len && path.data[server+1u]!='\\' && path.data[server+1u]!='/';
 }
-static gty_status hint_wide(stl_allocator allocator,vstr value,void **owner,size_t *bytes,wchar_t **out) {
-    if(value.len==0u || value.len>4u*32767u || !vstr_utf8_valid(value) || memchr(value.data,0,value.len)!=NULL) return GTY_INVALID_DATA;
+static cleartty_status hint_wide(stl_allocator allocator,vstr value,void **owner,size_t *bytes,wchar_t **out) {
+    if(value.len==0u || value.len>4u*32767u || !vstr_utf8_valid(value) || memchr(value.data,0,value.len)!=NULL) return CLEARTTY_INVALID_DATA;
     int units=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data,(int)value.len,NULL,0);
-    if(units<=0) return GTY_INVALID_DATA;
-    if(units>=32767) return GTY_CAPACITY_EXCEEDED;
+    if(units<=0) return CLEARTTY_INVALID_DATA;
+    if(units>=32767) return CLEARTTY_CAPACITY_EXCEEDED;
     void *storage=NULL;size_t allocated=0u;
-    gty_status status=gty_array_allocate(allocator,(size_t)units+1u,sizeof(wchar_t),&storage,&allocated);
-    if(status!=GTY_OK) return status;
+    cleartty_status status=array_allocate(allocator,(size_t)units+1u,sizeof(wchar_t),&storage,&allocated);
+    if(status!=CLEARTTY_OK) return status;
     wchar_t *wide=storage;
     if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data,(int)value.len,wide,units)!=units) {
-        allocator.deallocate(allocator.context,storage,allocated);return GTY_INVALID_DATA;
+        allocator.deallocate(allocator.context,storage,allocated);return CLEARTTY_INVALID_DATA;
     }
-    wide[units]=L'\0';*owner=storage;*bytes=allocated;*out=wide;return GTY_OK;
+    wide[units]=L'\0';*owner=storage;*bytes=allocated;*out=wide;return CLEARTTY_OK;
 }
-gty_status gty_hint_command_admit(stl_allocator allocator,vstr executable) {
-    if(!gty_allocator_valid(allocator) || !vstr_is_valid(executable)) return GTY_INVALID_ARGUMENT;
+cleartty_status cleartty_hint_command_admit(stl_allocator allocator,vstr executable) {
+    if(!allocator_valid(allocator) || !vstr_is_valid(executable)) return CLEARTTY_INVALID_ARGUMENT;
     if(!hint_absolute(executable) || executable.len<4u ||
-        !vstr_ieq(vstr_sub(executable,executable.len-4u,4u),vstr_from_cstr(".exe"))) return GTY_INVALID_DATA;
+        !vstr_ieq(vstr_sub(executable,executable.len-4u,4u),vstr_from_cstr(".exe"))) return CLEARTTY_INVALID_DATA;
     void *owner=NULL;size_t bytes=0u;wchar_t *wide;
-    gty_status status=hint_wide(allocator,executable,&owner,&bytes,&wide);
-    if(status!=GTY_OK) return status;
+    cleartty_status status=hint_wide(allocator,executable,&owner,&bytes,&wide);
+    if(status!=CLEARTTY_OK) return status;
     DWORD attributes=GetFileAttributesW(wide);allocator.deallocate(allocator.context,owner,bytes);
-    if(attributes==INVALID_FILE_ATTRIBUTES) return GTY_IO_ERROR;
-    return (attributes&FILE_ATTRIBUTE_DIRECTORY)!=0u ? GTY_INVALID_DATA:GTY_OK;
+    if(attributes==INVALID_FILE_ATTRIBUTES) return CLEARTTY_IO_ERROR;
+    return (attributes&FILE_ATTRIBUTE_DIRECTORY)!=0u ? CLEARTTY_INVALID_DATA:CLEARTTY_OK;
 }
-gty_status gty_hint_command_launch(stl_allocator allocator,const gty_hint_plan *plan) {
-    if(!gty_allocator_valid(allocator) || plan==NULL || plan->action!=GTY_HINT_COMMAND || plan->executable.bytes.data==NULL || plan->directory.bytes.data==NULL ||
-        plan->argument_count>GTY_HINT_MAX_ARGUMENTS) return GTY_INVALID_ARGUMENT;
+cleartty_status cleartty_hint_command_launch(stl_allocator allocator,const cleartty_hint_plan *plan) {
+    if(!allocator_valid(allocator) || plan==NULL || plan->action!=CLEARTTY_HINT_COMMAND || plan->executable.bytes.data==NULL || plan->directory.bytes.data==NULL ||
+        plan->argument_count>CLEARTTY_HINT_MAX_ARGUMENTS) return CLEARTTY_INVALID_ARGUMENT;
     vstr exe=plan->executable.bytes,directory=plan->directory.bytes;
-    if(!hint_absolute(exe) || !hint_absolute(directory) || exe.len<4u || !vstr_ieq(vstr_sub(exe,exe.len-4u,4u),vstr_from_cstr(".exe"))) return GTY_INVALID_DATA;
-    vstr arguments[GTY_HINT_MAX_ARGUMENTS+1u]={exe};
-    if (exe.len>GTY_HINT_MAX_EXPANSION) return GTY_CAPACITY_EXCEEDED;
+    if(!hint_absolute(exe) || !hint_absolute(directory) || exe.len<4u || !vstr_ieq(vstr_sub(exe,exe.len-4u,4u),vstr_from_cstr(".exe"))) return CLEARTTY_INVALID_DATA;
+    vstr arguments[CLEARTTY_HINT_MAX_ARGUMENTS+1u]={exe};
+    if (exe.len>CLEARTTY_HINT_MAX_EXPANSION) return CLEARTTY_CAPACITY_EXCEEDED;
     for(size_t i=0u;i<plan->argument_count;++i) {
-        if(plan->arguments[i].bytes.data==NULL) return GTY_INVALID_DATA;
-        if(plan->arguments[i].bytes.len>GTY_HINT_MAX_EXPANSION) return GTY_CAPACITY_EXCEEDED;
+        if(plan->arguments[i].bytes.data==NULL) return CLEARTTY_INVALID_DATA;
+        if(plan->arguments[i].bytes.len>CLEARTTY_HINT_MAX_EXPANSION) return CLEARTTY_CAPACITY_EXCEEDED;
         arguments[i+1u]=plan->arguments[i].bytes;
     }
-    gty_owned_bytes command={0}; void *owners[3]={0}; size_t sizes[3]={0};
-    gty_status status=gty_windows_arguments_format(allocator,arguments,plan->argument_count+1u,4u*32767u,&command);
+    cleartty_owned_bytes command={0}; void *owners[3]={0}; size_t sizes[3]={0};
+    cleartty_status status=cleartty_windows_arguments_format(allocator,arguments,plan->argument_count+1u,4u*32767u,&command);
     wchar_t *program=NULL,*cwd=NULL,*line=NULL;
-    if(status==GTY_OK) status=hint_wide(allocator,exe,&owners[0],&sizes[0],&program);
-    if(status==GTY_OK) status=hint_wide(allocator,directory,&owners[1],&sizes[1],&cwd);
-    if(status==GTY_OK) status=hint_wide(allocator,command.bytes,&owners[2],&sizes[2],&line);
-    if(status==GTY_OK) {
+    if(status==CLEARTTY_OK) status=hint_wide(allocator,exe,&owners[0],&sizes[0],&program);
+    if(status==CLEARTTY_OK) status=hint_wide(allocator,directory,&owners[1],&sizes[1],&cwd);
+    if(status==CLEARTTY_OK) status=hint_wide(allocator,command.bytes,&owners[2],&sizes[2],&line);
+    if(status==CLEARTTY_OK) {
         STARTUPINFOW startup={0};startup.cb=sizeof(startup);PROCESS_INFORMATION child={0};
-        if(!CreateProcessW(program,line,NULL,NULL,FALSE,CREATE_UNICODE_ENVIRONMENT|CREATE_NO_WINDOW,NULL,cwd,&startup,&child)) status=GTY_IO_ERROR;
+        if(!CreateProcessW(program,line,NULL,NULL,FALSE,CREATE_UNICODE_ENVIRONMENT|CREATE_NO_WINDOW,NULL,cwd,&startup,&child)) status=CLEARTTY_IO_ERROR;
         else {
             bool thread_closed=CloseHandle(child.hThread)!=0;
             bool process_closed=CloseHandle(child.hProcess)!=0;
-            if(!thread_closed || !process_closed) status=GTY_DEPENDENCY_ERROR;
+            if(!thread_closed || !process_closed) status=CLEARTTY_DEPENDENCY_ERROR;
         }
     }
-    gty_owned_bytes_destroy(&command);
+    cleartty_owned_bytes_destroy(&command);
     for(size_t i=0u;i<3u;++i) if(owners[i]!=NULL) allocator.deallocate(allocator.context,owners[i],sizes[i]);
     return status;
 }

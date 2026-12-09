@@ -13,14 +13,14 @@
 #include <wchar.h>
 
 static tstr directory,ini_path,font_path,key_path,output_path,error_path,configuration,command;
-static gty_win32_file output,errors;
+static win32_file output,errors;
 static tstr include_directory,include_path;
 static tstr style_paths[3];
 static hb_blob_t *blob;
 static HANDLE job,process;
-static gty_config_source *loaded_source;
-static gty_app_font_assets prepared;
-static gty_font *prepared_font;
+static cleartty_config_source *loaded_source;
+static app_font_assets prepared;
+static cleartty_font *prepared_font;
 static allocation_probe prepared_memory,report_memory;
 static HANDLE report_sink;
 static wchar_t wide[32768];
@@ -89,10 +89,10 @@ cleanup:
     if (job != NULL) { (void)CloseHandle(job); job = NULL; }
     if (process != NULL) { (void)WaitForSingleObject(process,5000u); (void)CloseHandle(process); process = NULL; }
     if (ok) {
-        gty_status a = gty_win32_read_file(gty_heap_allocator(),output_path,256u*1024u,&output);
-        gty_status b = gty_win32_read_file(gty_heap_allocator(),error_path,256u*1024u,&errors);
+        cleartty_status a = win32_read_file(cleartty_heap_allocator(),output_path,256u*1024u,&output);
+        cleartty_status b = win32_read_file(cleartty_heap_allocator(),error_path,256u*1024u,&errors);
         info("checker captured output=%d errors=%d",(int)a,(int)b);
-        ok = a == GTY_OK && b == GTY_OK;
+        ok = a == CLEARTTY_OK && b == CLEARTTY_OK;
         if (ok && *code != 0u && errors.bytes.len != 0u) info("checker stderr=%s",errors.bytes.data);
     }
     return ok;
@@ -119,11 +119,11 @@ suite("configuration preflight executable") {
         check_true(check_write_file(key_path,vstr_from_cstr("Ctrl+Shift+V = paste\n")));
     }
     after_each() {
-        gty_font_destroy(prepared_font); prepared_font = NULL;
+        cleartty_font_destroy(prepared_font); prepared_font = NULL;
         if (report_sink!=NULL) { check_true(CloseHandle(report_sink)!=0); report_sink=NULL; }
         check_equal(report_memory.used,(size_t)0u); check_equal(report_memory.live,(size_t)0u);
-        gty_app_font_assets_destroy(&prepared);
-        gty_config_source_destroy(loaded_source); loaded_source = NULL;
+        app_font_assets_destroy(&prepared);
+        cleartty_config_source_destroy(loaded_source); loaded_source = NULL;
         check_equal(prepared_memory.used,(size_t)0u); check_equal(prepared_memory.live,(size_t)0u);
         if (job != NULL) { (void)CloseHandle(job); job = NULL; }
         if (process != NULL) { (void)CloseHandle(process); process = NULL; }
@@ -140,7 +140,7 @@ suite("configuration preflight executable") {
         tstr_free(directory); tstr_free(ini_path); tstr_free(font_path); tstr_free(key_path); tstr_free(output_path); tstr_free(error_path);
         directory = ini_path = font_path = key_path = output_path = error_path = NULL;
         tstr_free(include_directory); tstr_free(include_path); include_directory = include_path = NULL;
-        tstr_free(configuration); gty_win32_file_destroy(&output); gty_win32_file_destroy(&errors); tstr_free(command); tstr_free(arguments);
+        tstr_free(configuration); win32_file_destroy(&output); win32_file_destroy(&errors); tstr_free(command); tstr_free(arguments);
         configuration = command = arguments = NULL; hb_blob_destroy(blob); blob = NULL;
     }
     it("prints help without opening a session") {
@@ -149,55 +149,55 @@ suite("configuration preflight executable") {
     }
     it("rolls back every selected asset allocation and keeps constructed fonts independent") {
         check_true(check_write_styles());
-        gty_config config; gty_config_diagnostic diagnostic = {0}; stl_allocator heap = gty_heap_allocator();
-        check_equal(gty_config_load(gty_heap_allocator(),gty_heap_allocator(),tstr_to_v(ini_path),1,gty_app_config_reader,&heap,&config,&loaded_source,&diagnostic),GTY_OK);
+        cleartty_config config; cleartty_config_diagnostic diagnostic = {0}; stl_allocator heap = cleartty_heap_allocator();
+        check_equal(cleartty_config_load(cleartty_heap_allocator(),cleartty_heap_allocator(),tstr_to_v(ini_path),1,app_config_reader,&heap,&config,&loaded_source,&diagnostic),CLEARTTY_OK);
         prepared_memory = (allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
-        check_equal(gty_app_font_prepare(allocation_probe_allocator(&prepared_memory),&config,loaded_source,96u,&prepared),GTY_OK);
+        check_equal(app_font_prepare(allocation_probe_allocator(&prepared_memory),&config,loaded_source,96u,&prepared),CLEARTTY_OK);
         size_t retained=prepared.primary_path.bytes.len+1u;
         check_true(prepared.primary_path.allocator.context==&prepared_memory);
         check_equal(prepared.primary_path.bytes.data[prepared.primary_path.bytes.len],'\0');
-        for (size_t i=0u;i<GTY_FONT_CHAIN_MAX;++i) if (prepared.items[i].bytes.data!=NULL) retained+=prepared.items[i].bytes.len+1u;
+        for (size_t i=0u;i<CLEARTTY_FONT_CHAIN_MAX;++i) if (prepared.items[i].bytes.data!=NULL) retained+=prepared.items[i].bytes.len+1u;
         for (size_t i=0u;i<3u;++i) {
             check_true(prepared.style_paths[i].allocator.context==&prepared_memory);
             check_equal(prepared.style_paths[i].bytes.data[prepared.style_paths[i].bytes.len],'\0');
             retained+=prepared.style_paths[i].bytes.len+1u+prepared.styled[i].bytes.len+1u;
         }
         check_equal(prepared_memory.used,retained);
-        size_t calls = prepared_memory.calls; check_true(calls > 0u); gty_app_font_assets_destroy(&prepared);
+        size_t calls = prepared_memory.calls; check_true(calls > 0u); app_font_assets_destroy(&prepared);
         check_equal(prepared_memory.used,(size_t)0u);
         for (unsigned failure = 0u; failure < 2u; ++failure) for (size_t point = 1u; point <= calls; ++point) {
             prepared_memory = (allocation_probe){.limit=SIZE_MAX,.fail_at=point,
                 .failure=failure ? STL_CAPACITY_EXCEEDED : STL_OUT_OF_MEMORY};
-            check_equal(gty_app_font_prepare(allocation_probe_allocator(&prepared_memory),&config,loaded_source,96u,&prepared),
-                failure ? GTY_CAPACITY_EXCEEDED : GTY_OUT_OF_MEMORY);
+            check_equal(app_font_prepare(allocation_probe_allocator(&prepared_memory),&config,loaded_source,96u,&prepared),
+                failure ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OUT_OF_MEMORY);
             check_equal(prepared.request.source_count,(size_t)0u); check_null(prepared.primary_path.bytes.data);
             check_equal(prepared_memory.used,(size_t)0u); check_equal(prepared_memory.live,(size_t)0u);
         }
         prepared_memory = (allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
-        check_equal(gty_app_font_prepare(allocation_probe_allocator(&prepared_memory),&config,loaded_source,96u,&prepared),GTY_OK);
-        check_equal(gty_app_font_create(&prepared.request,&prepared_font),GTY_OK);
-        gty_app_font_assets_destroy(&prepared); gty_config_source_destroy(loaded_source); loaded_source = NULL;
-        const uint32_t letter = 'A'; gty_grapheme_view view = {&letter,1u}; size_t slot;
-        check_equal(gty_font_resolve_grapheme(prepared_font,view,&slot),GTY_OK); check_equal(slot,(size_t)0u);
-        size_t atlas_count; check_equal(gty_font_get_atlas_count(prepared_font,&atlas_count),GTY_OK); check_equal(atlas_count,(size_t)4u);
+        check_equal(app_font_prepare(allocation_probe_allocator(&prepared_memory),&config,loaded_source,96u,&prepared),CLEARTTY_OK);
+        check_equal(app_font_create(&prepared.request,&prepared_font),CLEARTTY_OK);
+        app_font_assets_destroy(&prepared); cleartty_config_source_destroy(loaded_source); loaded_source = NULL;
+        const uint32_t letter = 'A'; cleartty_grapheme_view view = {&letter,1u}; size_t slot;
+        check_equal(cleartty_font_resolve_grapheme(prepared_font,view,&slot),CLEARTTY_OK); check_equal(slot,(size_t)0u);
+        size_t atlas_count; check_equal(cleartty_font_get_atlas_count(prepared_font,&atlas_count),CLEARTTY_OK); check_equal(atlas_count,(size_t)4u);
     }
     it("releases every selected full report allocation on native output refusal") {
-        check_true(check_write_styles()); gty_config config; gty_config_diagnostic diagnostic={0}; stl_allocator heap=gty_heap_allocator();
-        check_equal(gty_config_load(heap,heap,tstr_to_v(ini_path),1,gty_app_config_reader,&heap,&config,&loaded_source,&diagnostic),GTY_OK);
+        check_true(check_write_styles()); cleartty_config config; cleartty_config_diagnostic diagnostic={0}; stl_allocator heap=cleartty_heap_allocator();
+        check_equal(cleartty_config_load(heap,heap,tstr_to_v(ini_path),1,app_config_reader,&heap,&config,&loaded_source,&diagnostic),CLEARTTY_OK);
         prepared_memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
-        check_equal(gty_app_font_prepare(allocation_probe_allocator(&prepared_memory),&config,loaded_source,96u,&prepared),GTY_OK);
-        check_equal(gty_app_font_create(&prepared.request,&prepared_font),GTY_OK);
+        check_equal(app_font_prepare(allocation_probe_allocator(&prepared_memory),&config,loaded_source,96u,&prepared),CLEARTTY_OK);
+        check_equal(app_font_create(&prepared.request,&prepared_font),CLEARTTY_OK);
         report_sink=CreateFileW(L"NUL",GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,0u,NULL);
         check_true(report_sink!=INVALID_HANDLE_VALUE);
         report_memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
         check_output report={.handle=report_sink,.allocator=allocation_probe_allocator(&report_memory)};
-        check_equal(check_report(&report,&config,loaded_source,&prepared,prepared_font,96u),GTY_OK);
+        check_equal(check_report(&report,&config,loaded_source,&prepared,prepared_font,96u),CLEARTTY_OK);
         size_t calls=report_memory.calls; check_greater(calls,(size_t)0u); check_less_equal(calls,(size_t)64u);
         check_equal(report_memory.used,(size_t)0u); size_t prefix[64]={0};
         for (unsigned capacity=0u;capacity<2u;++capacity) for (size_t point=1u;point<=calls;++point) {
             report_memory=(allocation_probe){.limit=SIZE_MAX,.fail_at=point,.failure=capacity?STL_CAPACITY_EXCEEDED:STL_OUT_OF_MEMORY};
             report.bytes=0u;
-            check_equal(check_report(&report,&config,loaded_source,&prepared,prepared_font,96u),capacity?GTY_CAPACITY_EXCEEDED:GTY_OUT_OF_MEMORY);
+            check_equal(check_report(&report,&config,loaded_source,&prepared,prepared_font,96u),capacity?CLEARTTY_CAPACITY_EXCEEDED:CLEARTTY_OUT_OF_MEMORY);
             check_equal(report_memory.calls,point); check_equal(report_memory.used,(size_t)0u); check_equal(report_memory.live,(size_t)0u);
             if (capacity==0u) prefix[point-1u]=report.bytes;
             else check_equal(report.bytes,prefix[point-1u]);
@@ -328,7 +328,7 @@ suite("configuration preflight executable") {
 
 suite("config checker selected text resources") {
     static allocation_probe memory;
-    static gty_owned_bytes argument;
+    static cleartty_owned_bytes argument;
     static check_output report;
     static HANDLE input_pipe,output_pipe;
     before_each() {
@@ -337,14 +337,14 @@ suite("config checker selected text resources") {
         report=(check_output){.handle=output_pipe,.allocator=allocation_probe_allocator(&memory)};
     }
     after_each() {
-        gty_owned_bytes_destroy(&argument);
+        cleartty_owned_bytes_destroy(&argument);
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
         if (input_pipe!=NULL) { check_true(CloseHandle(input_pipe)!=0); input_pipe=NULL; }
         if (output_pipe!=NULL) { check_true(CloseHandle(output_pipe)!=0); output_pipe=NULL; }
     }
     it("writes the exact fixed-schema Unicode line from borrowed nonterminated fields") {
         const char input[]="\xe4\xb8\xad\xf0\x9f\x98\x80suffix"; vstr field=vstr_from_buf(input,7u);
-        check_equal(check_line(&report,4u,"[{}]\r\n",&field,1u),GTY_OK);
+        check_equal(check_line(&report,4u,"[{}]\r\n",&field,1u),CLEARTTY_OK);
         char actual[64]; DWORD bytes;
         check_true(ReadFile(input_pipe,actual,sizeof(actual),&bytes,NULL)!=0);
         const char expected[]="[\xe4\xb8\xad\xf0\x9f\x98\x80]\r\n";
@@ -352,7 +352,7 @@ suite("config checker selected text resources") {
         check_equal(report.bytes,sizeof(expected)-1u); check_equal(memory.peak,sizeof(expected)); check_equal(memory.calls,(size_t)1u);
     }
     it("keeps UINT64 maximum decimal report values exact") {
-        check_equal(check_limit_line(&report,"limits.max",UINT64_MAX),GTY_OK);
+        check_equal(check_limit_line(&report,"limits.max",UINT64_MAX),CLEARTTY_OK);
         char actual[64]; DWORD bytes; const char expected[]="limits.max=18446744073709551615\r\n";
         check_true(ReadFile(input_pipe,actual,sizeof(actual),&bytes,NULL)!=0);
         check_equal(bytes,(DWORD)(sizeof(expected)-1u)); check_equal(actual,expected,sizeof(expected)-1u);
@@ -363,7 +363,7 @@ suite("config checker selected text resources") {
     it("propagates each formatted line and native wide-buffer refusal console=%u capacity=%u point=%zu",console,capacity,point) {
         memory.fail_at=point; memory.failure=capacity?STL_CAPACITY_EXCEEDED:STL_OUT_OF_MEMORY; report.console=console!=0u;
         const vstr field=vstr_from_cstr("\xe4\xb8\xad\xf0\x9f\x98\x80");
-        check_equal(check_line(&report,4u,"[{}]\r\n",&field,1u),capacity?GTY_CAPACITY_EXCEEDED:GTY_OUT_OF_MEMORY);
+        check_equal(check_line(&report,4u,"[{}]\r\n",&field,1u),capacity?CLEARTTY_CAPACITY_EXCEEDED:CLEARTTY_OUT_OF_MEMORY);
         check_equal(memory.calls,point); check_equal(report.bytes,(size_t)0u);
         DWORD available; check_true(PeekNamedPipe(input_pipe,NULL,0u,NULL,&available,NULL)!=0); check_equal(available,(DWORD)0u);
     }
@@ -374,52 +374,52 @@ suite("config checker selected text resources") {
         report.console=true; const vstr field=vstr_from_cstr("\xe4\xb8\xad\xf0\x9f\x98\x80");
         /* A pipe cannot accept WriteConsoleW. It would accept a forbidden byte
          * retry, so inspect the real pipe as well as the error and byte charge. */
-        check_equal(check_line(&report,4u,"[{}]\r\n",&field,1u),GTY_IO_ERROR);
+        check_equal(check_line(&report,4u,"[{}]\r\n",&field,1u),CLEARTTY_IO_ERROR);
         check_equal(memory.calls,(size_t)2u); check_equal(memory.peak,(size_t)26u); check_equal(report.bytes,(size_t)0u);
         DWORD available; check_true(PeekNamedPipe(input_pipe,NULL,0u,NULL,&available,NULL)!=0); check_equal(available,(DWORD)0u);
     }
     it("refuses a full logical line before allocation or a partial write") {
         report.bytes=CHECK_REPORT_BYTES-10u; const vstr field=vstr_from_cstr("1234567");
-        check_equal(check_line(&report,4u,"[{}]\r\n",&field,1u),GTY_CAPACITY_EXCEEDED);
+        check_equal(check_line(&report,4u,"[{}]\r\n",&field,1u),CLEARTTY_CAPACITY_EXCEEDED);
         check_equal(memory.calls,(size_t)0u); check_equal(report.bytes,(size_t)CHECK_REPORT_BYTES-10u);
         DWORD available; check_true(PeekNamedPipe(input_pipe,NULL,0u,NULL,&available,NULL)!=0); check_equal(available,(DWORD)0u);
     }
     it("admits exactly the cumulative report maximum without allocating a literal") {
         report.bytes=CHECK_REPORT_BYTES-5u;
-        check_equal(check_emit(&report,vstr_from_cstr("hello")),GTY_OK); check_equal(report.bytes,(size_t)CHECK_REPORT_BYTES);
-        check_equal(check_emit(&report,vstr_from_cstr("!")),GTY_CAPACITY_EXCEEDED); check_equal(memory.calls,(size_t)0u);
+        check_equal(check_emit(&report,vstr_from_cstr("hello")),CLEARTTY_OK); check_equal(report.bytes,(size_t)CHECK_REPORT_BYTES);
+        check_equal(check_emit(&report,vstr_from_cstr("!")),CLEARTTY_CAPACITY_EXCEEDED); check_equal(memory.calls,(size_t)0u);
         char actual[16]; DWORD bytes; check_true(ReadFile(input_pipe,actual,sizeof(actual),&bytes,NULL)!=0);
         check_equal(bytes,(DWORD)5u); check_equal(actual,"hello",5u);
     }
     it("propagates byte-write failure with the logical count unchanged") {
         report.handle=INVALID_HANDLE_VALUE;
-        check_equal(check_emit(&report,vstr_from_cstr("borrowed")),GTY_IO_ERROR);
+        check_equal(check_emit(&report,vstr_from_cstr("borrowed")),CLEARTTY_IO_ERROR);
         check_equal(report.bytes,(size_t)0u); check_equal(memory.calls,(size_t)0u);
     }
     it("rejects invalid borrowed output views descriptors and report state before IO") {
         vstr invalid={.data=NULL,.len=1u};
-        check_equal(check_emit(&report,invalid),GTY_INVALID_ARGUMENT);
-        report.allocator=(stl_allocator){0}; check_equal(check_emit(&report,vstr_from_cstr("x")),GTY_INVALID_ARGUMENT);
+        check_equal(check_emit(&report,invalid),CLEARTTY_INVALID_ARGUMENT);
+        report.allocator=(stl_allocator){0}; check_equal(check_emit(&report,vstr_from_cstr("x")),CLEARTTY_INVALID_ARGUMENT);
         report.allocator=allocation_probe_allocator(&memory); report.bytes=CHECK_REPORT_BYTES+1u;
-        check_equal(check_emit(&report,vstr_from_cstr("x")),GTY_INVALID_STATE);
-        check_equal(check_line(&report,0u,"x",NULL,0u),GTY_INVALID_STATE); check_equal(memory.calls,(size_t)0u);
+        check_equal(check_emit(&report,vstr_from_cstr("x")),CLEARTTY_INVALID_STATE);
+        check_equal(check_line(&report,0u,"x",NULL,0u),CLEARTTY_INVALID_STATE); check_equal(memory.calls,(size_t)0u);
     }
     for (unsigned capacity=0u;capacity<2u;++capacity) {
     it("propagates selected nonempty CLI argument refusal capacity=%u",capacity) {
         memory.fail_at=1u; memory.failure=capacity?STL_CAPACITY_EXCEEDED:STL_OUT_OF_MEMORY;
-        check_equal(check_argument(report.allocator,L"\x4e2d\xd83d\xde00",7u,&argument),capacity?GTY_CAPACITY_EXCEEDED:GTY_OUT_OF_MEMORY);
-        check_true(gty_owned_bytes_empty(&argument)); check_equal(memory.calls,(size_t)1u);
+        check_equal(check_argument(report.allocator,L"\x4e2d\xd83d\xde00",7u,&argument),capacity?CLEARTTY_CAPACITY_EXCEEDED:CLEARTTY_OUT_OF_MEMORY);
+        check_true(owned_bytes_empty(&argument)); check_equal(memory.calls,(size_t)1u);
     }
     }
     it("rejects empty malformed or oversized CLI arguments and preserves an occupied owner") {
-        check_equal(check_argument(report.allocator,L"",10u,&argument),GTY_INVALID_DATA);
-        check_true(gty_owned_bytes_empty(&argument)); check_equal(memory.used,(size_t)0u);
-        check_equal(check_argument(report.allocator,L"\xd800",10u,&argument),GTY_INVALID_DATA);
-        check_equal(check_argument(report.allocator,L"\x4e2d",2u,&argument),GTY_CAPACITY_EXCEEDED);
+        check_equal(check_argument(report.allocator,L"",10u,&argument),CLEARTTY_INVALID_DATA);
+        check_true(owned_bytes_empty(&argument)); check_equal(memory.used,(size_t)0u);
+        check_equal(check_argument(report.allocator,L"\xd800",10u,&argument),CLEARTTY_INVALID_DATA);
+        check_equal(check_argument(report.allocator,L"\x4e2d",2u,&argument),CLEARTTY_CAPACITY_EXCEEDED);
         check_equal(memory.calls,(size_t)0u);
-        check_equal(check_argument(report.allocator,L"kept",4u,&argument),GTY_OK);
+        check_equal(check_argument(report.allocator,L"kept",4u,&argument),CLEARTTY_OK);
         const char *before=argument.bytes.data;
-        check_equal(check_argument(report.allocator,L"other",5u,&argument),GTY_INVALID_STATE);
+        check_equal(check_argument(report.allocator,L"other",5u,&argument),CLEARTTY_INVALID_STATE);
         check_true(argument.bytes.data==before); check_equal(argument.bytes.data,"kept");
     }
 }

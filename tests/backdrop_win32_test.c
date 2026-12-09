@@ -2,10 +2,10 @@
 #include <dwmapi.h>
 #include <tinytest.h>
 
-typedef struct backdrop_thread_request { HWND window; gty_status status; } backdrop_thread_request;
+typedef struct backdrop_thread_request { HWND window; cleartty_status status; } backdrop_thread_request;
 static DWORD WINAPI backdrop_foreign_query(void *context) {
     backdrop_thread_request *request = context;
-    request->status = gty_win32_backdrop_check(request->window,GTY_WIN32_BACKDROP_TRANSPARENT);
+    request->status = win32_backdrop_check(request->window,WIN32_BACKDROP_TRANSPARENT);
     return 0u;
 }
 suite("private Win32 backdrop admission and native ownership") {
@@ -37,38 +37,38 @@ suite("private Win32 backdrop admission and native ownership") {
     }
     it("rejects invalid modes HWNDs child windows and layered surfaces before mutation") {
         LONG_PTR style = GetWindowLongPtrW(window,GWL_STYLE);
-        check_equal(gty_win32_backdrop_check(window,GTY_WIN32_BACKDROP_OPAQUE),GTY_OK);
-        check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_OPAQUE,GTY_WIN32_BACKDROP_OPAQUE),GTY_OK);
-        check_equal(gty_win32_backdrop_check(NULL,GTY_WIN32_BACKDROP_OPAQUE),GTY_INVALID_ARGUMENT);
-        check_equal(gty_win32_backdrop_check(window,(gty_win32_backdrop)-1),GTY_INVALID_ARGUMENT);
-        check_equal(gty_win32_backdrop_apply(window,(gty_win32_backdrop)3,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_INVALID_ARGUMENT);
-        check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_OPAQUE,(gty_win32_backdrop)3),GTY_INVALID_ARGUMENT);
+        check_equal(win32_backdrop_check(window,WIN32_BACKDROP_OPAQUE),CLEARTTY_OK);
+        check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_OPAQUE,WIN32_BACKDROP_OPAQUE),CLEARTTY_OK);
+        check_equal(win32_backdrop_check(NULL,WIN32_BACKDROP_OPAQUE),CLEARTTY_INVALID_ARGUMENT);
+        check_equal(win32_backdrop_check(window,(win32_backdrop)-1),CLEARTTY_INVALID_ARGUMENT);
+        check_equal(win32_backdrop_apply(window,(win32_backdrop)3,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_INVALID_ARGUMENT);
+        check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_OPAQUE,(win32_backdrop)3),CLEARTTY_INVALID_ARGUMENT);
         child = CreateWindowExW(0,L"STATIC",L"child",WS_CHILD,0,0,10,10,window,NULL,GetModuleHandleW(NULL),NULL);
         check_not_null(child);
-        check_equal(gty_win32_backdrop_check(child,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_INVALID_ARGUMENT);
+        check_equal(win32_backdrop_check(child,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_INVALID_ARGUMENT);
         layered = CreateWindowExW(WS_EX_LAYERED,L"STATIC",L"layered",WS_POPUP,0,0,10,10,NULL,NULL,GetModuleHandleW(NULL),NULL);
         check_not_null(layered);
-        check_equal(gty_win32_backdrop_check(layered,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_INVALID_STATE);
+        check_equal(win32_backdrop_check(layered,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_INVALID_STATE);
         check_equal(GetWindowLongPtrW(window,GWL_STYLE),style);
     }
     it("requires the HWND's GUI owner thread and joins the foreign reader before destruction") {
-        request = (backdrop_thread_request){window,GTY_OK};
+        request = (backdrop_thread_request){window,CLEARTTY_OK};
         thread = CreateThread(NULL,0u,backdrop_foreign_query,&request,0u,NULL); check_not_null(thread);
         check_equal(WaitForSingleObject(thread,3000u),(DWORD)WAIT_OBJECT_0);
-        check_equal(request.status,GTY_INVALID_STATE);
-        check_equal(gty_win32_backdrop_check(window,GTY_WIN32_BACKDROP_OPAQUE),GTY_OK);
+        check_equal(request.status,CLEARTTY_INVALID_STATE);
+        check_equal(win32_backdrop_check(window,WIN32_BACKDROP_OPAQUE),CLEARTTY_OK);
     }
     it("enables reapplications of framebuffer transparency and explicitly returns to opaque") {
         BOOL composition;
         check_true(SUCCEEDED(DwmIsCompositionEnabled(&composition)));
         if (!composition) {
-            check_equal(gty_win32_backdrop_check(window,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_DEPENDENCY_ERROR);
-            check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_OPAQUE,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_DEPENDENCY_ERROR);
+            check_equal(win32_backdrop_check(window,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_DEPENDENCY_ERROR);
+            check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_OPAQUE,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_DEPENDENCY_ERROR);
         } else {
-            check_equal(gty_win32_backdrop_check(window,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_OK);
-            check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_OPAQUE,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_OK);
-            check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_TRANSPARENT,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_OK);
-            check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_TRANSPARENT,GTY_WIN32_BACKDROP_OPAQUE),GTY_OK);
+            check_equal(win32_backdrop_check(window,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_OK);
+            check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_OPAQUE,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_OK);
+            check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_TRANSPARENT,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_OK);
+            check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_TRANSPARENT,WIN32_BACKDROP_OPAQUE),CLEARTTY_OK);
         }
         check_equal(GetWindowLongPtrW(window,GWL_EXSTYLE) & WS_EX_LAYERED,(LONG_PTR)0);
     }
@@ -78,15 +78,15 @@ suite("private Win32 backdrop admission and native ownership") {
         check_true(SUCCEEDED(DwmIsCompositionEnabled(&composition)));
         HRESULT capability = DwmGetWindowAttribute(window,DWMWA_SYSTEMBACKDROP_TYPE,&value,sizeof(value));
         if (!composition || FAILED(capability)) {
-            check_equal(gty_win32_backdrop_check(window,GTY_WIN32_BACKDROP_ACRYLIC),GTY_DEPENDENCY_ERROR);
-            check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_OPAQUE,GTY_WIN32_BACKDROP_ACRYLIC),GTY_DEPENDENCY_ERROR);
+            check_equal(win32_backdrop_check(window,WIN32_BACKDROP_ACRYLIC),CLEARTTY_DEPENDENCY_ERROR);
+            check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_OPAQUE,WIN32_BACKDROP_ACRYLIC),CLEARTTY_DEPENDENCY_ERROR);
         } else {
-            check_equal(gty_win32_backdrop_check(window,GTY_WIN32_BACKDROP_ACRYLIC),GTY_OK);
-            check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_OPAQUE,GTY_WIN32_BACKDROP_ACRYLIC),GTY_OK);
+            check_equal(win32_backdrop_check(window,WIN32_BACKDROP_ACRYLIC),CLEARTTY_OK);
+            check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_OPAQUE,WIN32_BACKDROP_ACRYLIC),CLEARTTY_OK);
             check_true(SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_SYSTEMBACKDROP_TYPE,&value,sizeof(value))));
             check_equal(value,(DWORD)DWMSBT_TRANSIENTWINDOW);
-            check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_ACRYLIC,GTY_WIN32_BACKDROP_ACRYLIC),GTY_OK);
-            check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_ACRYLIC,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_OK);
+            check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_ACRYLIC,WIN32_BACKDROP_ACRYLIC),CLEARTTY_OK);
+            check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_ACRYLIC,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_OK);
             check_true(SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_SYSTEMBACKDROP_TYPE,&value,sizeof(value))));
             check_equal(value,(DWORD)DWMSBT_NONE);
         }
@@ -95,15 +95,15 @@ suite("private Win32 backdrop admission and native ownership") {
         BOOL composition;
         check_true(SUCCEEDED(DwmIsCompositionEnabled(&composition)));
         if (!composition) {
-            check_equal(gty_win32_backdrop_check(window,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_DEPENDENCY_ERROR);
+            check_equal(win32_backdrop_check(window,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_DEPENDENCY_ERROR);
         } else {
-            check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_OPAQUE,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_OK);
-            check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_TRANSPARENT,GTY_WIN32_BACKDROP_OPAQUE),GTY_OK);
+            check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_OPAQUE,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_OK);
+            check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_TRANSPARENT,WIN32_BACKDROP_OPAQUE),CLEARTTY_OK);
             DWORD gdi = GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS); check_greater(gdi,(DWORD)0u);
             LONG_PTR style = GetWindowLongPtrW(window,GWL_STYLE);
             for (unsigned i = 0u; i < 32u; ++i) {
-                check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_OPAQUE,GTY_WIN32_BACKDROP_TRANSPARENT),GTY_OK);
-                check_equal(gty_win32_backdrop_apply(window,GTY_WIN32_BACKDROP_TRANSPARENT,GTY_WIN32_BACKDROP_OPAQUE),GTY_OK);
+                check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_OPAQUE,WIN32_BACKDROP_TRANSPARENT),CLEARTTY_OK);
+                check_equal(win32_backdrop_apply(window,WIN32_BACKDROP_TRANSPARENT,WIN32_BACKDROP_OPAQUE),CLEARTTY_OK);
             }
             check_equal(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS),gdi);
             check_equal(GetWindowLongPtrW(window,GWL_STYLE),style);

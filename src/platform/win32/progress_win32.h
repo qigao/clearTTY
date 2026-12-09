@@ -10,16 +10,16 @@
  * publish is latest-value presentation, not an event queue. Nested publish is
  * deferred; close invalidates in-flight work. All COM borrows release before
  * publish returns, including reentrant destruction. */
-typedef struct gty_win32_progress {
+typedef struct win32_progress {
     UINT message;
     DWORD thread;
     HWND window;
-    gty_progress presented;
+    cleartty_progress presented;
     bool published, busy;
     uint64_t generation;
-} gty_win32_progress;
-gty_status gty_win32_progress_prepare(gty_win32_progress *owner);
-gty_status gty_win32_progress_ready(gty_win32_progress *owner, HWND window);
+} win32_progress;
+cleartty_status win32_progress_prepare(win32_progress *owner);
+cleartty_status win32_progress_ready(win32_progress *owner, HWND window);
 /* desired validated before OS calls. No taskbar message yet => no OS write.
  * Reentrant close => CLOSED, new shell generation => no cache commit; next
  * publication uses latest Session state. Native errors => DEPENDENCY_ERROR,
@@ -28,6 +28,6 @@ gty_status gty_win32_progress_ready(gty_win32_progress *owner, HWND window);
  * live-window failures still propagate unchanged. Scoped cleanup always runs.
  * Identical successful value => no OS call. Hidden initial value needs no COM.
  * Example: publish(owner, enabled ? session_progress : hidden). */
-gty_status gty_win32_progress_publish(gty_win32_progress *owner, gty_progress desired);
-gty_status gty_win32_progress_close(gty_win32_progress *owner);
+cleartty_status win32_progress_publish(win32_progress *owner, cleartty_progress desired);
+cleartty_status win32_progress_close(win32_progress *owner);
 #endif

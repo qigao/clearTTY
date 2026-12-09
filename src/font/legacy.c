@@ -4,7 +4,7 @@
 #include <limits.h>
 #include <core/fmt.h>
 
-enum { GTY_BDF_BYTES = 64*1024*1024,GTY_BDF_PIXELS = 256*1024*1024 };
+enum { BDF_BYTES = 64*1024*1024,BDF_PIXELS = 256*1024*1024 };
 
 static vstr bdf_word(vstr *line) {
     *line = vstr_trim_left(*line," \t"); size_t n = 0u;
@@ -91,26 +91,26 @@ static int bdf_hex(char byte) {
 /* One FreeType backend record emitter. NULL data measures; publication only
  * follows a complete second scan into that exact immutable decoder buffer. */
 typedef struct bdf_emission { char *data; size_t length,limit; } bdf_emission;
-static gty_status bdf_append(bdf_emission *out,vstr line) {
-    if (!out) return GTY_OK;
-    if (line.len >= out->limit || out->length > out->limit-line.len-1u) return GTY_CAPACITY_EXCEEDED;
+static cleartty_status bdf_append(bdf_emission *out,vstr line) {
+    if (!out) return CLEARTTY_OK;
+    if (line.len >= out->limit || out->length > out->limit-line.len-1u) return CLEARTTY_CAPACITY_EXCEEDED;
     if (out->data != NULL) {
         memcpy(out->data+out->length,line.data,line.len);
         out->data[out->length+line.len]='\n';
     }
-    out->length+=line.len+1u; return GTY_OK;
+    out->length+=line.len+1u; return CLEARTTY_OK;
 }
 /* One scanner owns the source contract. Preparation validates both declared
  * writing modes and lowers explicit horizontal metrics to the backend glyph
  * representation; admission compares the
  * original declarations with decoded glyphs, detecting FreeType's repairs.
  * Property views borrow source bytes and never outlive this bounded call. */
-static gty_status bdf_scan(stl_allocator allocator,vstr bytes,FT_Face face,bdf_emission *out) {
+static cleartty_status bdf_scan(stl_allocator allocator,vstr bytes,FT_Face face,bdf_emission *out) {
     enum { HEADER, PROPERTIES, BETWEEN, GLYPH, BITMAP, FINISHED } state = HEADER;
     vec_alloc_t *properties = NULL;
     stl_status mapped = vec_alloc_new_bytes(sizeof(bdf_property),_Alignof(bdf_property),256u,&allocator,&properties);
-    if (mapped != STL_OK) return gty_allocation_status(mapped);
-    gty_status status = GTY_INVALID_DATA;
+    if (mapped != STL_OK) return status_from_allocation(mapped);
+    cleartty_status status = CLEARTTY_INVALID_DATA;
     vstr rest = bytes;
     int32_t size[4] = {0,0,0,1},bounds[4] = {0},box[4] = {0},advance[2] = {0},swidth[2] = {0};
     int32_t global_advance[2] = {0},global_swidth[2] = {0};
@@ -127,7 +127,7 @@ static gty_status bdf_scan(stl_allocator allocator,vstr bytes,FT_Face face,bdf_e
         unsigned vertical_key = bdf_vertical_key(word);
         bool lowered = (state == HEADER && (vertical_key || bdf_key(word,"CONTENTVERSION") || bdf_key(word,"METRICSSET") || bdf_key(word,"SWIDTH") || bdf_key(word,"DWIDTH"))) ||
             (state == GLYPH && (vertical_key || bdf_key(word,"SWIDTH") || bdf_key(word,"DWIDTH") || bdf_key(word,"BBX") || bdf_key(word,"BITMAP")));
-        if (!lowered) { gty_status appended = bdf_append(out,line); if (appended != GTY_OK) { status = appended; goto cleanup; } }
+        if (!lowered) { cleartty_status appended = bdf_append(out,line); if (appended != CLEARTTY_OK) { status = appended; goto cleanup; } }
         if (!version) {
             vstr value = vstr_trim(tail," \t");
             if (!bdf_key(word,"STARTFONT")) goto cleanup;
@@ -161,7 +161,7 @@ static gty_status bdf_scan(stl_allocator allocator,vstr bytes,FT_Face face,bdf_e
             }
             if (property_count <= 0 || vstr_trim(tail," \t").len == 0u || bdf_property_find(properties,word) != NULL) goto cleanup;
             const bdf_property property = {word,vstr_trim(tail," \t")}; mapped = vec_alloc_push(properties,&property);
-            if (mapped != STL_OK) { status = gty_allocation_status(mapped); goto cleanup; }
+            if (mapped != STL_OK) { status = status_from_allocation(mapped); goto cleanup; }
             --property_count; continue;
         }
         if (state == HEADER) {
@@ -236,7 +236,7 @@ static gty_status bdf_scan(stl_allocator allocator,vstr bytes,FT_Face face,bdf_e
                     (int64_t)box[3]+box[1] > (int64_t)bounds[3]+bounds[1]) goto cleanup;
                 if (metrics_mode == 2u && ((vertical_fields|vertical_defaults) != 7u || !bdf_vertical_metrics(vertical[0],vertical[1],size))) goto cleanup;
                 pixels += (uint64_t)(unsigned)box[0]*(unsigned)box[1];
-                if (pixels > GTY_BDF_PIXELS) { status = GTY_CAPACITY_EXCEEDED; goto cleanup; }
+                if (pixels > BDF_PIXELS) { status = CLEARTTY_CAPACITY_EXCEEDED; goto cleanup; }
                 if (face) {
                     FT_UInt gid = FT_Get_Char_Index(face,(FT_ULong)encoding);
                     unsigned mode = size[3] == 1 ? FT_PIXEL_MODE_MONO : size[3] == 2 ? FT_PIXEL_MODE_GRAY2 : size[3] == 4 ? FT_PIXEL_MODE_GRAY4 : FT_PIXEL_MODE_GRAY;
@@ -253,9 +253,9 @@ static gty_status bdf_scan(stl_allocator allocator,vstr bytes,FT_Face face,bdf_e
                      * record literal includes every separating space/newline. */
                     char metrics[sizeof("SWIDTH  \nDWIDTH  \nBBX    \nBITMAP")+8u*11u];
                     int length = fmt(metrics,sizeof(metrics),"SWIDTH {} {}\nDWIDTH {} {}\nBBX {} {} {} {}\nBITMAP",swidth[0],swidth[1],advance[0],advance[1],box[0],box[1],box[2],box[3]);
-                    if (length <= 0 || (size_t)length >= sizeof(metrics)) { status = GTY_DEPENDENCY_ERROR; goto cleanup; }
-                    gty_status appended = bdf_append(out,vstr_from_buf(metrics,(size_t)length));
-                    if (appended != GTY_OK) { status = appended; goto cleanup; }
+                    if (length <= 0 || (size_t)length >= sizeof(metrics)) { status = CLEARTTY_DEPENDENCY_ERROR; goto cleanup; }
+                    cleartty_status appended = bdf_append(out,vstr_from_buf(metrics,(size_t)length));
+                    if (appended != CLEARTTY_OK) { status = appended; goto cleanup; }
                 }
                 state = BITMAP; continue;
             } else goto cleanup;
@@ -281,36 +281,36 @@ static gty_status bdf_scan(stl_allocator allocator,vstr bytes,FT_Face face,bdf_e
         }
         goto cleanup;
     }
-    if (state == FINISHED) status = GTY_OK;
+    if (state == FINISHED) status = CLEARTTY_OK;
 cleanup:
     vec_alloc_destroy(properties); return status;
 }
 
-gty_status gty_font_admit_bdf(stl_allocator allocator,vstr bytes,FT_Face face) {
-    if (!gty_allocator_valid(allocator) || !vstr_is_valid(bytes) || bytes.len == 0u || face == NULL) return GTY_INVALID_ARGUMENT;
-    if (bytes.len > GTY_BDF_BYTES) return GTY_CAPACITY_EXCEEDED;
+cleartty_status font_admit_bdf(stl_allocator allocator,vstr bytes,FT_Face face) {
+    if (!allocator_valid(allocator) || !vstr_is_valid(bytes) || bytes.len == 0u || face == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (bytes.len > BDF_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
     return bdf_scan(allocator,bytes,face,NULL);
 }
 
-gty_status gty_font_prepare_bdf(stl_allocator allocator,vstr bytes,gty_font_decoded *out) {
-    if (!gty_allocator_valid(allocator) || !vstr_is_valid(bytes) || out == NULL) return GTY_INVALID_ARGUMENT;
-    if (bytes.len > GTY_BDF_BYTES) return GTY_CAPACITY_EXCEEDED;
+cleartty_status font_prepare_bdf(stl_allocator allocator,vstr bytes,font_decoded *out) {
+    if (!allocator_valid(allocator) || !vstr_is_valid(bytes) || out == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (bytes.len > BDF_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
     vstr rest = bytes;
     while (rest.len) {
         vstr line = vstr_trim(vstr_split_next(&rest,vstr_from_cstr("\n"))," \t\r"),word = bdf_word(&line);
         if (!word.len || bdf_key(word,"COMMENT")) continue;
         if (!bdf_key(word,"STARTFONT")) break;
-        bdf_emission measured = {.limit=GTY_BDF_BYTES};
-        gty_status status = bdf_scan(allocator,bytes,NULL,&measured);
-        if (status != GTY_OK) return status;
+        bdf_emission measured = {.limit=BDF_BYTES};
+        cleartty_status status = bdf_scan(allocator,bytes,NULL,&measured);
+        if (status != CLEARTTY_OK) return status;
         void *storage = NULL; size_t allocated = 0u;
-        status = gty_array_allocate(allocator,measured.length+1u,1u,&storage,&allocated);
-        if (status != GTY_OK) return status;
+        status = array_allocate(allocator,measured.length+1u,1u,&storage,&allocated);
+        if (status != CLEARTTY_OK) return status;
         bdf_emission materialized = {storage,0u,measured.length};
         status = bdf_scan(allocator,bytes,NULL,&materialized);
-        if (status == GTY_OK && materialized.length != measured.length) status = GTY_INVALID_DATA;
-        if (status != GTY_OK) { allocator.deallocate(allocator.context,storage,allocated); return status; }
-        *out = (gty_font_decoded){vstr_from_buf(storage,measured.length),allocator}; return GTY_OK;
+        if (status == CLEARTTY_OK && materialized.length != measured.length) status = CLEARTTY_INVALID_DATA;
+        if (status != CLEARTTY_OK) { allocator.deallocate(allocator.context,storage,allocated); return status; }
+        *out = (font_decoded){vstr_from_buf(storage,measured.length),allocator}; return CLEARTTY_OK;
     }
-    *out = (gty_font_decoded){0}; return GTY_OK;
+    *out = (font_decoded){0}; return CLEARTTY_OK;
 }

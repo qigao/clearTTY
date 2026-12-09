@@ -2,10 +2,10 @@
 #include <math.h>
 #include <string.h>
 
-gty_status gty_svg_parse_palette_color(const gty_svg_font *o,vstr text,gty_svg_paint *out) {
-    gty_svg_paint p; gty_status status = gty_svg_parse_color(text,&p); if (status != GTY_OK) return status;
-    if (p.kind == GTY_SVG_PALETTE) { if (p.reference >= o->palette_entries) return GTY_INVALID_DATA; FT_Color c = o->palette[p.reference]; p = (gty_svg_paint){.kind = GTY_SVG_FIXED,.rgb = {c.red/255.,c.green/255.,c.blue/255.},.alpha = c.alpha/255.}; }
-    *out = p; return GTY_OK;
+cleartty_status svg_parse_palette_color(const svg_font *o,vstr text,svg_paint *out) {
+    svg_paint p; cleartty_status status = svg_parse_color(text,&p); if (status != CLEARTTY_OK) return status;
+    if (p.kind == SVG_PALETTE) { if (p.reference >= o->palette_entries) return CLEARTTY_INVALID_DATA; FT_Color c = o->palette[p.reference]; p = (svg_paint){.kind = SVG_FIXED,.rgb = {c.red/255.,c.green/255.,c.blue/255.},.alpha = c.alpha/255.}; }
+    *out = p; return CLEARTTY_OK;
 }
 
 static bool space(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f'; }
@@ -15,7 +15,7 @@ static vstr trim(vstr s) {
     return s;
 }
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c+('a'-'A')) : c; }
-bool gty_svg_color_keyword(vstr s,const char *keyword) {
+bool svg_color_keyword(vstr s,const char *keyword) {
     size_t length = strlen(keyword); if (s.len != length) return false;
     for (size_t i = 0; i < length; ++i) if (lower(s.data[i]) != keyword[i]) return false;
     return true;
@@ -25,40 +25,40 @@ static int hex(char c) { c = lower(c); return c >= '0' && c <= '9' ? c-'0' : c >
 static bool digit(char c) { return c >= '0' && c <= '9'; }
 /* CSS numbers cannot consume a trailing dot or SVG's implicit signed separator.
  * Conversion and finite/token/magnitude admission still belong to the SVG reader. */
-static gty_status number(vstr *rest,double *out) {
+static cleartty_status number(vstr *rest,double *out) {
     vstr s = *rest; size_t p = 0u,digits = 0u;
     if (p < s.len && (s.data[p] == '+' || s.data[p] == '-')) ++p;
     while (p < s.len && digit(s.data[p])) { ++p; ++digits; }
     if (p < s.len && s.data[p] == '.') {
         ++p; size_t start = p; while (p < s.len && digit(s.data[p])) { ++p; ++digits; }
-        if (p == start) return GTY_INVALID_DATA;
+        if (p == start) return CLEARTTY_INVALID_DATA;
     }
-    if (!digits) return GTY_INVALID_DATA;
+    if (!digits) return CLEARTTY_INVALID_DATA;
     if (p < s.len && (s.data[p] == 'e' || s.data[p] == 'E')) {
         ++p; if (p < s.len && (s.data[p] == '+' || s.data[p] == '-')) ++p;
         size_t start = p; while (p < s.len && digit(s.data[p])) ++p;
-        if (p == start) return GTY_INVALID_DATA;
+        if (p == start) return CLEARTTY_INVALID_DATA;
     }
-    gty_svg_numbers n = {vstr_from_buf(s.data,p),false,GTY_OK};
-    if (!gty_svg_number(&n,out)) return n.status == GTY_OK ? GTY_INVALID_DATA : n.status;
-    *rest = vstr_from_buf(s.data+p,s.len-p); return GTY_OK;
+    svg_numbers n = {vstr_from_buf(s.data,p),false,CLEARTTY_OK};
+    if (!svg_parse_number(&n,out)) return n.status == CLEARTTY_OK ? CLEARTTY_INVALID_DATA : n.status;
+    *rest = vstr_from_buf(s.data+p,s.len-p); return CLEARTTY_OK;
 }
 static bool percentage(vstr *s) {
     if (!s->len || *s->data != '%') return false;
     ++s->data; --s->len; return true;
 }
-static gty_status hue(vstr *s,double *out) {
-    double value; gty_status status = number(s,&value); if (status != GTY_OK) return status;
+static cleartty_status hue(vstr *s,double *out) {
+    double value; cleartty_status status = number(s,&value); if (status != CLEARTTY_OK) return status;
     size_t length = 0u; while (length < s->len && ((lower(s->data[length]) >= 'a' && lower(s->data[length]) <= 'z'))) ++length;
     vstr suffix = vstr_from_buf(s->data,length); double turns;
-    if (!length || gty_svg_color_keyword(suffix,"deg")) turns = value/360.;
-    else if (gty_svg_color_keyword(suffix,"grad")) turns = value/400.;
-    else if (gty_svg_color_keyword(suffix,"rad")) turns = value/(2.*acos(-1.));
-    else if (gty_svg_color_keyword(suffix,"turn")) turns = value;
-    else return GTY_INVALID_DATA;
+    if (!length || svg_color_keyword(suffix,"deg")) turns = value/360.;
+    else if (svg_color_keyword(suffix,"grad")) turns = value/400.;
+    else if (svg_color_keyword(suffix,"rad")) turns = value/(2.*acos(-1.));
+    else if (svg_color_keyword(suffix,"turn")) turns = value;
+    else return CLEARTTY_INVALID_DATA;
     s->data += length; s->len -= length; turns = fmod(turns,1.); if (turns < 0.) turns += 1.;
     if (turns == 1.) turns = 0.; /* Rounded periodic upper endpoint is zero hue. */
-    *out = turns; return GTY_OK;
+    *out = turns; return CLEARTTY_OK;
 }
 static void hsl_color(double h,double s,double l,double *rgb) {
     double chroma = (1.-fabs(2.*l-1.))*s,sector = h*6.;
@@ -68,34 +68,34 @@ static void hsl_color(double h,double s,double l,double *rgb) {
     rgb[1] = base+(part == 1u || part == 2u ? chroma : part == 0u || part == 3u ? secondary : 0.);
     rgb[2] = base+(part == 3u || part == 4u ? chroma : part == 2u || part == 5u ? secondary : 0.);
 }
-static gty_status functional(vstr s,bool hsl,gty_svg_paint *out) {
+static cleartty_status functional(vstr s,bool hsl,svg_paint *out) {
     double values[3]; bool percent[3] = {false,false,false},legacy = false;
     s = trim(s);
     for (unsigned i = 0; i < 3u; ++i) {
-        gty_status status = hsl && i == 0u ? hue(&s,&values[i]) : number(&s,&values[i]);
-        if (status != GTY_OK) return status;
+        cleartty_status status = hsl && i == 0u ? hue(&s,&values[i]) : number(&s,&values[i]);
+        if (status != CLEARTTY_OK) return status;
         if (!hsl || i != 0u) percent[i] = percentage(&s);
         vstr tail = trim(s);
         if (i == 0u) legacy = tail.len && *tail.data == ',';
         if (i < 2u) {
             if (legacy) {
-                if (!tail.len || *tail.data != ',') return GTY_INVALID_DATA;
+                if (!tail.len || *tail.data != ',') return CLEARTTY_INVALID_DATA;
                 ++tail.data; --tail.len; tail = trim(tail);
-            } else if (tail.len == s.len) return GTY_INVALID_DATA;
+            } else if (tail.len == s.len) return CLEARTTY_INVALID_DATA;
         }
         s = tail;
     }
-    if (legacy && (hsl ? !percent[1] || !percent[2] : percent[0] != percent[1] || percent[1] != percent[2])) return GTY_INVALID_DATA;
+    if (legacy && (hsl ? !percent[1] || !percent[2] : percent[0] != percent[1] || percent[1] != percent[2])) return CLEARTTY_INVALID_DATA;
     if (s.len) {
-        if (*s.data != (legacy ? ',' : '/')) return GTY_INVALID_DATA;
+        if (*s.data != (legacy ? ',' : '/')) return CLEARTTY_INVALID_DATA;
         ++s.data; --s.len; s = trim(s); double alpha;
-        gty_status status = number(&s,&alpha); if (status != GTY_OK) return status;
+        cleartty_status status = number(&s,&alpha); if (status != CLEARTTY_OK) return status;
         bool percent_alpha = percentage(&s); out->alpha = unit(alpha/(percent_alpha ? 100. : 1.));
-        if (trim(s).len) return GTY_INVALID_DATA;
+        if (trim(s).len) return CLEARTTY_INVALID_DATA;
     }
     if (hsl) hsl_color(values[0],unit(values[1]/100.),unit(values[2]/100.),out->rgb);
     else for (unsigned i = 0; i < 3u; ++i) out->rgb[i] = unit(values[i]/(percent[i] ? 100. : 255.));
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
 typedef struct svg_named_color { const char *name; uint32_t rgb; } svg_named_color;
@@ -140,46 +140,46 @@ static const svg_named_color named[] = {
     {"white",0xffffff},{"whitesmoke",0xf5f5f5},{"yellow",0xffff00},{"yellowgreen",0x9acd32}
 };
 
-gty_status gty_svg_parse_color(vstr text,gty_svg_paint *out) {
-    vstr s = trim(text); gty_svg_paint p = {.kind = GTY_SVG_FIXED,.alpha = 1.};
-    if (gty_svg_color_keyword(s,"none")) p.kind = GTY_SVG_NONE;
-    else if (gty_svg_color_keyword(s,"currentcolor")) p.kind = GTY_SVG_CURRENT;
-    else if (gty_svg_color_keyword(s,"context-fill")) p.kind = GTY_SVG_CONTEXT_FILL;
-    else if (gty_svg_color_keyword(s,"context-stroke")) p.kind = GTY_SVG_CONTEXT_STROKE;
-    else if (gty_svg_color_keyword(s,"transparent")) p.alpha = 0.;
+cleartty_status svg_parse_color(vstr text,svg_paint *out) {
+    vstr s = trim(text); svg_paint p = {.kind = SVG_FIXED,.alpha = 1.};
+    if (svg_color_keyword(s,"none")) p.kind = SVG_NONE;
+    else if (svg_color_keyword(s,"currentcolor")) p.kind = SVG_CURRENT;
+    else if (svg_color_keyword(s,"context-fill")) p.kind = SVG_CONTEXT_FILL;
+    else if (svg_color_keyword(s,"context-stroke")) p.kind = SVG_CONTEXT_STROKE;
+    else if (svg_color_keyword(s,"transparent")) p.alpha = 0.;
     else if (s.len && *s.data == '#') {
-        size_t digits = s.len-1u; if (digits != 3u && digits != 4u && digits != 6u && digits != 8u) return GTY_INVALID_DATA;
+        size_t digits = s.len-1u; if (digits != 3u && digits != 4u && digits != 6u && digits != 8u) return CLEARTTY_INVALID_DATA;
         bool short_form = digits <= 4u; unsigned channels = digits == 4u || digits == 8u ? 4u : 3u;
         for (unsigned i = 0; i < channels; ++i) {
             unsigned position = 1u+i*(short_form ? 1u : 2u); int a = hex(s.data[position]),b = short_form ? a : hex(s.data[position+1u]);
-            if (a < 0 || b < 0) return GTY_INVALID_DATA;
+            if (a < 0 || b < 0) return CLEARTTY_INVALID_DATA;
             double value = (a*16.+b)/255.; if (i == 3u) p.alpha = value; else p.rgb[i] = value;
         }
     } else {
         size_t bracket = 0u; while (bracket < s.len && s.data[bracket] != '(') ++bracket;
         if (bracket < s.len) {
-            if (s.data[s.len-1u] != ')') return GTY_INVALID_DATA;
-            vstr function = vstr_from_buf(s.data,bracket); bool hsl = gty_svg_color_keyword(function,"hsl") || gty_svg_color_keyword(function,"hsla");
+            if (s.data[s.len-1u] != ')') return CLEARTTY_INVALID_DATA;
+            vstr function = vstr_from_buf(s.data,bracket); bool hsl = svg_color_keyword(function,"hsl") || svg_color_keyword(function,"hsla");
             vstr arguments = trim(vstr_from_buf(s.data+bracket+1u,s.len-bracket-2u));
-            if (gty_svg_color_keyword(function,"var")) {
+            if (svg_color_keyword(function,"var")) {
                 /* OpenType supplies only canonical --colorN names. No fallback. */
-                if (arguments.len < 8u || memcmp(arguments.data,"--color",7u) || memchr(arguments.data,',',arguments.len)) return GTY_INVALID_DATA;
+                if (arguments.len < 8u || memcmp(arguments.data,"--color",7u) || memchr(arguments.data,',',arguments.len)) return CLEARTTY_INVALID_DATA;
                 vstr digits = vstr_from_buf(arguments.data+7u,arguments.len-7u);
-                if (digits.len > 1u && *digits.data == '0') return GTY_INVALID_DATA;
-                for (size_t i = 0; i < digits.len; ++i) if (digits.data[i] < '0' || digits.data[i] > '9') return GTY_INVALID_DATA;
-                if (digits.len > 5u) return GTY_CAPACITY_EXCEEDED;
+                if (digits.len > 1u && *digits.data == '0') return CLEARTTY_INVALID_DATA;
+                for (size_t i = 0; i < digits.len; ++i) if (digits.data[i] < '0' || digits.data[i] > '9') return CLEARTTY_INVALID_DATA;
+                if (digits.len > 5u) return CLEARTTY_CAPACITY_EXCEEDED;
                 unsigned index = 0u; for (size_t i = 0; i < digits.len; ++i) index = index*10u+(unsigned)(digits.data[i]-'0');
-                if (index > UINT16_MAX) return GTY_CAPACITY_EXCEEDED;
-                p.kind = GTY_SVG_PALETTE; p.reference = index;
+                if (index > UINT16_MAX) return CLEARTTY_CAPACITY_EXCEEDED;
+                p.kind = SVG_PALETTE; p.reference = index;
             } else {
-                if (!hsl && !gty_svg_color_keyword(function,"rgb") && !gty_svg_color_keyword(function,"rgba")) return GTY_INVALID_DATA;
-                gty_status status = functional(arguments,hsl,&p); if (status != GTY_OK) return status;
+                if (!hsl && !svg_color_keyword(function,"rgb") && !svg_color_keyword(function,"rgba")) return CLEARTTY_INVALID_DATA;
+                cleartty_status status = functional(arguments,hsl,&p); if (status != CLEARTTY_OK) return status;
             }
         } else {
-            unsigned i; for (i = 0; i < sizeof(named)/sizeof(*named); ++i) if (gty_svg_color_keyword(s,named[i].name)) break;
-            if (i == sizeof(named)/sizeof(*named)) return GTY_INVALID_DATA;
+            unsigned i; for (i = 0; i < sizeof(named)/sizeof(*named); ++i) if (svg_color_keyword(s,named[i].name)) break;
+            if (i == sizeof(named)/sizeof(*named)) return CLEARTTY_INVALID_DATA;
             for (unsigned c = 0; c < 3u; ++c) p.rgb[c] = ((named[i].rgb>>(16u-c*8u))&255u)/255.;
         }
     }
-    *out = p; return GTY_OK;
+    *out = p; return CLEARTTY_OK;
 }

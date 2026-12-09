@@ -33,35 +33,35 @@ static tn_base64_error_t decode_payload(vstr encoded,uint8_t *destination,size_t
     return tn_base64_decode_buf_ex(encoded.data,encoded.len,destination,capacity,length);
 }
 
-gty_status gty_base64_decode(stl_allocator allocator,vstr encoded,size_t max_bytes,
-    gty_base64_payload *out) {
-    if (!gty_allocator_valid(allocator) || out==NULL || !vstr_is_valid(encoded)) return GTY_INVALID_ARGUMENT;
-    if (!gty_owned_bytes_empty(&out->storage) || out->bytes.data!=NULL || out->bytes.len!=0u) return GTY_INVALID_STATE;
-    if (encoded.len==0u) return GTY_INVALID_DATA;
+cleartty_status base64_decode(stl_allocator allocator,vstr encoded,size_t max_bytes,
+    base64_payload *out) {
+    if (!allocator_valid(allocator) || out==NULL || !vstr_is_valid(encoded)) return CLEARTTY_INVALID_ARGUMENT;
+    if (!owned_bytes_empty(&out->storage) || out->bytes.data!=NULL || out->bytes.len!=0u) return CLEARTTY_INVALID_STATE;
+    if (encoded.len==0u) return CLEARTTY_INVALID_DATA;
     size_t groups=encoded.len/4u+(encoded.len%4u!=0u);
     size_t capacity=groups*3u; /* ceil(SIZE_MAX/4)*3 <= SIZE_MAX. */
-    if (capacity>max_bytes && capacity-max_bytes>2u) return GTY_CAPACITY_EXCEEDED;
+    if (capacity>max_bytes && capacity-max_bytes>2u) return CLEARTTY_CAPACITY_EXCEEDED;
     /* ClearTTY's protocol fields require a contiguous Base64 span. The Salts
      * decoder also accepts MIME folding for callers that allow it. */
     for (size_t i=0u;i<encoded.len;++i) {
         char byte=encoded.data[i];
-        if (byte==' ' || byte=='\t' || byte=='\r' || byte=='\n') return GTY_INVALID_DATA;
+        if (byte==' ' || byte=='\t' || byte=='\r' || byte=='\n') return CLEARTTY_INVALID_DATA;
     }
-    gty_base64_payload candidate={0};
-    gty_status status=gty_owned_bytes_allocate(allocator,capacity,SIZE_MAX-1u,&candidate.storage);
-    if (status!=GTY_OK) return status;
+    base64_payload candidate={0};
+    cleartty_status status=owned_bytes_allocate(allocator,capacity,SIZE_MAX-1u,&candidate.storage);
+    if (status!=CLEARTTY_OK) return status;
     size_t length=0u;
     tn_base64_error_t result=decode_payload(encoded,(uint8_t *)candidate.storage.bytes.data,capacity,&length);
-    if (result!=TN_BASE64_OK) status=result==TN_BASE64_ERR_INVALID_INPUT ? GTY_INVALID_DATA : GTY_DEPENDENCY_ERROR;
-    else if (length>capacity) status=GTY_DEPENDENCY_ERROR;
-    else if (length>max_bytes) status=GTY_CAPACITY_EXCEEDED;
-    if (status!=GTY_OK) { gty_base64_payload_destroy(&candidate); return status; }
+    if (result!=TN_BASE64_OK) status=result==TN_BASE64_ERR_INVALID_INPUT ? CLEARTTY_INVALID_DATA : CLEARTTY_DEPENDENCY_ERROR;
+    else if (length>capacity) status=CLEARTTY_DEPENDENCY_ERROR;
+    else if (length>max_bytes) status=CLEARTTY_CAPACITY_EXCEEDED;
+    if (status!=CLEARTTY_OK) { base64_payload_destroy(&candidate); return status; }
     ((char *)candidate.storage.bytes.data)[length]=0;
     candidate.bytes=vstr_from_buf(candidate.storage.bytes.data,length);
-    *out=candidate; return GTY_OK;
+    *out=candidate; return CLEARTTY_OK;
 }
 
-void gty_base64_payload_destroy(gty_base64_payload *payload) {
+void base64_payload_destroy(base64_payload *payload) {
     if (payload==NULL) return;
-    gty_owned_bytes_destroy(&payload->storage); payload->bytes=(vstr){0};
+    cleartty_owned_bytes_destroy(&payload->storage); payload->bytes=(vstr){0};
 }

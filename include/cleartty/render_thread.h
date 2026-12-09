@@ -8,12 +8,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef struct gty_render_thread gty_render_thread;
-typedef struct gty_render_thread_stats {
+typedef struct cleartty_render_thread cleartty_render_thread;
+typedef struct cleartty_render_thread_stats {
     uint64_t wake_count; /* Damage/control event wakes; excludes idle expirations. */
     uint64_t frames_presented;
     uint64_t rows_rebuilt;
-} gty_render_thread_stats;
+} cleartty_render_thread_stats;
 
 /*
  * termio must outlive the worker. Backend context is borrowed until successful
@@ -24,10 +24,10 @@ typedef struct gty_render_thread_stats {
  * other workers/controllers must synchronize itself. Image/backend
  * payloads are separately allocated. Allocation errors propagate without retry.
  */
-gty_status gty_render_thread_create(stl_allocator allocator, gty_termio *termio,
-                                    const gty_render_thread_backend *backend,
+cleartty_status cleartty_render_thread_create(stl_allocator allocator, cleartty_termio *termio,
+                                    const cleartty_render_thread_backend *backend,
                                     uint32_t clear_rgba,
-                                    gty_render_thread **out_thread);
+                                    cleartty_render_thread **out_thread);
 /* Start directly with a complete composite layout, before backend entry or any
  * screen-damage consumption. Layout is copied synchronously; every termio and
  * backend context outlives the worker. No other render consumer or independent
@@ -37,9 +37,9 @@ gty_status gty_render_thread_create(stl_allocator allocator, gty_termio *termio,
  * cold initialization has no live-resize deadline. Any initialization/frame
  * failure joins before returning. Non-NULL output is
  * cleared on failure after valid admission.
- * Example: create_layout(gty_heap_allocator(),&layout,&backend,clear,&worker). */
-gty_status gty_render_thread_create_layout(stl_allocator allocator, const gty_render_layout *layout,
-    const gty_render_thread_backend *backend,uint32_t clear_rgba,gty_render_thread **out_thread);
+ * Example: create_layout(cleartty_heap_allocator(),&layout,&backend,clear,&worker). */
+cleartty_status cleartty_render_thread_create_layout(stl_allocator allocator, const cleartty_render_layout *layout,
+    const cleartty_render_thread_backend *backend,uint32_t clear_rgba,cleartty_render_thread **out_thread);
 
 /* Synchronous single-controller reconfiguration; serialize with request/stop/
  * destroy and never call from a backend callback. Keeps the OS worker alive.
@@ -57,9 +57,9 @@ gty_status gty_render_thread_create_layout(stl_allocator allocator, const gty_re
  * reconfigure(t, cols, rows, &b, &seq); wait_presented(t, seq, timeout_ms).
  * One bounded request slot; caller blocks for acknowledgement, no queued growth.
  */
-gty_status gty_render_thread_reconfigure(gty_render_thread *thread,
+cleartty_status cleartty_render_thread_reconfigure(cleartty_render_thread *thread,
                                         uint16_t cols, uint16_t rows,
-                                        const gty_render_thread_backend *backend,
+                                        const cleartty_render_thread_backend *backend,
                                         uint64_t *out_after_frame);
 
 /* Same single-controller, failure and frame-barrier contract as reconfigure,
@@ -67,9 +67,9 @@ gty_status gty_render_thread_reconfigure(gty_render_thread *thread,
  * Requires that hook; unsupported/stopped returns INVALID_STATE before mutation.
  * Zero/out-of-range dimensions or NULL output return INVALID_ARGUMENT unchanged.
  * On published execution/completion failure the worker joins before return.
- * Example: gty_render_thread_resize(t, 120, 40, &seq), then wait_presented.
+ * Example: cleartty_render_thread_resize(t, 120, 40, &seq), then wait_presented.
  */
-gty_status gty_render_thread_resize(gty_render_thread *thread, uint16_t cols, uint16_t rows,
+cleartty_status cleartty_render_thread_resize(cleartty_render_thread *thread, uint16_t cols, uint16_t rows,
                                    uint64_t *out_after_frame);
 
 /* Selects a different retained terminal on the same worker/backend/context.
@@ -84,7 +84,7 @@ gty_status gty_render_thread_resize(gty_render_thread *thread, uint16_t cols, ui
  * untaken cancellation stop/join before releasing the old terminal. No second concurrent consumer of screen damage.
  * In layout mode, selecting even the focused source explicitly leaves layout mode.
  * Example: select_terminal(t, next, 80, 24, &seq); wait_presented(t, seq, ms). */
-gty_status gty_render_thread_select_terminal(gty_render_thread *thread, gty_termio *termio,
+cleartty_status cleartty_render_thread_select_terminal(cleartty_render_thread *thread, cleartty_termio *termio,
                                             uint16_t cols, uint16_t rows,
                                             uint64_t *out_after_frame);
 
@@ -98,8 +98,8 @@ gty_status gty_render_thread_select_terminal(gty_render_thread *thread, gty_term
  * failure joins; untaken cancellation still requires stop/join of the old sources. Legacy resize/reconfigure/update reject
  * layout mode; select_terminal explicitly returns to single-source mode.
  * Example: set_layout(t,&two_panes,NULL,&seq); wait_presented(t,seq,ms). */
-gty_status gty_render_thread_set_layout(gty_render_thread *thread, const gty_render_layout *layout,
-                                       const gty_render_thread_backend *candidate, uint64_t *out_after_frame);
+cleartty_status cleartty_render_thread_set_layout(cleartty_render_thread *thread, const cleartty_render_layout *layout,
+                                       const cleartty_render_thread_backend *candidate, uint64_t *out_after_frame);
 /* Layout+resource+theme transaction on the same render owner. Requires candidate
  * and a nonempty theme covering every visible source once, plus hidden Sessions
  * owned by the caller. Pure admission precedes native publication. Scene/cache/
@@ -111,8 +111,8 @@ gty_status gty_render_thread_set_layout(gty_render_thread *thread, const gty_ren
  * Success updates margin clear color, preserves OSC overrides, and releases held
  * output. out_after_frame changes only on OK. Example: set_layout_theme(t,&l,
  * &candidate,&theme,&seq), then wait_presented(t,seq,ms). */
-gty_status gty_render_thread_set_layout_theme(gty_render_thread *thread, const gty_render_layout *layout,
-    const gty_render_thread_backend *candidate, const gty_render_theme *theme, uint64_t *out_after_frame);
+cleartty_status cleartty_render_thread_set_layout_theme(cleartty_render_thread *thread, const cleartty_render_layout *layout,
+    const cleartty_render_thread_backend *candidate, const cleartty_render_theme *theme, uint64_t *out_after_frame);
 
 /* Same controller/acknowledgement/frame/failure contract as resize. Updates the
  * active context from a prepared candidate without exit/enter. Requires an update
@@ -124,8 +124,8 @@ gty_status gty_render_thread_set_layout_theme(gty_render_thread *thread, const g
  * still requires stop/join before destroying active resources. Termio may have resized. out_after_frame changes only on success.
  * Example: update(t, cols, rows, &candidate_backend, &seq), then wait_presented.
  */
-gty_status gty_render_thread_update(gty_render_thread *thread, uint16_t cols, uint16_t rows,
-                                   const gty_render_thread_backend *candidate,
+cleartty_status cleartty_render_thread_update(cleartty_render_thread *thread, uint16_t cols, uint16_t rows,
+                                   const cleartty_render_thread_backend *candidate,
                                    uint64_t *out_after_frame);
 
 /* Requests presentation and returns the last completed frame sequence.
@@ -133,7 +133,7 @@ gty_status gty_render_thread_update(gty_render_thread *thread, uint16_t cols, ui
  * INVALID_STATE. A recorded failure rejects even before native stop publication.
  * Any failure preserves out_after_frame. Wake failure may leave redraw published;
  * stop/join before releasing existing dependencies. No rollback/restart/retry. */
-gty_status gty_render_thread_request_frame(gty_render_thread *thread,
+cleartty_status cleartty_render_thread_request_frame(cleartty_render_thread *thread,
                                            uint64_t *out_after_frame);
 
 /* Waits until frames_presented is greater than after_frame. Observed completion
@@ -142,19 +142,19 @@ gty_status gty_render_thread_request_frame(gty_render_thread *thread,
  * clock/deadline overflow fails CAPACITY_EXCEEDED, backward clock INVALID_DATA.
  * Native timeout returns TIMEOUT without a final observation. Event/worker wakes
  * re-observe without resetting the budget. Does not join or release borrows. */
-gty_status gty_render_thread_wait_presented(gty_render_thread *thread,
+cleartty_status cleartty_render_thread_wait_presented(cleartty_render_thread *thread,
                                             uint64_t after_frame,
                                             uint32_t timeout_ms);
-gty_status gty_render_thread_last_status(gty_render_thread *thread);
-gty_status gty_render_thread_get_stats(gty_render_thread *thread,
-                                       gty_render_thread_stats *out_stats);
+cleartty_status cleartty_render_thread_last_status(cleartty_render_thread *thread);
+cleartty_status cleartty_render_thread_get_stats(cleartty_render_thread *thread,
+                                       cleartty_render_thread_stats *out_stats);
 
 /* Stop is idempotent after a successful join and must run before destroying
  * borrowed dependencies. Wake/join errors propagate; no dependency may be
  * released on error. Private-handle retirement failure terminates. */
-gty_status gty_render_thread_stop(gty_render_thread *thread);
+cleartty_status cleartty_render_thread_stop(cleartty_render_thread *thread);
 /* Synchronous stop/join before releasing worker storage. Terminates if stop
  * fails; freeing memory still borrowed by a worker is never an error recovery. */
-void gty_render_thread_destroy(gty_render_thread *thread);
+void cleartty_render_thread_destroy(cleartty_render_thread *thread);
 
 #endif

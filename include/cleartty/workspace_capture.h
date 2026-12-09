@@ -4,41 +4,41 @@
 #include <cleartty/workspace.h>
 #include <cmeta/interface.h>
 
-typedef struct gty_workspace_capture_info {
+typedef struct cleartty_workspace_capture_info {
     uint32_t window_count, active_window;
-} gty_workspace_capture_info;
+} cleartty_workspace_capture_info;
 
-typedef struct gty_workspace_window_view {
+typedef struct cleartty_workspace_window_view {
     uint32_t rows, cols, active_tab, tab_count;
     int32_t x, y;
     uint32_t width, height;
     bool maximized, keybinds_explicit;
     int generation;
     vstr command, keybind_path;
-    const gty_config_source *source;
-    gty_keybind_table keys;
-} gty_workspace_window_view;
+    const cleartty_config_source *source;
+    cleartty_keybind_table keys;
+} cleartty_workspace_window_view;
 
-typedef struct gty_workspace_tab_ref { uint32_t window, tab; } gty_workspace_tab_ref;
-typedef struct gty_workspace_tab_view {
-    gty_split_layout split;
+typedef struct cleartty_workspace_tab_ref { uint32_t window, tab; } cleartty_workspace_tab_ref;
+typedef struct cleartty_workspace_tab_view {
+    cleartty_split_layout split;
     uint32_t focused_pane;
     bool zoomed;
     vstr name, profile, command, directory, title;
-} gty_workspace_tab_view;
-typedef struct gty_workspace_pane_ref {
+} cleartty_workspace_tab_view;
+typedef struct cleartty_workspace_pane_ref {
     uint32_t window, tab, pane;
     size_t max_transcript_bytes;
     stl_allocator allocator;
-} gty_workspace_pane_ref;
+} cleartty_workspace_pane_ref;
 
-#define GTY_WORKSPACE_SOURCE_METHODS(X, I) \
-    X(I, R1, gty_status, describe, gty_workspace_capture_info *, out) \
-    X(I, R2, gty_status, window, uint32_t, index, gty_workspace_window_view *, out) \
-    X(I, R2, gty_status, tab, const gty_workspace_tab_ref *, ref, gty_workspace_tab_view *, out) \
-    X(I, R2, gty_status, pane, const gty_workspace_pane_ref *, ref, gty_workspace_pane *, out) \
-    X(I, R3, gty_status, resolve_path, stl_allocator, allocator, const vstr *, path, gty_owned_bytes *, out)
-CMETA_INTERFACE(gty_workspace_source, GTY_WORKSPACE_SOURCE_METHODS);
+#define CLEARTTY_WORKSPACE_SOURCE_METHODS(X, I) \
+    X(I, R1, cleartty_status, describe, cleartty_workspace_capture_info *, out) \
+    X(I, R2, cleartty_status, window, uint32_t, index, cleartty_workspace_window_view *, out) \
+    X(I, R2, cleartty_status, tab, const cleartty_workspace_tab_ref *, ref, cleartty_workspace_tab_view *, out) \
+    X(I, R2, cleartty_status, pane, const cleartty_workspace_pane_ref *, ref, cleartty_workspace_pane *, out) \
+    X(I, R3, cleartty_status, resolve_path, stl_allocator, allocator, const vstr *, path, cleartty_owned_bytes *, out)
+CMETA_INTERFACE(cleartty_workspace_source, CLEARTTY_WORKSPACE_SOURCE_METHODS);
 
 /* One synchronous controller invocation. The explicit allocator
  * is copied and its context/callbacks must survive the returned graph,
@@ -62,8 +62,8 @@ CMETA_INTERFACE(gty_workspace_source, GTY_WORKSPACE_SOURCE_METHODS);
  * quota/allocation destroys the complete partial candidate and preserves out.
  * out initially points to NULL; success transfers an independent graph freed
  * with workspace_destroy. No shell launch, filesystem write or format change.
- * Example: capture(allocator, native_source, GTY_WORKSPACE_MAX_BYTES, &saved). */
-gty_status gty_workspace_capture(stl_allocator allocator, gty_workspace_source source, size_t max_transcript_bytes,
-    gty_workspace **out);
+ * Example: capture(allocator, native_source, CLEARTTY_WORKSPACE_MAX_BYTES, &saved). */
+cleartty_status cleartty_workspace_capture(stl_allocator allocator, cleartty_workspace_source source, size_t max_transcript_bytes,
+    cleartty_workspace **out);
 
 #endif

@@ -8,10 +8,10 @@ extern "C" {
 #endif
 
 typedef struct canvas_startup canvas_startup;
-struct gty_config;
-struct gty_config_source;
+struct cleartty_config;
+struct cleartty_config_source;
 
-enum { GTY_CANVAS_DEFAULT_TAB_LIMIT = 128 };
+enum { CANVAS_DEFAULT_TAB_LIMIT = 128 };
 
 typedef struct canvas_settings {
     const char *font_file;
@@ -22,7 +22,7 @@ typedef struct canvas_settings {
     int tabs_at_bottom;
     uint32_t pane_limit;
     const char *keybinds_path; /* NULL selects the built-in table. */
-    struct gty_font *configured_font; /* Borrowed from the INI startup owner. */
+    struct cleartty_font *configured_font; /* Borrowed from the INI startup owner. */
     const char *config_path; /* Canonical root INI, borrowed from the startup owner. */
 } canvas_settings;
 
@@ -32,7 +32,7 @@ const char *canvas_startup_load(const char *path, canvas_settings *settings,
     canvas_startup **out);
 void canvas_startup_close(canvas_startup *startup);
 /* Validate that a staged font selection can construct the desktop font chain. */
-const char *canvas_startup_check_font(const struct gty_config *config, const struct gty_config_source *source);
+const char *canvas_startup_check_font(const struct cleartty_config *config, const struct cleartty_config_source *source);
 
 #ifdef __cplusplus
 }

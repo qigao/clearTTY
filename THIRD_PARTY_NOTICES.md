@@ -4,14 +4,15 @@ ClearTTY's project-owned material is licensed under the Apache License, Version
 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). The third-party material
 identified below retains its own copyright notices and license terms.
 
-ClearTTY consumes library dependencies through the versioned vcpkg manifest. Versions
-below are the packages resolved by that manifest and project overlays, not a separate
-version-selection mechanism. Data-only imports are identified separately below.
+ClearTTY consumes versioned vcpkg packages and checksum-pinned Slate SDKs.
+Data-only imports are identified separately below.
 
 | Dependency | Resolved version | Source | License |
 | --- | --- | --- | --- |
 | glad | 0.1.36 | https://github.com/Dav1dde/glad | MIT; generated Khronos material also carries Apache-2.0/Khronos notices |
-| gCanvas desktop SDK and Font Discovery | v0.0.9 | https://github.com/qigao/gCanvas/releases/tag/v0.0.9 | See the SDK license bundle and upstream notices |
+| gCanvas desktop SDK and Font Discovery | v0.0.12 | https://github.com/qigao/gCanvas/releases/tag/v0.0.12 | See the SDK license bundle and upstream notices |
+| SaltsBase | v0.1.17 | https://github.com/qigao/salts-base/releases/tag/v0.1.17 | See the SDK license bundle and upstream notices |
+| CMeta | v0.1.15 | https://github.com/qigao/cmeta/releases/tag/v0.1.15 | Apache-2.0 and bundled third-party notices |
 | FreeType | 2.13.3, upstream vcpkg port revision0 | https://gitlab.freedesktop.org/freetype/freetype | FreeType License (FTL), selected from its dual-license offer |
 | libpng | 1.6.59 | https://github.com/pnggroup/libpng/tree/v1.6.59 | PNG Reference Library License v2 |
 | libjpeg-turbo | 3.2.0, local port revision1 | https://github.com/libjpeg-turbo/libjpeg-turbo/tree/3.2.0 | IJG License; BSD-3-Clause (see installed notices) |
@@ -227,14 +228,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The llvm-mingw Salts SDK build uses the existing pinned Zstandard dependency
-`1.6.0-dev.20260701`, source commit `5c7b7bad26808e6b40ac3b3d0075466e27738a9d`.
-The local `ports/zstd` recipe preserves the qigao/vcpkg-cache pinned source/hash
-and upstream BSD-3-Clause OR GPL-2.0-only notices. Its CMake-only patch tests
-`CMAKE_CXX_COMPILER_LOADED` before checking C++ flags, because a named C++ compiler
-does not enable that language in a C-only dependency build. No codec source,
-compression behavior, feature selection or dependency version is changed.
-
 The local `ports/libiconv` recipe preserves vcpkg's libiconv 1.19 archive/hash
 and its LGPL/GPL notices. For llvm-mingw x64 it selects the installed target
 linker wrapper for Autotools capability probes, so requested shared libraries
@@ -242,10 +235,9 @@ are actually built. A missing shared library fails the port. Source conversion
 algorithms, encoding selection and the version are unchanged.
 
 The earlier Salts SDK build used commit `6cf093dc053db98bb21b1788eb2fc1ada4df195e`.
-The patch selects aligned allocation by OS, enables TinyTest's GNU constructor
-path for GNU Clang, annotates optional Interface and atomic helpers without
-changing their ABI, and adds tests for C and C++ reflection alignment.
-[Windows alignment patch](docs/patches/salts-windows-alignment.patch)
+Its local patch selected aligned allocation by OS, enabled TinyTest's GNU
+constructor path for GNU Clang, annotated optional Interface and atomic
+helpers, and added C and C++ reflection alignment tests.
 
 The llvm-mingw portable profile includes the selected installation's libc++
 and libunwind runtime DLLs. LLVM's Apache-2.0 license with LLVM exceptions

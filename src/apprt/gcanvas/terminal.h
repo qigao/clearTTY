@@ -10,14 +10,14 @@ extern "C" {
 #endif
 
 typedef struct canvas_terminal canvas_terminal;
-struct gty_render_state;
-struct gty_terminal_colors;
+struct cleartty_render_state;
+struct cleartty_terminal_colors;
 
 typedef struct canvas_launch {
     char **argv; /* Positional CLI form. */
     const char *command_line; /* INI form, run by /bin/sh on POSIX. */
     const char *directory;
-    const struct gty_terminal_colors *colors; /* Borrowed during launch, NULL for built-in colors. */
+    const struct cleartty_terminal_colors *colors; /* Borrowed during launch, NULL for built-in colors. */
 } canvas_launch;
 
 /* Set the desktop process's TERM once before starting window or PTY workers. */
@@ -36,11 +36,21 @@ const char *canvas_terminal_begin_selection(canvas_terminal *terminal, uint32_t 
 const char *canvas_terminal_drag_selection(canvas_terminal *terminal, uint32_t row, uint32_t col,
     bool finish, bool *dragging);
 const char *canvas_terminal_end_selection(canvas_terminal *terminal);
+const char *canvas_terminal_clear_selection(canvas_terminal *terminal);
 const char *canvas_terminal_copy_selection(canvas_terminal *terminal, char *destination,
     size_t capacity, size_t *length);
+/* Queues one bounded xterm mouse report for the parser's negotiated modes. kind
+ * is a cleartty_mouse_kind, button the xterm index 0..3, and the cell is viewport
+ * zero-based. On success *out_sent reports whether those modes admit the report;
+ * a rejected report is not an error, so the caller keeps its local behavior. */
+const char *canvas_terminal_mouse(canvas_terminal *terminal, uint32_t kind, uint32_t button,
+    uint32_t row, uint32_t col, uint32_t mods, bool *out_sent);
+/* GUI owner scroll of the retained history; older rows are positive and the
+ * viewport clamps at both ends. */
+const char *canvas_terminal_scroll_view(canvas_terminal *terminal, int64_t rows);
 /* Borrow the scene's current snapshot until resize, sync or close. */
 const char *canvas_terminal_snapshot(canvas_terminal *terminal,
-    const struct gty_render_state **out);
+    const struct cleartty_render_state **out);
 const char *canvas_terminal_exit(canvas_terminal *terminal, int *exited, uint32_t *code);
 
 #ifdef __cplusplus

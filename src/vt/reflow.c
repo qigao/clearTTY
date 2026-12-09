@@ -13,28 +13,28 @@ typedef struct reflow_point {
 } reflow_point;
 
 typedef struct reflow {
-    const gty_screen *source;
-    const gty_cell *primary;
-    const gty_row_state *states;
+    const cleartty_screen *source;
+    const cleartty_cell *primary;
+    const cleartty_row_state *states;
     uint32_t width, live_rows, col;
     uint64_t row, first, live_start, limit;
-    reflow_point points[4 + GTY_IMAGE_MAX_PLACEMENTS];
+    reflow_point points[4 + CLEARTTY_IMAGE_MAX_PLACEMENTS];
     size_t point_count, image_count, browse_point;
     bool browse; /* Active primary browse point, after the image anchors. */
-    gty_screen *destination; /* NULL in the counting pass. */
-    gty_cell *output;
-    gty_row_state *output_states;
+    cleartty_screen *destination; /* NULL in the counting pass. */
+    cleartty_cell *output;
+    cleartty_row_state *output_states;
     uint64_t *output_tokens;
 } reflow;
 
-static gty_cell reflow_blank(const gty_screen *screen) {
+static cleartty_cell reflow_blank(const cleartty_screen *screen) {
     (void)screen;
-    return (gty_cell){' ', 0u, 0u, 0u, 1u, GTY_CELL_FG_DEFAULT|GTY_CELL_BG_DEFAULT};
+    return (cleartty_cell){' ', 0u, 0u, 0u, 1u, CLEARTTY_CELL_FG_DEFAULT|CLEARTTY_CELL_BG_DEFAULT};
 }
 
-static const gty_cell *reflow_source_row(const reflow *flow, uint32_t row,
-                                            gty_row_state *state) {
-    const gty_screen *screen = flow->source;
+static const cleartty_cell *reflow_source_row(const reflow *flow, uint32_t row,
+                                            cleartty_row_state *state) {
+    const cleartty_screen *screen = flow->source;
     if (row < screen->history_count) {
         uint32_t slot = (screen->history_start + row) % screen->history_capacity;
         *state = screen->history_row_states[slot];
@@ -46,7 +46,7 @@ static const gty_cell *reflow_source_row(const reflow *flow, uint32_t row,
 }
 
 static const uint8_t *reflow_source_marks(const reflow *flow, uint32_t row) {
-    const gty_screen *screen = flow->source;
+    const cleartty_screen *screen = flow->source;
     if (row < screen->history_count)
         return screen->history_semantic_marks+
             (size_t)((screen->history_start+row)%screen->history_capacity)*(screen->cols+1u);
@@ -62,7 +62,7 @@ static uint32_t reflow_mark_extent(const reflow *flow, uint32_t row, bool *any) 
 }
 
 static uint8_t *reflow_target_marks(reflow *flow) {
-    gty_screen *screen = flow->destination;
+    cleartty_screen *screen = flow->destination;
     if (screen == NULL || flow->row < flow->first || flow->row >= flow->limit) return NULL;
     if (flow->row < flow->live_start)
         return screen->history_semantic_marks+(size_t)(flow->row-flow->first)*(screen->cols+1u);
@@ -70,21 +70,21 @@ static uint8_t *reflow_target_marks(reflow *flow) {
         (size_t)(flow->row-flow->live_start)*(screen->cols+1u);
 }
 
-static uint32_t reflow_text_extent(const gty_grapheme_store *store, const gty_cell *cells, gty_row_state state) {
+static uint32_t reflow_text_extent(const cleartty_grapheme_store *store, const cleartty_cell *cells, cleartty_row_state state) {
     uint32_t length = state.wrap_at != 0u ? state.wrap_at : state.used;
     if (state.wrap_at == 0u)
-        while (length != 0u && !gty_cell_is_continuation(&cells[length - 1u]) &&
-            gty_grapheme_is_plain_space(store, &cells[length - 1u].codepoint)) --length;
+        while (length != 0u && !cleartty_cell_is_continuation(&cells[length - 1u]) &&
+            grapheme_is_plain_space(store, &cells[length - 1u].codepoint)) --length;
     return length;
 }
 
-static uint32_t reflow_extent(const reflow *flow, uint32_t row, const gty_cell *cells,
-                                  gty_row_state state) {
+static uint32_t reflow_extent(const reflow *flow, uint32_t row, const cleartty_cell *cells,
+                                  cleartty_row_state state) {
     uint32_t length = reflow_text_extent(flow->source->graphemes, cells, state);
     bool any;
     uint32_t mark_extent = reflow_mark_extent(flow,row,&any);
     if (state.wrap_at == 0u && mark_extent > length) length = mark_extent;
-    if (length != 0u && length < flow->source->cols && gty_cell_is_continuation(&cells[length])) ++length;
+    if (length != 0u && length < flow->source->cols && cleartty_cell_is_continuation(&cells[length])) ++length;
     unsigned index;
     /* Hard-line cursor gaps are real positions. Soft-wrap padding is excluded
      * from text; a saved position inside that padding maps to the prefix end. */
@@ -99,35 +99,35 @@ static uint32_t reflow_extent(const reflow *flow, uint32_t row, const gty_cell *
     return length;
 }
 
-static gty_status reflow_validate(const reflow *flow) {
+static cleartty_status reflow_validate(const reflow *flow) {
     uint32_t row, total = flow->source->history_count + flow->live_rows;
     for (row = 0u; row < total; ++row) {
-        gty_row_state state;
-        const gty_cell *cells = reflow_source_row(flow, row, &state);
+        cleartty_row_state state;
+        const cleartty_cell *cells = reflow_source_row(flow, row, &state);
         uint32_t col, length;
         if (state.used > flow->source->cols || state.wrap_at > flow->source->cols ||
-            (state.wrap_at != 0u && state.wrap_at < state.used)) return GTY_INVALID_DATA;
+            (state.wrap_at != 0u && state.wrap_at < state.used)) return CLEARTTY_INVALID_DATA;
         length = reflow_extent(flow, row, cells, state);
         if (state.used > length) length = state.used;
         for (col = 0u; col < length; ++col) {
-            gty_grapheme_view text;
-            if (gty_grapheme_decode(flow->source->graphemes, &cells[col].codepoint, &text) != GTY_OK)
-                return GTY_INVALID_DATA;
-            if (gty_cell_is_continuation(&cells[col])) return GTY_INVALID_DATA;
+            cleartty_grapheme_view text;
+            if (cleartty_grapheme_decode(flow->source->graphemes, &cells[col].codepoint, &text) != CLEARTTY_OK)
+                return CLEARTTY_INVALID_DATA;
+            if (cleartty_cell_is_continuation(&cells[col])) return CLEARTTY_INVALID_DATA;
             if (cells[col].width == 2u) {
-                if (flow->width < 2u) return GTY_CAPACITY_EXCEEDED;
-                if (col + 1u >= length || !gty_cell_is_continuation(&cells[col + 1u]))
-                    return GTY_INVALID_DATA;
+                if (flow->width < 2u) return CLEARTTY_CAPACITY_EXCEEDED;
+                if (col + 1u >= length || !cleartty_cell_is_continuation(&cells[col + 1u]))
+                    return CLEARTTY_INVALID_DATA;
                 ++col;
-            } else if (cells[col].width != 1u) return GTY_INVALID_DATA;
+            } else if (cells[col].width != 1u) return CLEARTTY_INVALID_DATA;
         }
     }
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-static gty_cell *reflow_target(reflow *flow, gty_row_state **state, uint64_t **token) {
+static cleartty_cell *reflow_target(reflow *flow, cleartty_row_state **state, uint64_t **token) {
     uint32_t index;
-    gty_screen *screen = flow->destination;
+    cleartty_screen *screen = flow->destination;
     if (screen == NULL || flow->row < flow->first || flow->row >= flow->limit) return NULL;
     if (flow->row < flow->live_start) {
         index = (uint32_t)(flow->row - flow->first);
@@ -142,32 +142,32 @@ static gty_cell *reflow_target(reflow *flow, gty_row_state **state, uint64_t **t
 }
 
 static void reflow_start_row(reflow *flow) {
-    gty_row_state *state;
+    cleartty_row_state *state;
     uint64_t *token;
-    gty_cell *cells = reflow_target(flow, &state, &token);
+    cleartty_cell *cells = reflow_target(flow, &state, &token);
     uint32_t col;
     if (cells == NULL) return;
-    const gty_cell blank = reflow_blank(flow->source);
+    const cleartty_cell blank = reflow_blank(flow->source);
     for (col = 0u; col < flow->width; ++col) cells[col] = blank;
     memset(reflow_target_marks(flow),0,flow->width+1u);
-    *state = (gty_row_state){0};
-    *token = gty_screen_issue_row_token(flow->destination);
+    *state = (cleartty_row_state){0};
+    *token = screen_issue_row_token(flow->destination);
 }
 
 static void reflow_finish_row(reflow *flow, bool wrapped) {
-    gty_row_state *state;
+    cleartty_row_state *state;
     uint64_t *token;
     if (reflow_target(flow, &state, &token) != NULL)
-        *state = (gty_row_state){flow->col, wrapped ? flow->col : 0u};
+        *state = (cleartty_row_state){flow->col, wrapped ? flow->col : 0u};
     /* Bounded input has at most (10000+4096)*4096 cells, far below UINT64_MAX. */
     ++flow->row;
     flow->col = 0u;
 }
 
-static void reflow_padding(reflow *flow, const gty_cell *source, uint32_t length) {
-    gty_row_state *state;
+static void reflow_padding(reflow *flow, const cleartty_cell *source, uint32_t length) {
+    cleartty_row_state *state;
     uint64_t *token;
-    gty_cell *target;
+    cleartty_cell *target;
     uint32_t col;
     target = reflow_target(flow, &state, &token);
     if (target == NULL) return;
@@ -179,17 +179,17 @@ static void reflow_padding(reflow *flow, const gty_cell *source, uint32_t length
 static void reflow_walk(reflow *flow) {
     uint32_t row, total = flow->source->history_count + flow->live_rows;
     for (row = 0u; row < total; ++row) {
-        gty_row_state source_state;
-        const gty_cell *source = reflow_source_row(flow, row, &source_state);
+        cleartty_row_state source_state;
+        const cleartty_cell *source = reflow_source_row(flow, row, &source_state);
         const uint8_t *source_marks = reflow_source_marks(flow,row);
         uint32_t col, length = reflow_extent(flow, row, source, source_state);
         unsigned point;
         for (col = 0u; col < length;) {
-            gty_cell cell = source[col];
+            cleartty_cell cell = source[col];
             uint32_t original_width = cell.width, width = original_width;
-            gty_row_state *state;
+            cleartty_row_state *state;
             uint64_t *token;
-            gty_cell *target;
+            cleartty_cell *target;
             if (width > flow->width - flow->col) reflow_finish_row(flow, true);
             if (flow->col == 0u) reflow_start_row(flow);
             for (point = 0u; point < flow->point_count; ++point) {
@@ -236,18 +236,18 @@ static uint32_t reflow_cursor_row(uint64_t row, uint64_t start, uint32_t height)
 
 /* Width is unchanged: copy complete rows, retaining the original wrap edges and
  * every trailing cell rather than repacking or trimming their text. */
-static gty_status reflow_height(reflow *flow, gty_screen *destination) {
-    const gty_screen *source = flow->source;
+static cleartty_status reflow_height(reflow *flow, cleartty_screen *destination) {
+    const cleartty_screen *source = flow->source;
     uint32_t row, last_text = 0u, anchor, start, first, count;
     uint32_t total = source->history_count + source->rows;
-    gty_cell *primary;
-    gty_row_state *states;
+    cleartty_cell *primary;
+    cleartty_row_state *states;
     uint64_t *tokens;
     size_t index, cells;
-    gty_status status;
+    cleartty_status status;
     flow->live_rows = source->rows;
     status = reflow_validate(flow);
-    if (status != GTY_OK) return status;
+    if (status != CLEARTTY_OK) return status;
     for (row = 0u; row < source->rows; ++row)
     {
         bool any;
@@ -265,39 +265,39 @@ static gty_status reflow_height(reflow *flow, gty_screen *destination) {
      * entered history must stay there; pulling them live would lose them again
      * on that repaint. They remain available through normal viewport browsing. */
     first = start > destination->history_capacity ? start - destination->history_capacity : 0u;
-    status = gty_screen_copy_resized(source, destination);
-    if (status != GTY_OK) return status;
+    status = cleartty_screen_copy_resized(source, destination);
+    if (status != CLEARTTY_OK) return status;
     primary = destination->alternate_active ? destination->other_cells : destination->cells;
     states = destination->alternate_active ? destination->other_row_states : destination->row_states;
     tokens = destination->alternate_active ? destination->other_row_tokens : destination->row_tokens;
     cells = (size_t)destination->rows * destination->cols;
-    const gty_cell blank = reflow_blank(source);
+    const cleartty_cell blank = reflow_blank(source);
     for (index = 0u; index < cells; ++index) primary[index] = blank;
-    memset(states, 0, (size_t)destination->rows * sizeof(gty_row_state));
+    memset(states, 0, (size_t)destination->rows * sizeof(cleartty_row_state));
     uint8_t *primary_marks = destination->alternate_active ? destination->other_semantic_marks : destination->semantic_marks;
     memset(primary_marks,0,(size_t)destination->rows*(destination->cols+1u));
     destination->history_start = 0u;
     destination->history_count = start - first;
     for (row = first; row < start; ++row) {
-        gty_row_state state;
-        const gty_cell *input = reflow_source_row(flow, row, &state);
+        cleartty_row_state state;
+        const cleartty_cell *input = reflow_source_row(flow, row, &state);
         uint32_t slot = row - first;
         memcpy(destination->history_cells + (size_t)slot * destination->cols, input,
-            (size_t)destination->cols * sizeof(gty_cell));
+            (size_t)destination->cols * sizeof(cleartty_cell));
         destination->history_row_states[slot] = state;
         memcpy(destination->history_semantic_marks+(size_t)slot*(destination->cols+1u),
             reflow_source_marks(flow,row),destination->cols+1u);
-        destination->history_row_tokens[slot] = gty_screen_issue_row_token(destination);
+        destination->history_row_tokens[slot] = screen_issue_row_token(destination);
     }
     count = total - start < destination->rows ? total - start : destination->rows;
     for (row = 0u; row < count; ++row) {
-        gty_row_state state;
-        const gty_cell *input = reflow_source_row(flow, start + row, &state);
-        memcpy(primary + (size_t)row * destination->cols, input, (size_t)destination->cols * sizeof(gty_cell));
+        cleartty_row_state state;
+        const cleartty_cell *input = reflow_source_row(flow, start + row, &state);
+        memcpy(primary + (size_t)row * destination->cols, input, (size_t)destination->cols * sizeof(cleartty_cell));
         states[row] = state;
         memcpy(primary_marks+(size_t)row*(destination->cols+1u),
             reflow_source_marks(flow,start+row),destination->cols+1u);
-        tokens[row] = gty_screen_issue_row_token(destination);
+        tokens[row] = screen_issue_row_token(destination);
     }
     if (count == destination->rows && start + count < total) states[count - 1u].wrap_at = 0u;
     if (!source->alternate_active && source->cursor_visible) {
@@ -309,48 +309,48 @@ static gty_status reflow_height(reflow *flow, gty_screen *destination) {
         start, destination->rows);
     destination->saved_cursor[0].col = source->saved_cursor[0].col;
     {
-        int64_t image_rows[GTY_IMAGE_MAX_PLACEMENTS]; uint32_t image_cols[GTY_IMAGE_MAX_PLACEMENTS];
+        int64_t image_rows[CLEARTTY_IMAGE_MAX_PLACEMENTS]; uint32_t image_cols[CLEARTTY_IMAGE_MAX_PLACEMENTS];
         for (size_t i = 3u; i < 3u+flow->image_count; ++i) {
             image_rows[i - 3u] = (int64_t)flow->points[i].row - start;
             image_cols[i - 3u] = flow->points[i].col;
         }
-        gty_images_map_points(destination, image_rows, image_cols);
+        images_map_points(destination, image_rows, image_cols);
     }
     if (flow->browse) {
         uint32_t source_row = flow->points[flow->browse_point].row;
         uint32_t row_limit = destination->history_count+destination->rows-1u;
         uint32_t mapped = source_row < first ? 0u : source_row-first;
-        destination->_browse.point = (gty_text_point){mapped < row_limit ? mapped : row_limit,
+        destination->_browse.point = (cleartty_text_point){mapped < row_limit ? mapped : row_limit,
             flow->points[flow->browse_point].col};
-        gty_screen_browse_reveal(destination);
+        screen_browse_reveal(destination);
     }
-    gty_screen_mark_all_dirty(destination);
-    gty_screen_restore_grapheme_anchor(source, destination);
-    return GTY_OK;
+    cleartty_screen_mark_all_dirty(destination);
+    screen_restore_grapheme_anchor(source, destination);
+    return CLEARTTY_OK;
 }
 
-gty_status gty_screen_copy_reflowed(const gty_screen *source, gty_screen *destination) {
+cleartty_status cleartty_screen_copy_reflowed(const cleartty_screen *source, cleartty_screen *destination) {
     reflow flow = {0};
     uint64_t total, start, padding, packed_live;
     uint32_t row;
     size_t index, cells;
-    gty_status status;
+    cleartty_status status;
     bool map_current;
     if (source == NULL || destination == NULL || source == destination ||
         source->cells == NULL || destination->cells == NULL ||
         source->row_states == NULL || destination->row_states == NULL ||
-        source->other_row_states == NULL || destination->other_row_states == NULL) return GTY_INVALID_ARGUMENT;
+        source->other_row_states == NULL || destination->other_row_states == NULL) return CLEARTTY_INVALID_ARGUMENT;
     if (source->cols == destination->cols && source->rows == destination->rows)
-        return gty_screen_copy_resized(source, destination);
-    if (source->history_count > source->history_capacity || source->history_capacity > GTY_HISTORY_MAX_ROWS ||
+        return cleartty_screen_copy_resized(source, destination);
+    if (source->history_count > source->history_capacity || source->history_capacity > CLEARTTY_HISTORY_MAX_ROWS ||
         (source->history_capacity != 0u && (source->history_cells == NULL || source->history_row_states == NULL ||
             source->history_start >= source->history_capacity)) || source->cursor_row >= source->rows ||
         source->cursor_col > source->cols || source->saved_cursor[0].row >= source->rows ||
-        source->saved_cursor[0].col > source->cols) return GTY_INVALID_DATA;
-    if (!gty_screen_semantic_valid(source)) return GTY_INVALID_STATE;
-    gty_browse_cursor browse;
-    status = gty_screen_browse_get(source,&browse);
-    if (status != GTY_OK) return status;
+        source->saved_cursor[0].col > source->cols) return CLEARTTY_INVALID_DATA;
+    if (!screen_semantic_valid(source)) return CLEARTTY_INVALID_STATE;
+    cleartty_browse_cursor browse;
+    status = cleartty_screen_browse_get(source,&browse);
+    if (status != CLEARTTY_OK) return status;
     flow.source = source;
     flow.primary = source->alternate_active ? source->other_cells : source->cells;
     flow.states = source->alternate_active ? source->other_row_states : source->row_states;
@@ -364,8 +364,8 @@ gty_status gty_screen_copy_reflowed(const gty_screen *source, gty_screen *destin
     flow.points[2].row = source->history_count;
     flow.point_count = 3u;
     {
-        uint32_t image_rows[GTY_IMAGE_MAX_PLACEMENTS], image_cols[GTY_IMAGE_MAX_PLACEMENTS];
-        size_t count = gty_images_points(source, image_rows, image_cols);
+        uint32_t image_rows[CLEARTTY_IMAGE_MAX_PLACEMENTS], image_cols[CLEARTTY_IMAGE_MAX_PLACEMENTS];
+        size_t count = images_points(source, image_rows, image_cols);
         flow.image_count = count;
         for (size_t i = 0u; i < count; ++i) {
             flow.points[3u + i].row = image_rows[i]; flow.points[3u + i].col = image_cols[i];
@@ -381,7 +381,7 @@ gty_status gty_screen_copy_reflowed(const gty_screen *source, gty_screen *destin
         flow.points[1].row) - source->history_count + 1u;
     for (row = 0u; row < source->rows; ++row) {
         if (flow.states[row].used > source->cols || flow.states[row].wrap_at > source->cols)
-            return GTY_INVALID_DATA;
+            return CLEARTTY_INVALID_DATA;
         bool any;
         (void)reflow_mark_extent(&flow,source->history_count+row,&any);
         if (any || reflow_text_extent(source->graphemes, flow.primary + (size_t)row * source->cols, flow.states[row]) != 0u)
@@ -396,10 +396,10 @@ gty_status gty_screen_copy_reflowed(const gty_screen *source, gty_screen *destin
         if (flow.points[i].row >= source->history_count && flow.live_rows <= flow.points[i].row - source->history_count)
             flow.live_rows = flow.points[i].row - source->history_count + 1u;
     status = reflow_validate(&flow);
-    if (status != GTY_OK) return status;
+    if (status != CLEARTTY_OK) return status;
     reflow_walk(&flow);
     total = flow.row;
-    if (total > UINT32_MAX) return GTY_CAPACITY_EXCEEDED;
+    if (total > UINT32_MAX) return CLEARTTY_CAPACITY_EXCEEDED;
     packed_live = total - flow.points[2].packed_row;
     padding = source->rows - flow.live_rows;
     if (padding + packed_live > destination->rows)
@@ -408,8 +408,8 @@ gty_status gty_screen_copy_reflowed(const gty_screen *source, gty_screen *destin
     if (map_current && start > flow.points[0].packed_row) start = flow.points[0].packed_row;
     /* All possible failures precede destination mutation. The excluded source
      * remains identical for the second packing pass, which performs no I/O. */
-    status = gty_screen_copy_resized(source, destination);
-    if (status != GTY_OK) return status;
+    status = cleartty_screen_copy_resized(source, destination);
+    if (status != CLEARTTY_OK) return status;
     flow.destination = destination;
     flow.output = destination->alternate_active ? destination->other_cells : destination->cells;
     flow.output_states = destination->alternate_active ? destination->other_row_states : destination->row_states;
@@ -421,10 +421,10 @@ gty_status gty_screen_copy_reflowed(const gty_screen *source, gty_screen *destin
     for (index = 0u; index < cells; ++index) {
         flow.output[index].codepoint = ' ';
         flow.output[index].width = 1u;
-        flow.output[index].flags &= (uint8_t)~GTY_CELL_CONTINUATION;
-        flow.output[index].attrs &= GTY_ATTR_CELL_MASK;
+        flow.output[index].flags &= (uint8_t)~CLEARTTY_CELL_CONTINUATION;
+        flow.output[index].attrs &= CLEARTTY_ATTR_CELL_MASK;
     }
-    memset(flow.output_states, 0, (size_t)destination->rows * sizeof(gty_row_state));
+    memset(flow.output_states, 0, (size_t)destination->rows * sizeof(cleartty_row_state));
     memset(destination->alternate_active ? destination->other_semantic_marks : destination->semantic_marks,
         0,(size_t)destination->rows*(destination->cols+1u));
     destination->history_start = 0u;
@@ -442,21 +442,21 @@ gty_status gty_screen_copy_reflowed(const gty_screen *source, gty_screen *destin
     if (!destination->saved_cursor[0].auto_wrap && destination->saved_cursor[0].col == destination->cols)
         --destination->saved_cursor[0].col;
     {
-        int64_t image_rows[GTY_IMAGE_MAX_PLACEMENTS]; uint32_t image_cols[GTY_IMAGE_MAX_PLACEMENTS];
+        int64_t image_rows[CLEARTTY_IMAGE_MAX_PLACEMENTS]; uint32_t image_cols[CLEARTTY_IMAGE_MAX_PLACEMENTS];
         for (size_t i = 3u; i < 3u+flow.image_count; ++i) {
             image_rows[i - 3u] = (int64_t)flow.points[i].packed_row - (int64_t)start;
             image_cols[i - 3u] = flow.points[i].packed_col;
         }
-        gty_images_map_points(destination, image_rows, image_cols);
+        images_map_points(destination, image_rows, image_cols);
     }
     if (flow.browse) {
         const reflow_point *point = &flow.points[flow.browse_point];
         uint64_t mapped = point->packed_row < flow.first ? 0u : point->packed_row-flow.first;
         uint32_t row_limit = destination->history_count+destination->rows-1u;
-        destination->_browse.point = (gty_text_point){mapped < row_limit ? (uint32_t)mapped : row_limit,point->packed_col};
-        gty_screen_browse_reveal(destination);
+        destination->_browse.point = (cleartty_text_point){mapped < row_limit ? (uint32_t)mapped : row_limit,point->packed_col};
+        screen_browse_reveal(destination);
     }
-    gty_screen_mark_all_dirty(destination);
-    gty_screen_restore_grapheme_anchor(source, destination);
-    return GTY_OK;
+    cleartty_screen_mark_all_dirty(destination);
+    screen_restore_grapheme_anchor(source, destination);
+    return CLEARTTY_OK;
 }

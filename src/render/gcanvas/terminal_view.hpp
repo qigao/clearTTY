@@ -8,7 +8,7 @@
 #include <string_view>
 
 namespace gcanvas { class Context; class Font; class Image; class color; }
-struct gty_render_state;
+struct cleartty_render_state;
 
 namespace cleartty {
 
@@ -23,7 +23,7 @@ public:
     // The window owns the context and its font. Use the view on that window's
     // owner thread and destroy it before disposing of the context.
     TerminalView(gcanvas::Context& context, const char* font_file, int font_size, bool shaped,
-        bool ligatures, gty_font* configured_font = nullptr);
+        bool ligatures, cleartty_font* configured_font = nullptr);
 
     int cell_width() const { return cell_width_; }
     int cell_height() const { return cell_height_; }
@@ -32,21 +32,21 @@ public:
 
     // Each visible pane uses a distinct ordinal within the frame. Recorded
     // images keep their texture contents until the composed frame is drawn.
-    bool draw(const gty_render_state& snapshot, bool show_cursor, SmokeCheck check,
+    bool draw(const cleartty_render_state& snapshot, bool show_cursor, SmokeCheck check,
         TerminalViewport viewport, size_t ordinal);
     bool present(size_t pane_count, SmokeCheck check, bool has_smoke_content);
 
 private:
-    uint32_t caption_row(std::string_view text, const gty_render_state** snapshot);
+    uint32_t caption_row(std::string_view text, const cleartty_render_state** snapshot);
     gcanvas::Context& context_;
-    std::unique_ptr<gty_font, decltype(&canvas_font_close)> positional_font_{nullptr, canvas_font_close};
-    gty_font* shaped_font_ = nullptr;
+    std::unique_ptr<cleartty_font, decltype(&canvas_font_close)> positional_font_{nullptr, canvas_font_close};
+    cleartty_font* shaped_font_ = nullptr;
     canvas_atlas_set atlases_{};
     std::unique_ptr<canvas_caption, decltype(&canvas_caption_close)>
         caption_{nullptr, canvas_caption_close};
-    std::array<gcanvas::Image*, GTY_FONT_ATLAS_MAX> atlas_images_{};
+    std::array<gcanvas::Image*, CLEARTTY_FONT_ATLAS_MAX> atlas_images_{};
     gcanvas::Font* canvas_font_ = nullptr;
-    std::array<TerminalImages, GTY_SPLIT_MAX_PANES> images_;
+    std::array<TerminalImages, CLEARTTY_SPLIT_MAX_PANES> images_;
     int font_size_;
     int cell_width_;
     int cell_height_;

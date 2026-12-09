@@ -17,13 +17,13 @@
 #include <core/vstr.h>
 #include <core/tstr.h>
 
-typedef struct gty_termio gty_termio;
+typedef struct cleartty_termio cleartty_termio;
 /* End mode2026 under the terminal lock and wake damage if released. Synchronous
  * controller/render-owner action; no retained borrow or allocation. NULL =>
  * INVALID_ARGUMENT; setter/event errors propagate. Does not stop parser/input.
  * The initialized IO outlives the call. Example: end_synchronized_output(io)
  * before replacing its presentation cache. */
-gty_status gty_termio_end_synchronized_output(gty_termio *termio);
+cleartty_status cleartty_termio_end_synchronized_output(cleartty_termio *termio);
 /* Serialized presentation-owner action. RUNNING IO; parser errors propagate,
  * normal EOF still permits recoloring retained text. Copies a validated opaque
  * baseline under terminal_lock using screen_rebase_colors; no allocation/views
@@ -31,20 +31,20 @@ gty_status gty_termio_end_synchronized_output(gty_termio *termio);
  * after commit and returns DEPENDENCY_ERROR, never success/rollback/retry.
  * Lifecycle owner keeps IO alive and excludes independent resize/destruction.
  * Example: rebase_colors(io,&theme.colors) on the render worker before a frame. */
-gty_status gty_termio_rebase_colors(gty_termio *termio, const gty_terminal_colors *colors);
+cleartty_status cleartty_termio_rebase_colors(cleartty_termio *termio, const cleartty_terminal_colors *colors);
 /* Immutable native worker demand: Windows reader/parser plus writer; POSIX
  * one worker owns native reads, writes, parser and control requests. Session
  * reserves the actual platform demand before launch, releases it after join. */
 #if defined(_WIN32)
-enum { GTY_TERMIO_RUNTIME_THREADS = 2 };
+enum { CLEARTTY_TERMIO_RUNTIME_THREADS = 2 };
 #else
-enum { GTY_TERMIO_RUNTIME_THREADS = 1 };
+enum { CLEARTTY_TERMIO_RUNTIME_THREADS = 1 };
 #endif
 
 /*
  * Creates a terminal and starts its sole parser/ConPTY reader thread. The
  * command line is borrowed only during this call. The object owns all runtime
- * state until gty_termio_destroy.
+ * state until cleartty_termio_destroy.
  * Required allocator is copied for TermIO metadata/embedded buffers, terminal
  * Screen/grapheme storage, transcript scratch and preedit storage. Its context/
  * code survive reader/writer join AND destroy. Resize keeps old+candidate charged.
@@ -52,18 +52,18 @@ enum { GTY_TERMIO_RUNTIME_THREADS = 1 };
  * Title/URI/staging strings, codec scratch and OS/vendor-private resources
  * remain separate. No allocator substitution or retry. Shared contexts must
  * synchronize across independent owners. Example:
- * create(gty_heap_allocator(),80,24,command,&io); destroy(io).
+ * create(cleartty_heap_allocator(),80,24,command,&io); destroy(io).
  */
-gty_status gty_termio_create(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
-                             gty_termio **out_termio);
-/* Same lifecycle; history rows are bounded by gty_screen_init_with_history.
- * The original create uses GTY_HISTORY_DEFAULT_ROWS. 0 explicitly disables it. */
-gty_status gty_termio_create_with_history(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
-                                          uint32_t history_rows, gty_termio **out_termio);
+cleartty_status cleartty_termio_create(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
+                             cleartty_termio **out_termio);
+/* Same lifecycle; history rows are bounded by cleartty_screen_init_with_history.
+ * The original create uses CLEARTTY_HISTORY_DEFAULT_ROWS. 0 explicitly disables it. */
+cleartty_status cleartty_termio_create_with_history(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
+                                          uint32_t history_rows, cleartty_termio **out_termio);
 /* Same constructor with explicit font-derived pixel metrics installed before
  * the parser thread starts. Zero/oversized metrics fail; no font is selected. */
-gty_status gty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
-    uint32_t history_rows, uint32_t cell_width, uint32_t cell_height, gty_termio **out_termio);
+cleartty_status cleartty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
+    uint32_t history_rows, uint32_t cell_width, uint32_t cell_height, cleartty_termio **out_termio);
 /* Canonical native managed launch. Explicit Windows command line or POSIX
  * executable/argv/envp as selected by session_options.h; native boundary
  * rejects the other representation. Options/views borrow only through return;
@@ -78,11 +78,11 @@ gty_status gty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols
  * before child creation, with capacity=max(history_rows,archival rows).
  * No VT replay, fallback or implicit shell. POSIX publishes only after its
  * single worker is created; Windows starts the reader and writer. */
-gty_status gty_termio_launch(stl_allocator allocator, const gty_session_options *options, gty_termio **out_termio);
+cleartty_status cleartty_termio_launch(stl_allocator allocator, const cleartty_session_options *options, cleartty_termio **out_termio);
 /* Owning plain-text archive of primary history/live plus active alternate text,
  * following screen_copy_transcript. Sole GUI/lifecycle owner, synchronous:
  * terminal lock covers count/allocation/copy; no terminal views escape.
- * Explicit max_bytes <= GTY_TRANSCRIPT_MAX_BYTES (64MiB); count is checked
+ * Explicit max_bytes <= CLEARTTY_TRANSCRIPT_MAX_BYTES (64MiB); count is checked
  * before allocation. Zero permits only an empty archive. No clipping.
  * Required explicit destination allocator; output is entirely empty. Its
  * callbacks/context survive owned_bytes_destroy and must not reenter this
@@ -91,59 +91,59 @@ gty_status gty_termio_launch(stl_allocator allocator, const gty_session_options 
  * output => INVALID_STATE before capture; invalid allocator => INVALID_ARGUMENT.
  * Output changes only on success. Parser/IO failures propagate, normal CLOSED
  * still permits capture. Does not consume damage or alter selection/viewport.
- * Example: copy_transcript(allocator,io,GTY_TRANSCRIPT_MAX_BYTES,&text);
+ * Example: copy_transcript(allocator,io,CLEARTTY_TRANSCRIPT_MAX_BYTES,&text);
  * use text.bytes; owned_bytes_destroy(&text). */
-gty_status gty_termio_copy_transcript(stl_allocator allocator,gty_termio *termio,size_t max_bytes,gty_owned_bytes *out_text);
+cleartty_status cleartty_termio_copy_transcript(stl_allocator allocator,cleartty_termio *termio,size_t max_bytes,cleartty_owned_bytes *out_text);
 /* Serialized update for DPI/font changes. Retains image pixels and placements. */
-gty_status gty_termio_set_cell_metrics(gty_termio *termio, uint32_t width, uint32_t height);
+cleartty_status cleartty_termio_set_cell_metrics(cleartty_termio *termio, uint32_t width, uint32_t height);
 /* Copies integer metadata under the terminal lock; retains no storage.
  * Alternate screen reports all zeros; primary history remains retained. */
-gty_status gty_termio_history_info(gty_termio *termio, gty_history_info *out_info);
+cleartty_status cleartty_termio_history_info(cleartty_termio *termio, cleartty_history_info *out_info);
 /* Sole GUI/lifecycle caller; copies OSC7 value under terminal_lock. No borrowed
  * text, allocation, DNS/filesystem access or damage mutation. Empty report is
  * successful, including in the alternate bank. Native failure propagates;
  * NULL pointers => INVALID_ARGUMENT; output unchanged on failure. */
-gty_status gty_termio_directory(gty_termio *termio, gty_shell_directory *out);
+cleartty_status cleartty_termio_directory(cleartty_termio *termio, cleartty_shell_directory *out);
 /* GUI consumer, locked value copy of Session OSC9;4 state. Normal EOF retains
  * the last value; a reader error propagates. No allocation/OS call/borrowed
  * pointer. Invalid arguments or state/error preserve out. */
-gty_status gty_termio_progress(gty_termio *termio, gty_progress *out);
+cleartty_status cleartty_termio_progress(cleartty_termio *termio, cleartty_progress *out);
 /* Sole GUI consumer: copy and release one FIFO notification under the native
  * terminal owner (Windows lock or POSIX request/ACK).
  * TIMEOUT means empty; other reader errors propagate, normal EOF permits drain.
  * Errors preserve out. No callback, retained view or allocation. Shutdown joins
  * the producer before discarding pending records. Never retry a successful take. */
-gty_status gty_termio_notification(gty_termio *termio,gty_notification *out);
+cleartty_status cleartty_termio_notification(cleartty_termio *termio,cleartty_notification *out);
 /* GUI owner: older is positive, newer negative; clamped. View changes preserve
  * the retained logical selection and wake rendering. INT64_MIN is live bottom. */
-gty_status gty_termio_scroll_view(gty_termio *termio, int64_t rows);
+cleartty_status cleartty_termio_scroll_view(cleartty_termio *termio, int64_t rows);
 /* GUI owner: exact, case-sensitive UTF-8 search with at most 256 code points /
  * 1024 bytes; malformed/control text is rejected. Borrows query only during
  * this call and allocates nothing. restart starts at the current viewport edge
  * in the chosen direction; otherwise an active selection's first cell is the
  * exclusive origin. A hit atomically scrolls it into view and selects its whole
  * span, then wakes rendering. No hit leaves viewport/selection unchanged.
- * Output follows gty_screen_find and is unchanged on validation/search failure;
+ * Output follows cleartty_screen_find and is unchanged on validation/search failure;
  * a wake failure can occur after committing a hit. Output retains hits only while
  * all selected rows remain unchanged in the same bank, including offscreen.
  * Resize or invalidated hits clear the next-search origin. */
 /* While browsing, the browse cursor supplies the origin (inclusive restart,
  * exclusive repeat) and moves to a hit. A hit ends ongoing visual selection;
  * its retained search range still supports copy. No hit preserves both. */
-gty_status gty_termio_find(gty_termio *termio, vstr query, bool backwards, bool restart,
-                           gty_search_match *out_match);
+cleartty_status cleartty_termio_find(cleartty_termio *termio, vstr query, bool backwards, bool restart,
+                           cleartty_search_match *out_match);
 /* Same commit/retention/restart contract as find, with UTF-8 regex text and
- * gty_screen_find_regex matching/errors. TRE allocates temporary engine storage;
+ * cleartty_screen_find_regex matching/errors. TRE allocates temporary engine storage;
  * all storage is released synchronously, with no retained terminal text.
  * Example: vstr_from_cstr("match-[0-9]+"), false, true starts at viewport top. */
-gty_status gty_termio_find_regex(gty_termio *termio, vstr pattern, bool backwards, bool restart,
-                                 gty_search_match *out_match);
+cleartty_status cleartty_termio_find_regex(cleartty_termio *termio, vstr pattern, bool backwards, bool restart,
+                                 cleartty_search_match *out_match);
 /* GUI owner, RUNNING IO. Explicit OSC133 actions; same query/selection rules as
  * session_shell_action. Locks the Screen, commits viewport/selection, unlocks,
  * wakes once if changed. No hit is OK/false. Invalid args=>INVALID_ARGUMENT,
  * stopped=>INVALID_STATE, Screen failures propagate, wake=>DEPENDENCY_ERROR
  * after commit. out_changed publishes only on OK. No allocation or shell IO. */
-gty_status gty_termio_shell_action(gty_termio *termio, bool output, bool backwards, bool *out_changed);
+cleartty_status cleartty_termio_shell_action(cleartty_termio *termio, bool output, bool backwards, bool *out_changed);
 /* GUI/lifecycle owner, RUNNING IO. Locked Screen browse and existing selection
  * owner; browse.h defines request fields and transitions. No allocation, raw
  * shell write, OS clipboard access or retained borrow. Selection candidates and
@@ -151,17 +151,17 @@ gty_status gty_termio_shell_action(gty_termio *termio, bool output, bool backwar
  * selection; mode survives. NULL/bad shape=>INVALID_ARGUMENT, stopped/inactive/
  * corrupt state=>INVALID_STATE; Screen/capacity errors propagate. A wake failure
  * returns DEPENDENCY_ERROR after commit. All errors preserve *out. Example:
- * browse(io,&(gty_browse_request){.operation=GTY_BROWSE_ENTER},&state). */
-gty_status gty_termio_browse(gty_termio *termio, const gty_browse_request *request, gty_browse_state *out);
+ * browse(io,&(cleartty_browse_request){.operation=CLEARTTY_BROWSE_ENTER},&state). */
+cleartty_status cleartty_termio_browse(cleartty_termio *termio, const cleartty_browse_request *request, cleartty_browse_state *out);
 /* GUI owner only: copies a bounded preedit update under terminal_lock, then
  * wakes rendering. See preedit_update for input/transactional error semantics;
  * wake failure may follow commit. Empty clears. No terminal/history mutation. */
-gty_status gty_termio_preedit(gty_termio *termio, vstr text, const uint8_t *attributes,
+cleartty_status cleartty_termio_preedit(cleartty_termio *termio, vstr text, const uint8_t *attributes,
     size_t units, size_t caret);
 /* Locked live cursor with the current composition caret/whole-owner placement.
  * Empty composition or historical viewport uses the ordinary live cursor.
  * Invalid geometry leaves outputs intact; nothing is allocated or mutated. */
-gty_status gty_termio_ime_cursor(gty_termio *termio, uint32_t *out_row, uint32_t *out_col);
+cleartty_status cleartty_termio_ime_cursor(cleartty_termio *termio, uint32_t *out_row, uint32_t *out_col);
 
 /*
  * Input is a synchronous borrow. Calls from one producer are serialized by
@@ -169,21 +169,21 @@ gty_status gty_termio_ime_cursor(gty_termio *termio, uint32_t *out_row, uint32_t
  * writes are serialized with terminal query replies; it still excludes queued
  * GUI input on the same session. Neither blocking write holds the terminal lock.
  */
-gty_status gty_termio_write(gty_termio *termio, const uint8_t *bytes,
+cleartty_status cleartty_termio_write(cleartty_termio *termio, const uint8_t *bytes,
                             size_t length, size_t *out_written);
 /*
  * Copies input into a fixed 64 KiB SPSC ring (65,535 usable bytes) for the writer. Exactly
  * one producer thread; a termio instance chooses this or synchronous write,
- * never both. Full input is rejected atomically with GTY_CAPACITY_EXCEEDED.
+ * never both. Full input is rejected atomically with CLEARTTY_CAPACITY_EXCEEDED.
  */
-gty_status gty_termio_enqueue_input(gty_termio *termio, const uint8_t *bytes,
+cleartty_status cleartty_termio_enqueue_input(cleartty_termio *termio, const uint8_t *bytes,
                                     size_t length);
 /* Same sole-GUI-producer/copy protocol as enqueue_input. Snapshots bracketed
  * paste mode under the terminal lock and publishes prefix + payload + suffix
  * as one ring claim. The 65,535-byte usable limit includes 12 framing bytes when enabled.
  * Full/oversized input rejects the whole paste; empty input publishes nothing.
  * Caller supplies already converted UTF-8/newlines; this does not convert text. */
-gty_status gty_termio_enqueue_paste(gty_termio *termio, const uint8_t *bytes,
+cleartty_status cleartty_termio_enqueue_paste(cleartty_termio *termio, const uint8_t *bytes,
                                     size_t length);
 /* Sole GUI/lifecycle owner: consume at most one OSC52 request. Port borrows
  * through return; no native callback under terminal_lock. Empty/denied input
@@ -195,56 +195,56 @@ gty_status gty_termio_enqueue_paste(gty_termio *termio, const uint8_t *bytes,
  * controller borrow. POSIX takes/completes the record via its owner ACK;
  * only the serialized controller invokes the port, never the worker.
  * Example: service_clipboard(io,&window_clipboard_port) from the GUI poll. */
-gty_status gty_termio_service_clipboard(gty_termio *termio, const gty_clipboard_port *port);
+cleartty_status cleartty_termio_service_clipboard(cleartty_termio *termio, const cleartty_clipboard_port *port);
 /* Locked mode snapshot, including coherent keyboard flags; no retained storage.
  * Invalid input/state leaves output unchanged; Screen cache errors propagate.
  * Navigation encoding may use this snapshot through its synchronous dispatch. */
-gty_status gty_termio_input_modes(gty_termio *termio, gty_vt_input_modes *out_modes);
+cleartty_status cleartty_termio_input_modes(cleartty_termio *termio, cleartty_vt_input_modes *out_modes);
 /* Locked UTF-8 OSC 0/2 title snapshot. Generation 0 means no accepted title;
  * later generations coalesce to the latest value. Native storage is preallocated
- * for GTY_VT_MAX_TITLE_BYTES; resize/soft reset/RIS retain it. No borrowed output.
+ * for CLEARTTY_VT_MAX_TITLE_BYTES; resize/soft reset/RIS retain it. No borrowed output.
  * Requires capacity > length for NUL. Length and generation are set even on
  * CAPACITY_EXCEEDED; destination stays intact. Invalid arguments change nothing. */
-gty_status gty_termio_copy_title(gty_termio *termio, char *destination, size_t capacity,
+cleartty_status cleartty_termio_copy_title(cleartty_termio *termio, char *destination, size_t capacity,
                                  size_t *out_length, uint64_t *out_generation);
-/* Locked viewport URI copy, follows gty_screen_copy_hyperlink buffer contract.
+/* Locked viewport URI copy, follows cleartty_screen_copy_hyperlink buffer contract.
  * Generation addresses the source screen at this read, including viewport changes;
  * use it to cancel a pending click if the screen changes. No borrowed output. */
-gty_status gty_termio_copy_hyperlink(gty_termio *termio, uint32_t row, uint32_t col,
+cleartty_status cleartty_termio_copy_hyperlink(cleartty_termio *termio, uint32_t row, uint32_t col,
                                      char *destination, size_t capacity,
                                      size_t *out_length, uint64_t *out_generation);
-/* Locked capture with gty_screen_links_snapshot ownership/error contract. */
-gty_status gty_termio_links_snapshot(gty_termio *termio, gty_link_snapshot **out);
+/* Locked capture with cleartty_screen_links_snapshot ownership/error contract. */
+cleartty_status cleartty_termio_links_snapshot(cleartty_termio *termio, cleartty_link_snapshot **out);
 /* Sole GUI/lifecycle owner, RUNNING IO. Both methods hold terminal_lock; no
  * request/input borrow escapes. Capture uses original allocator and current
  * viewport; a successful Screen replacement expires older namespace carriers.
  * Reader errors propagate; normal CLOSED still permits retained-text queries.
  * Invalid shape=>INVALID_ARGUMENT, nonempty capture=>INVALID_STATE; core and
  * selected allocation errors propagate, all outputs preserved on failure. */
-gty_status gty_termio_regex_capture(gty_termio *termio, gty_regex_capture_request *request);
-gty_status gty_termio_regex_current(gty_termio *termio, gty_regex_current_request *request);
+cleartty_status cleartty_termio_regex_capture(cleartty_termio *termio, cleartty_regex_capture_request *request);
+cleartty_status cleartty_termio_regex_current(cleartty_termio *termio, cleartty_regex_current_request *request);
 /* Synchronous snapshot borrow from this same, still-live TermIO lifetime.
  * Checks generation before coordinates under one
  * lock, then the exact target. A changed screen yields OK/current=false; errors
  * preserve output. Does not open, mutate the terminal or consume damage. */
-gty_status gty_termio_link_current(gty_termio *termio, const gty_link_snapshot *snapshot,
+cleartty_status cleartty_termio_link_current(cleartty_termio *termio, const cleartty_link_snapshot *snapshot,
     size_t index, bool *out_current);
 
 /* Waits for parser damage or a terminal I/O fault. UINT32_MAX means forever. */
-gty_status gty_termio_wait_damage(gty_termio *termio, uint32_t timeout_ms);
+cleartty_status cleartty_termio_wait_damage(cleartty_termio *termio, uint32_t timeout_ms);
 /* One render consumer, borrowed live sources throughout wait; no other damage
  * waiter/consumer. Wait-any for 1..64 unique sources, no polling. UINT32_MAX
  * means forever. Invalid sources/count return INVALID_ARGUMENT; timeout and
  * OS failure follow wait_damage. Wake any source to interrupt a control wait. */
-gty_status gty_termio_wait_any_damage(gty_termio *const *sources, size_t count, uint32_t timeout_ms);
+cleartty_status cleartty_termio_wait_any_damage(cleartty_termio *const *sources, size_t count, uint32_t timeout_ms);
 /* Wakes the sole damage consumer without mutating terminal state. */
-gty_status gty_termio_wake(gty_termio *termio);
-gty_status gty_termio_dimensions(gty_termio *termio, uint32_t *out_rows,
+cleartty_status cleartty_termio_wake(cleartty_termio *termio);
+cleartty_status cleartty_termio_dimensions(cleartty_termio *termio, uint32_t *out_rows,
                                  uint32_t *out_cols);
 /* Locked, non-destructive reads; never consume renderer damage. Text follows
- * gty_screen_copy_text, including the current history viewport. Cursor always
+ * cleartty_screen_copy_text, including the current history viewport. Cursor always
  * reports live coordinates, clamped to a cell at pending wrap. */
-gty_status gty_termio_copy_text(gty_termio *termio, char *destination,
+cleartty_status cleartty_termio_copy_text(cleartty_termio *termio, char *destination,
                                 size_t capacity, size_t *out_length);
 /* GUI/lifecycle-owner selection operations. Coordinates are viewport cells.
  * Begin clears the prior selection. Update requires a live drag; finish ends
@@ -253,15 +253,15 @@ gty_status gty_termio_copy_text(gty_termio *termio, char *destination,
  * logical history/live rows even offscreen in the same bank. Edits to any
  * selected row, removal/eviction or resize cancel selection. Highlight
  * is projected only into render snapshots; terminal cell styles stay intact. */
-gty_status gty_termio_selection_begin(gty_termio *termio, uint32_t row, uint32_t col);
+cleartty_status cleartty_termio_selection_begin(cleartty_termio *termio, uint32_t row, uint32_t col);
 /* Same GUI/lifecycle-owner protocol as begin; WORD/LINE immediately select the
  * hit unit and subsequent updates extend by whole units. CHARACTER preserves
- * click-without-motion behavior. Unit policy follows gty_selection_set_unit.
+ * click-without-motion behavior. Unit policy follows cleartty_selection_set_unit.
  * RECTANGLE, like CHARACTER, activates after motion. Invalid coordinates/unit
  * leave the existing selection/drag untouched. */
-gty_status gty_termio_selection_begin_unit(gty_termio *termio, uint32_t row, uint32_t col,
-                                          gty_selection_unit unit);
-gty_status gty_termio_selection_update(gty_termio *termio, uint32_t row, uint32_t col,
+cleartty_status cleartty_termio_selection_begin_unit(cleartty_termio *termio, uint32_t row, uint32_t col,
+                                          cleartty_selection_unit unit);
+cleartty_status cleartty_termio_selection_update(cleartty_termio *termio, uint32_t row, uint32_t col,
                                        bool finish);
 /* Atomic GUI drag tick: scroll (positive=older, bounded by history), then extend
  * to a viewport cell. Valid coordinates and out_dragging are required. A drag
@@ -269,20 +269,20 @@ gty_status gty_termio_selection_update(gty_termio *termio, uint32_t row, uint32_
  * operation errors propagate. Finish retains the full logical selection.
  * No allocation. Example: (1,0,col,false,&dragging) extends into older history.
  * Errors leave out_dragging unchanged; an OS wake error may follow a commit. */
-gty_status gty_termio_selection_drag(gty_termio *termio, int64_t scroll_rows,
+cleartty_status cleartty_termio_selection_drag(cleartty_termio *termio, int64_t scroll_rows,
     uint32_t row, uint32_t col, bool finish, bool *out_dragging);
 /* Capture/focus loss ends a drag at its last extent, preserving the selection. */
-gty_status gty_termio_selection_end(gty_termio *termio);
-gty_status gty_termio_selection_clear(gty_termio *termio, bool *out_cleared);
+cleartty_status cleartty_termio_selection_end(cleartty_termio *termio);
+cleartty_status cleartty_termio_selection_clear(cleartty_termio *termio, bool *out_cleared);
 /* Returns the clipped viewport projection, inactive when entirely offscreen.
  * Copy still uses the full retained logical selection in that case. */
-gty_status gty_termio_selection_get(gty_termio *termio, gty_selection *out_selection);
+cleartty_status cleartty_termio_selection_get(cleartty_termio *termio, cleartty_selection *out_selection);
 /* One locked decision: export the selected range, or the whole viewport if
  * none is active, using copy_logical_lines. Joins soft continuations; hard breaks
  * and rectangles retain CRLF rows. Same capacity contract as copy_text. */
-gty_status gty_termio_copy_for_clipboard(gty_termio *termio, char *destination,
+cleartty_status cleartty_termio_copy_for_clipboard(cleartty_termio *termio, char *destination,
                                         size_t capacity, size_t *out_length);
-gty_status gty_termio_cursor(gty_termio *termio, uint32_t *out_row,
+cleartty_status cleartty_termio_cursor(cleartty_termio *termio, uint32_t *out_row,
                              uint32_t *out_col);
 /*
  * Lifecycle-owner resize; stop the render consumer first. Preserves the
@@ -301,22 +301,22 @@ gty_status gty_termio_cursor(gty_termio *termio, uint32_t *out_row,
  * retire the failed session; there is no geometry rollback or retry. Existing
  * reader errors reject before preparation; normal EOF permits retained text.
  */
-gty_status gty_termio_resize(gty_termio *termio, uint16_t cols, uint16_t rows);
+cleartty_status cleartty_termio_resize(cleartty_termio *termio, uint16_t cols, uint16_t rows);
 
 /* Copies terminal rows (full on first snapshot sync, then dirty rows) while
  * holding the terminal state lock. */
-gty_status gty_termio_sync_render_state(gty_termio *termio,
-                                        gty_render_state *render_state,
+cleartty_status cleartty_termio_sync_render_state(cleartty_termio *termio,
+                                        cleartty_render_state *render_state,
                                         size_t *out_rows_copied);
 
-/* Returns the first reader/parser failure, or GTY_OK if none occurred. */
-gty_status gty_termio_last_status(gty_termio *termio);
+/* Returns the first reader/parser failure, or CLEARTTY_OK if none occurred. */
+cleartty_status cleartty_termio_last_status(cleartty_termio *termio);
 /* Lifecycle owner polls root-process exit without waiting for child termination.
  * POSIX serializes the non-consuming observation through the worker ACK (or
  * the transferred owner after join); it does not reap or close the PTY.
  * Worker completion, EOF, root exit and retirement are distinct. TIMEOUT
  * leaves out_exit_code unchanged. A parser error does not erase exit status. */
-gty_status gty_termio_poll_exit(gty_termio *termio, uint32_t *out_exit_code);
+cleartty_status cleartty_termio_poll_exit(cleartty_termio *termio, uint32_t *out_exit_code);
 
 /* Idempotent stop and destroy by the sole lifecycle owner. POSIX fences
  * admission, wakes and joins its worker, then retires the transferred PTY
@@ -324,7 +324,7 @@ gty_status gty_termio_poll_exit(gty_termio *termio, uint32_t *out_exit_code);
  * reports retirement status, not parser execution status. Failed wake/join/
  * retirement never permits freeing borrowed storage. Destroy terminates on
  * failed retirement. All renderer/notification descriptor borrows end first. */
-gty_status gty_termio_stop(gty_termio *termio);
-void gty_termio_destroy(gty_termio *termio);
+cleartty_status cleartty_termio_stop(cleartty_termio *termio);
+void cleartty_termio_destroy(cleartty_termio *termio);
 
 #endif

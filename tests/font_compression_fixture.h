@@ -4,6 +4,7 @@
 #include <zlib.h>
 #include <bzlib.h>
 #include <limits.h>
+#include <stdbool.h>
 #include <string.h>
 
 /* Test-only encoder, no disk or host font. Header metadata is deliberately

@@ -4,5 +4,5 @@
 /* Config owner calls this BEFORE replacing each decoded field, including values
  * later overridden by includes. Cross-field presence/group policy compiles once
  * after composition. Semantic admission only, no parser or owned output. */
-gty_status gty_hint_value_admit(stl_allocator allocator,vstr field,vstr value);
+cleartty_status hint_value_admit(stl_allocator allocator,vstr field,vstr value);
 #endif

@@ -2,59 +2,59 @@
 #include <dwmapi.h>
 #include <stdbool.h>
 
-static bool win32_backdrop_valid(gty_win32_backdrop mode) {
-    return mode == GTY_WIN32_BACKDROP_OPAQUE || mode == GTY_WIN32_BACKDROP_TRANSPARENT ||
-        mode == GTY_WIN32_BACKDROP_ACRYLIC;
+static bool win32_backdrop_valid(win32_backdrop mode) {
+    return mode == WIN32_BACKDROP_OPAQUE || mode == WIN32_BACKDROP_TRANSPARENT ||
+        mode == WIN32_BACKDROP_ACRYLIC;
 }
-gty_status gty_win32_backdrop_check(HWND window, gty_win32_backdrop mode) {
+cleartty_status win32_backdrop_check(HWND window, win32_backdrop mode) {
     if (!win32_backdrop_valid(mode) || !IsWindow(window) || GetAncestor(window,GA_ROOT) != window)
-        return GTY_INVALID_ARGUMENT;
+        return CLEARTTY_INVALID_ARGUMENT;
     if (GetWindowThreadProcessId(window,NULL) != GetCurrentThreadId() ||
-        (GetWindowLongPtrW(window,GWL_EXSTYLE) & WS_EX_LAYERED) != 0) return GTY_INVALID_STATE;
-    if (mode == GTY_WIN32_BACKDROP_OPAQUE) return GTY_OK;
+        (GetWindowLongPtrW(window,GWL_EXSTYLE) & WS_EX_LAYERED) != 0) return CLEARTTY_INVALID_STATE;
+    if (mode == WIN32_BACKDROP_OPAQUE) return CLEARTTY_OK;
     BOOL composition;
-    if (FAILED(DwmIsCompositionEnabled(&composition)) || !composition) return GTY_DEPENDENCY_ERROR;
-    if (mode == GTY_WIN32_BACKDROP_ACRYLIC) {
+    if (FAILED(DwmIsCompositionEnabled(&composition)) || !composition) return CLEARTTY_DEPENDENCY_ERROR;
+    if (mode == WIN32_BACKDROP_ACRYLIC) {
         DWORD backdrop;
         if (FAILED(DwmGetWindowAttribute(window,DWMWA_SYSTEMBACKDROP_TYPE,&backdrop,sizeof(backdrop))))
-            return GTY_DEPENDENCY_ERROR;
+            return CLEARTTY_DEPENDENCY_ERROR;
     }
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
-gty_status gty_win32_backdrop_apply(HWND window, gty_win32_backdrop before, gty_win32_backdrop after) {
-    gty_status status = gty_win32_backdrop_check(window,before);
-    if (status == GTY_OK) status = gty_win32_backdrop_check(window,after);
-    if (status != GTY_OK || (before == GTY_WIN32_BACKDROP_OPAQUE && after == GTY_WIN32_BACKDROP_OPAQUE)) return status;
+cleartty_status win32_backdrop_apply(HWND window, win32_backdrop before, win32_backdrop after) {
+    cleartty_status status = win32_backdrop_check(window,before);
+    if (status == CLEARTTY_OK) status = win32_backdrop_check(window,after);
+    if (status != CLEARTTY_OK || (before == WIN32_BACKDROP_OPAQUE && after == WIN32_BACKDROP_OPAQUE)) return status;
     HRGN region = NULL;
-    if (after == GTY_WIN32_BACKDROP_TRANSPARENT) {
+    if (after == WIN32_BACKDROP_TRANSPARENT) {
         /* Keep the native blur region empty; enable framebuffer
          * alpha without promising the legacy blur effect removed in Windows8. */
         region = CreateRectRgn(0,0,0,0);
-        if (region == NULL) return GTY_DEPENDENCY_ERROR;
+        if (region == NULL) return CLEARTTY_DEPENDENCY_ERROR;
     }
-    if (before == GTY_WIN32_BACKDROP_ACRYLIC) {
+    if (before == WIN32_BACKDROP_ACRYLIC) {
         DWORD backdrop = DWMSBT_NONE;
         if (FAILED(DwmSetWindowAttribute(window,DWMWA_SYSTEMBACKDROP_TYPE,&backdrop,sizeof(backdrop))))
-            status = GTY_DEPENDENCY_ERROR;
-        if (status == GTY_OK) {
+            status = CLEARTTY_DEPENDENCY_ERROR;
+        if (status == CLEARTTY_OK) {
             const MARGINS margins = {0,0,0,0};
-            if (FAILED(DwmExtendFrameIntoClientArea(window,&margins))) status = GTY_DEPENDENCY_ERROR;
+            if (FAILED(DwmExtendFrameIntoClientArea(window,&margins))) status = CLEARTTY_DEPENDENCY_ERROR;
         }
     }
-    if (status == GTY_OK) {
+    if (status == CLEARTTY_OK) {
         DWM_BLURBEHIND alpha = {0};
         alpha.dwFlags = DWM_BB_ENABLE;
-        alpha.fEnable = after == GTY_WIN32_BACKDROP_TRANSPARENT;
+        alpha.fEnable = after == WIN32_BACKDROP_TRANSPARENT;
         if (region != NULL) { alpha.dwFlags |= DWM_BB_BLURREGION; alpha.hRgnBlur = region; }
-        if (FAILED(DwmEnableBlurBehindWindow(window,&alpha))) status = GTY_DEPENDENCY_ERROR;
+        if (FAILED(DwmEnableBlurBehindWindow(window,&alpha))) status = CLEARTTY_DEPENDENCY_ERROR;
     }
-    if (region != NULL && !DeleteObject(region) && status == GTY_OK) status = GTY_DEPENDENCY_ERROR;
-    if (status == GTY_OK && after == GTY_WIN32_BACKDROP_ACRYLIC) {
+    if (region != NULL && !DeleteObject(region) && status == CLEARTTY_OK) status = CLEARTTY_DEPENDENCY_ERROR;
+    if (status == CLEARTTY_OK && after == WIN32_BACKDROP_ACRYLIC) {
         const MARGINS margins = {-1,-1,-1,-1};
-        if (FAILED(DwmExtendFrameIntoClientArea(window,&margins))) return GTY_DEPENDENCY_ERROR;
+        if (FAILED(DwmExtendFrameIntoClientArea(window,&margins))) return CLEARTTY_DEPENDENCY_ERROR;
         DWORD backdrop = DWMSBT_TRANSIENTWINDOW;
         if (FAILED(DwmSetWindowAttribute(window,DWMWA_SYSTEMBACKDROP_TYPE,&backdrop,sizeof(backdrop))))
-            return GTY_DEPENDENCY_ERROR;
+            return CLEARTTY_DEPENDENCY_ERROR;
     }
     return status;
 }

@@ -1,45 +1,45 @@
 #include <cleartty/gpu_budget.h>
 #include <stdlib.h>
 
-gty_status gty_gpu_budget_init(gty_gpu_budget *budget, uint64_t limit) {
-    if (budget == NULL || limit == 0u) return GTY_INVALID_ARGUMENT;
-    if (budget->limit != 0u) return GTY_INVALID_STATE;
-    if (gty_gpu_counter_init(&budget->used, 0u) != SALTS_OK) abort();
+cleartty_status cleartty_gpu_budget_init(cleartty_gpu_budget *budget, uint64_t limit) {
+    if (budget == NULL || limit == 0u) return CLEARTTY_INVALID_ARGUMENT;
+    if (budget->limit != 0u) return CLEARTTY_INVALID_STATE;
+    if (cleartty_gpu_counter_init(&budget->used, 0u) != SALTS_OK) abort();
     budget->limit = limit;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
-gty_status gty_gpu_budget_usage(const gty_gpu_budget *budget, uint64_t *bytes) {
-    if (budget == NULL || bytes == NULL) return GTY_INVALID_ARGUMENT;
-    if (budget->limit == 0u) return GTY_INVALID_STATE;
-    if (gty_gpu_counter_load(&budget->used, memory_order_relaxed, bytes) != SALTS_OK) abort();
-    return GTY_OK;
+cleartty_status cleartty_gpu_budget_usage(const cleartty_gpu_budget *budget, uint64_t *bytes) {
+    if (budget == NULL || bytes == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (budget->limit == 0u) return CLEARTTY_INVALID_STATE;
+    if (cleartty_gpu_counter_load(&budget->used, memory_order_relaxed, bytes) != SALTS_OK) abort();
+    return CLEARTTY_OK;
 }
-static gty_status gpu_budget_change(gty_gpu_budget *budget, uint64_t bytes, bool acquire) {
+static cleartty_status gpu_budget_change(cleartty_gpu_budget *budget, uint64_t bytes, bool acquire) {
     uint64_t current;
-    gty_status status = gty_gpu_budget_usage(budget, &current);
-    if (status != GTY_OK) return status;
+    cleartty_status status = cleartty_gpu_budget_usage(budget, &current);
+    if (status != CLEARTTY_OK) return status;
     for (;;) {
         bool exchanged;
         if (acquire ? bytes > budget->limit-current : bytes > current)
-            return acquire ? GTY_CAPACITY_EXCEEDED : GTY_INVALID_STATE;
-        if (gty_gpu_counter_compare_exchange(&budget->used, &current,
+            return acquire ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_INVALID_STATE;
+        if (cleartty_gpu_counter_compare_exchange(&budget->used, &current,
             acquire ? current+bytes : current-bytes,
             memory_order_relaxed, memory_order_relaxed, &exchanged) != SALTS_OK) abort();
-        if (exchanged) return GTY_OK;
+        if (exchanged) return CLEARTTY_OK;
     }
 }
-gty_status gty_gpu_budget_acquire(gty_gpu_budget *budget, uint64_t bytes) {
-    if (bytes == 0u) return GTY_INVALID_ARGUMENT;
+cleartty_status cleartty_gpu_budget_acquire(cleartty_gpu_budget *budget, uint64_t bytes) {
+    if (bytes == 0u) return CLEARTTY_INVALID_ARGUMENT;
     return gpu_budget_change(budget, bytes, true);
 }
-gty_status gty_gpu_budget_release(gty_gpu_budget *budget, uint64_t bytes) {
+cleartty_status cleartty_gpu_budget_release(cleartty_gpu_budget *budget, uint64_t bytes) {
     return gpu_budget_change(budget, bytes, false);
 }
-gty_status gty_gpu_budget_destroy(gty_gpu_budget *budget) {
+cleartty_status cleartty_gpu_budget_destroy(cleartty_gpu_budget *budget) {
     uint64_t used;
-    gty_status status = gty_gpu_budget_usage(budget, &used);
-    if (status != GTY_OK) return status;
-    if (used != 0u) return GTY_INVALID_STATE;
+    cleartty_status status = cleartty_gpu_budget_usage(budget, &used);
+    if (status != CLEARTTY_OK) return status;
+    if (used != 0u) return CLEARTTY_INVALID_STATE;
     budget->limit = 0u;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }

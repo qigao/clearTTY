@@ -13,22 +13,22 @@
 #include <string.h>
 
 /* Read the production range manifest without adding a public enumeration API. */
-typedef struct gty_nf_range { uint32_t lo, hi; uint16_t constraint; } gty_nf_range;
+typedef struct nf_range { uint32_t lo, hi; uint16_t constraint; } nf_range;
 #include "../src/font/nf_generated.inc"
 
 enum { SHEET_COLUMNS = 12, CONTEXT_COLUMNS = 4, MARGIN = 4 };
 
-static gty_status golden_blit(gty_font_atlas atlas, const gty_cell_text *cell,
-    gty_font_metrics metrics, uint8_t *pixels, UINT width, UINT height,
+static cleartty_status golden_blit(cleartty_font_atlas atlas, const cleartty_cell_text *cell,
+    cleartty_font_metrics metrics, uint8_t *pixels, UINT width, UINT height,
     UINT origin_x, UINT origin_y, UINT clip_width, UINT clip_height) {
     uint32_t x, y;
-    uint32_t draw_width = (cell->flags & GTY_CELL_SCALED) != 0u ? cell->padding[0] : cell->glyph_w;
-    uint32_t draw_height = (cell->flags & GTY_CELL_SCALED) != 0u ? cell->padding[1] : cell->glyph_h;
+    uint32_t draw_width = (cell->flags & CLEARTTY_CELL_SCALED) != 0u ? cell->padding[0] : cell->glyph_w;
+    uint32_t draw_height = (cell->flags & CLEARTTY_CELL_SCALED) != 0u ? cell->padding[1] : cell->glyph_h;
     if (cell->atlas != 0u || draw_width == 0u || draw_height == 0u ||
         (uint64_t)cell->glyph_x + cell->glyph_w > atlas.width ||
         (uint64_t)cell->glyph_y + cell->glyph_h > atlas.height ||
         origin_x > width || clip_width > width - origin_x ||
-        origin_y > height || clip_height > height - origin_y) return GTY_INVALID_DATA;
+        origin_y > height || clip_height > height - origin_y) return CLEARTTY_INVALID_DATA;
     for (y = 0u; y < draw_height; ++y) {
         int64_t target_y = (int64_t)cell->bearing_y + y;
         uint32_t source_y = cell->glyph_y + (uint32_t)((uint64_t)y * cell->glyph_h / draw_height);
@@ -44,21 +44,21 @@ static gty_status golden_blit(gty_font_atlas atlas, const gty_cell_text *cell,
             if (coverage > pixels[target]) pixels[target] = coverage;
         }
     }
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-static gty_status golden_sheet(gty_font *font, FT_Face reference, gty_terminal *terminal,
-    gty_render_state *state, gty_terminal *caption, gty_render_state *caption_state,
+static cleartty_status golden_sheet(cleartty_font *font, FT_Face reference, cleartty_terminal *terminal,
+    cleartty_render_state *state, cleartty_terminal *caption, cleartty_render_state *caption_state,
     uint8_t *pixels, UINT width, UINT height, size_t *out_covered) {
     size_t sample;
-    gty_font_metrics metrics = test_font_metrics(font);
-    gty_font_atlas atlas = test_font_atlas(font);
+    cleartty_font_metrics metrics = test_font_metrics(font);
+    cleartty_font_atlas atlas = test_font_atlas(font);
     UINT context_width = CONTEXT_COLUMNS * metrics.cell_width + 2u * MARGIN;
     UINT tile_width = 3u * context_width;
     UINT tile_height = 2u * metrics.cell_height + 3u * MARGIN;
     *out_covered = 0u;
     for (sample = 0u; sample < sizeof(ranges) / sizeof(ranges[0]); ++sample) {
-        gty_cell_text cells[16];
+        cleartty_cell_text cells[16];
         uint32_t cp = ranges[sample].lo;
         uint32_t span, row;
         UINT left = (UINT)(sample % SHEET_COLUMNS) * tile_width;
@@ -66,48 +66,48 @@ static gty_status golden_sheet(gty_font *font, FT_Face reference, gty_terminal *
         size_t copied, count, i;
         char label[24];
         int length;
-        gty_status status;
-        if (gty_nf_lookup(cp) == NULL ||
+        cleartty_status status;
+        if (cleartty_nf_lookup(cp) == NULL ||
             ranges[sample].constraint >= sizeof(constraints) / sizeof(constraints[0]))
-            return GTY_INVALID_DATA;
+            return CLEARTTY_INVALID_DATA;
         if (FT_Get_Char_Index(reference, cp) == 0u) {
-            if (test_font_has_codepoint(font, cp)) return GTY_INVALID_DATA;
-            gty_screen_reset(&terminal->screen);
-            status = gty_screen_put(&terminal->screen, cp);
-            if (status != GTY_OK) return status;
-            status = gty_render_state_sync(state, &terminal->screen, &copied);
-            if (status != GTY_OK) return status;
-            if (gty_font_build_row(font, state, 0u, cells, 16u, &count) != GTY_OK || count != 0u)
-                return GTY_INVALID_STATE;
+            if (test_font_has_codepoint(font, cp)) return CLEARTTY_INVALID_DATA;
+            cleartty_screen_reset(&terminal->screen);
+            status = cleartty_screen_put(&terminal->screen, cp);
+            if (status != CLEARTTY_OK) return status;
+            status = cleartty_render_state_sync(state, &terminal->screen, &copied);
+            if (status != CLEARTTY_OK) return status;
+            if (cleartty_font_build_row(font, state, 0u, cells, 16u, &count) != CLEARTTY_OK || count != 0u)
+                return CLEARTTY_INVALID_STATE;
             ++*out_covered; /* This range is verified as no ink without substitution. */
             continue;
         }
-        if (!test_font_has_codepoint(font, cp)) return GTY_INVALID_DATA;
-        gty_screen_reset(&caption->screen);
+        if (!test_font_has_codepoint(font, cp)) return CLEARTTY_INVALID_DATA;
+        cleartty_screen_reset(&caption->screen);
         length = fmt(label, sizeof(label), "U+{:X}", cp);
-        if (length <= 2 || (size_t)length >= sizeof(label)) return GTY_INVALID_DATA;
-        status = gty_terminal_feed(caption, (const uint8_t *)label, (size_t)length);
-        if (status != GTY_OK) return status;
-        status = gty_render_state_sync(caption_state, &caption->screen, &copied);
-        if (status != GTY_OK) return status;
-        status = gty_font_build_row(font, caption_state, 0u, cells, 16u, &count);
-        if (status != GTY_OK) return status;
+        if (length <= 2 || (size_t)length >= sizeof(label)) return CLEARTTY_INVALID_DATA;
+        status = cleartty_terminal_feed(caption, (const uint8_t *)label, (size_t)length);
+        if (status != CLEARTTY_OK) return status;
+        status = cleartty_render_state_sync(caption_state, &caption->screen, &copied);
+        if (status != CLEARTTY_OK) return status;
+        status = cleartty_font_build_row(font, caption_state, 0u, cells, 16u, &count);
+        if (status != CLEARTTY_OK) return status;
         for (i = 0u; i < count; ++i) {
             status = golden_blit(atlas, &cells[i], metrics, pixels, width, height,
                 left + MARGIN, top + MARGIN, tile_width - 2u * MARGIN, metrics.cell_height);
-            if (status != GTY_OK) return status;
+            if (status != CLEARTTY_OK) return status;
         }
-        gty_screen_reset(&terminal->screen);
-        gty_screen_put(&terminal->screen, cp);
-        span = gty_screen_cell(&terminal->screen, 0u, 0u)->width;
-        if (span != 1u && span != 2u) return GTY_INVALID_DATA;
-        gty_screen_put(&terminal->screen, 'A');
-        gty_screen_set_cursor(&terminal->screen, 1u, 0u);
-        gty_screen_put(&terminal->screen, cp);
-        gty_screen_set_cursor(&terminal->screen, 2u, CONTEXT_COLUMNS - span);
-        gty_screen_put(&terminal->screen, cp);
-        status = gty_render_state_sync(state, &terminal->screen, &copied);
-        if (status != GTY_OK) return status;
+        cleartty_screen_reset(&terminal->screen);
+        cleartty_screen_put(&terminal->screen, cp);
+        span = cleartty_screen_cell(&terminal->screen, 0u, 0u)->width;
+        if (span != 1u && span != 2u) return CLEARTTY_INVALID_DATA;
+        cleartty_screen_put(&terminal->screen, 'A');
+        cleartty_screen_set_cursor(&terminal->screen, 1u, 0u);
+        cleartty_screen_put(&terminal->screen, cp);
+        cleartty_screen_set_cursor(&terminal->screen, 2u, CONTEXT_COLUMNS - span);
+        cleartty_screen_put(&terminal->screen, cp);
+        status = cleartty_render_state_sync(state, &terminal->screen, &copied);
+        if (status != CLEARTTY_OK) return status;
         for (row = 0u; row < 3u; ++row) {
             UINT x;
             UINT origin_x = left + row * context_width + MARGIN;
@@ -119,26 +119,26 @@ static gty_status golden_sheet(gty_font *font, FT_Face reference, gty_terminal *
                 pixels[(size_t)(origin_y - 1u) * width + marker_x] = 64u;
                 pixels[(size_t)(origin_y + metrics.cell_height) * width + marker_x] = 64u;
             }
-            status = gty_font_build_row(font, state, row, cells, 16u, &count);
-            if (status != GTY_OK) return status;
-            if (count != (row == 0u ? 2u : 1u)) return GTY_INVALID_DATA;
+            status = cleartty_font_build_row(font, state, row, cells, 16u, &count);
+            if (status != CLEARTTY_OK) return status;
+            if (count != (row == 0u ? 2u : 1u)) return CLEARTTY_INVALID_DATA;
             for (i = 0u; i < count; ++i) {
                 status = golden_blit(atlas, &cells[i], metrics, pixels, width, height,
                     origin_x, origin_y, CONTEXT_COLUMNS * metrics.cell_width, metrics.cell_height);
-                if (status != GTY_OK) return status;
+                if (status != CLEARTTY_OK) return status;
             }
         }
         ++*out_covered;
     }
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
 suite("Nerd Font golden PNGs") {
     static IWICImagingFactory *factory;
     static HRESULT com_status;
-    static gty_font *font;
-    static gty_terminal terminal, caption;
-    static gty_render_state state, caption_state;
+    static cleartty_font *font;
+    static cleartty_terminal terminal, caption;
+    static cleartty_render_state state, caption_state;
     static fs_buf_t source, symbols;
     static uint8_t *actual, *expected;
     static FT_Library reference_library;
@@ -156,9 +156,9 @@ suite("Nerd Font golden PNGs") {
         if (reference_library != NULL) (void)FT_Done_FreeType(reference_library); reference_library = NULL;
         free(actual); actual = NULL;
         free(expected); expected = NULL;
-        gty_render_state_destroy(&state); gty_render_state_destroy(&caption_state);
-        gty_terminal_destroy(&terminal); gty_terminal_destroy(&caption);
-        gty_font_destroy(font); font = NULL;
+        cleartty_render_state_destroy(&state); cleartty_render_state_destroy(&caption_state);
+        cleartty_terminal_destroy(&terminal); cleartty_terminal_destroy(&caption);
+        cleartty_font_destroy(font); font = NULL;
         fs_buf_free(&source); fs_buf_free(&symbols);
         if (factory != NULL) IWICImagingFactory_Release(factory);
         factory = NULL;
@@ -186,8 +186,8 @@ suite("Nerd Font golden PNGs") {
                     0xa0,0xbf,0x60,0xef,0x0f,0x83,0xc5,0xed,0x4d,0x7a,0x75,0xd4,0x58,0x38,0x54,0x8b,
                     0x1f,0x68,0x73,0x37,0x2d,0xfa,0xc8,0x8f,0x71,0x80,0x44,0x91,0x89,0x8d,0x13,0x8f
                 };
-                gty_font_options options = {size, 4096u, 4096u, 16u, false};
-                gty_font_metrics metrics;
+                cleartty_font_options options = {size, 4096u, 4096u, 16u, false};
+                cleartty_font_metrics metrics;
                 
                 UINT width, height;
                 size_t covered, length, differing = 0u, first = 0u, i;
@@ -197,11 +197,11 @@ suite("Nerd Font golden PNGs") {
                     CLEARTTY_NERD_FONT_PATH, &source), 0);
                 if (kind == 0u) {
                     uint8_t digest[32];
-                    check_equal(gty_test_sha256(source.base, source.len, digest), 0);
+                    check_equal(test_sha256(source.base, source.len, digest), 0);
                     check_equal(memcmp(digest, primary_digest, sizeof(digest)), 0);
                 }
                 check_equal(fs_read_file(CLEARTTY_SYMBOLS_FONT_PATH, &symbols), 0);
-                check_equal(gty_font_create(gty_heap_allocator(), vstr_from_buf(source.base, source.len), &options, &font), GTY_OK);
+                check_equal(cleartty_font_create(cleartty_heap_allocator(), vstr_from_buf(source.base, source.len), &options, &font), CLEARTTY_OK);
                 metrics = test_font_metrics(font);
                 width = SHEET_COLUMNS * 3u * (CONTEXT_COLUMNS * metrics.cell_width + 2u * MARGIN);
                 height = (UINT)((sizeof(ranges) / sizeof(ranges[0]) + SHEET_COLUMNS - 1u) /
@@ -211,15 +211,15 @@ suite("Nerd Font golden PNGs") {
                 actual = (uint8_t *)calloc(length, 1u);
                 expected = (uint8_t *)calloc(length, 1u);
                 check_not_null(actual); check_not_null(expected);
-                check_equal(gty_terminal_init(gty_heap_allocator(), &terminal, 3u, CONTEXT_COLUMNS), GTY_OK);
-                check_equal(gty_render_state_init(gty_heap_allocator(), &state, 3u, CONTEXT_COLUMNS), GTY_OK);
-                check_equal(gty_terminal_init(gty_heap_allocator(), &caption, 1u, 16u), GTY_OK);
-                check_equal(gty_render_state_init(gty_heap_allocator(), &caption_state, 1u, 16u), GTY_OK);
+                check_equal(cleartty_terminal_init(cleartty_heap_allocator(), &terminal, 3u, CONTEXT_COLUMNS), CLEARTTY_OK);
+                check_equal(cleartty_render_state_init(cleartty_heap_allocator(), &state, 3u, CONTEXT_COLUMNS), CLEARTTY_OK);
+                check_equal(cleartty_terminal_init(cleartty_heap_allocator(), &caption, 1u, 16u), CLEARTTY_OK);
+                check_equal(cleartty_render_state_init(cleartty_heap_allocator(), &caption_state, 1u, 16u), CLEARTTY_OK);
                 check_equal(FT_Init_FreeType(&reference_library), 0);
                 check_equal(FT_New_Memory_Face(reference_library, (const FT_Byte *)source.base,
                     (FT_Long)source.len, 0, &reference_face), 0);
                 check_equal(golden_sheet(font, reference_face, &terminal, &state, &caption, &caption_state,
-                    actual, width, height, &covered), GTY_OK);
+                    actual, width, height, &covered), CLEARTTY_OK);
                 check_equal(covered, (size_t)413u);
                 path_length = fmt(actual_path, sizeof(actual_path), CLEARTTY_GOLDEN_OUTPUT "/primary-{}-{}.png",
                     kind == 0u ? "symbols" : "patched", size);

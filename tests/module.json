@@ -481,7 +481,7 @@
       "testOnly": true,
       "when": {"config": "gcanvas", "os": ["windows", "linux"]},
       "sources": {
-        "files": ["gcanvas_tabs_test.cpp", "../src/apprt/font_config.c", "../src/apprt/gcanvas/settings_menu_win32.cpp", "../src/apprt/gcanvas/settings_config.cpp", "../src/apprt/gcanvas/settings_page.cpp", "../src/apprt/gcanvas/shortcut_text.cpp", "../src/apprt/gcanvas/shortcuts.c", "../src/apprt/gcanvas/startup.c", "../src/apprt/gcanvas/tab_name.cpp", "../src/apprt/gcanvas/tabs.cpp", "../src/apprt/gcanvas/terminal.c"]
+        "files": ["gcanvas_tabs_test.cpp", "../src/apprt/font_config.c", "../src/apprt/gcanvas/pointer.cpp", "../src/apprt/gcanvas/settings_menu_win32.cpp", "../src/apprt/gcanvas/settings_config.cpp", "../src/apprt/gcanvas/settings_page.cpp", "../src/apprt/gcanvas/shortcut_text.cpp", "../src/apprt/gcanvas/shortcuts.c", "../src/apprt/gcanvas/startup.c", "../src/apprt/gcanvas/tab_name.cpp", "../src/apprt/gcanvas/tabs.cpp", "../src/apprt/gcanvas/terminal.c"]
       },
       "private": {
         "includeDirs": ["$root/src/apprt/gcanvas"],

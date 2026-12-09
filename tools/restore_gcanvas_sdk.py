@@ -9,13 +9,13 @@ import subprocess
 import tarfile
 import tempfile
 
-VERSION = "0.0.9"
-REVISION = "212b70b71fce"
+VERSION = "0.0.12"
+REVISION = "c145dbf16db2"
 DIGESTS = {
-    "windows-llvm-mingw-x64": "904bb75aeedf74caf6e098dec15b4cbed46493e638e7710473b8aff97259baf7",
-    "linux-clang-x64": "22f6b9ca1d4713cfcbcb2a548e5e0a3cf4113e812e889c5040fd9202d8fc6892",
-    "linux-clang-arm64": "2e0951f9ce9b3266603f2ad45575085e7a3e9464df2fb60e31f20fa85362a1ac",
-    "macos-clang-arm64": "f0c22c3cefa44f8e888fb4db661247203b993cd1c93e06904139e5e18195bee6",
+    "windows-llvm-mingw-x64": "22a602f3ef053d231f00e6b6dc6004ab2429f0b34e8ede03e6a626f978b6da6c",
+    "linux-clang-x64": "110fe3a30cccb4bf6ca3e3dae203cfcc82997adf71fe81d4361ff93dc2edbc5f",
+    "linux-clang-arm64": "0072b60040f2959bffcbac8729a3f19b0ac47befcec2122df68daf870fc5f3c4",
+    "macos-clang-arm64": "457d2066c01548b9fc400ce671a3da57a9726f1998814902505abc86ec560171",
 }
 
 

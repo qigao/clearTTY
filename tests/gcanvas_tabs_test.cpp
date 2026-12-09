@@ -1,4 +1,5 @@
 #include "tabs.hpp"
+#include "pointer.hpp"
 #include "settings_menu_win32.hpp"
 #include "settings_page.hpp"
 #include "shortcuts.h"
@@ -6,6 +7,7 @@
 #include "terminal_view.hpp"
 
 #include <cleartty/actions.h>
+#include <cleartty/input.h>
 #include <cleartty/render_state.h>
 #include <gcanvas/window.hpp>
 #include <tinytest.hpp>
@@ -13,6 +15,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <thread>
@@ -36,22 +39,27 @@ std::unique_ptr<canvas_shortcuts, decltype(&canvas_shortcuts_close)>
 
 canvas_key_result press(uint32_t key, uint32_t mods = 0, uint32_t layout_alias = 0) {
     canvas_key_result result{};
-    check_equal(canvas_shortcuts_key(shortcuts.get(), key, mods, layout_alias, &result), GTY_OK);
+    check_equal(canvas_shortcuts_key(shortcuts.get(), key, mods, layout_alias, &result), CLEARTTY_OK);
     return result;
+}
+
+bool shows_text(canvas_terminal* terminal, std::u32string_view expected) {
+    const cleartty_render_state* snapshot = nullptr;
+    if (canvas_terminal_snapshot(terminal, &snapshot)) return false;
+    for (uint32_t row = 0; row < snapshot->rows; ++row) {
+        const auto* line = snapshot->cells + row * snapshot->cols;
+        const auto* end = line + snapshot->cols;
+        if (std::search(line, end, expected.begin(), expected.end(), [](const cleartty_cell& cell, char32_t codepoint) {
+                return cell.codepoint == codepoint;
+            }) != end) return true;
+    }
+    return false;
 }
 
 bool wait_for_text(canvas_terminal* terminal, std::u32string_view expected) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
     do {
-        const gty_render_state* snapshot = nullptr;
-        if (canvas_terminal_snapshot(terminal, &snapshot)) return false;
-        for (uint32_t row = 0; row < snapshot->rows; ++row) {
-            const auto* line = snapshot->cells + row * snapshot->cols;
-            const auto* end = line + snapshot->cols;
-            if (std::search(line, end, expected.begin(), expected.end(), [](const gty_cell& cell, char32_t codepoint) {
-                    return cell.codepoint == codepoint;
-                }) != end) return true;
-        }
+        if (shows_text(terminal, expected)) return true;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     } while (std::chrono::steady_clock::now() < deadline);
     return false;
@@ -91,7 +99,97 @@ struct SettingsFixture {
     }
 };
 
+/* The graphical fixtures paint a whole-screen background as their stage. */
+uint32_t cell_background(canvas_terminal* terminal, uint32_t row, uint32_t col) {
+    const cleartty_render_state* snapshot = nullptr;
+    if (canvas_terminal_snapshot(terminal, &snapshot)) return 0u;
+    if (row >= snapshot->rows || col >= snapshot->cols) return 0u;
+    return snapshot->cells[static_cast<size_t>(row) * snapshot->cols + col].background;
 }
+
+bool wait_for_background(canvas_terminal* terminal, uint32_t background) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    do {
+        if (cell_background(terminal, 0u, 0u) == background) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+}
+
+#ifdef _WIN32
+/* Git for Windows installs bash here; CLEARTTY_TEST_BASH overrides the lookup so a
+ * machine without Git Bash reports nothing instead of failing. */
+std::string bash_executable() {
+    if (const char* configured = std::getenv("CLEARTTY_TEST_BASH")) return configured;
+    for (const char* candidate : {"C:/Program Files/Git/bin/bash.exe",
+             "C:/Program Files (x86)/Git/bin/bash.exe"})
+        if (std::filesystem::exists(candidate)) return candidate;
+    return {};
+}
+
+/* Writes one temporary shell script and returns its path, so a shell child can be
+ * launched with space-free, individually quoted arguments. */
+std::filesystem::path write_script(std::string_view body) {
+    static unsigned sequence = 0u;
+    const auto path = std::filesystem::temp_directory_path() /
+        ("cleartty-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+            "-" + std::to_string(++sequence) + ".sh");
+    std::ofstream file(path, std::ios::binary);
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    file.write(body.data(), static_cast<std::streamsize>(body.size()));
+    return path;
+}
+#endif
+
+#if defined(_WIN32) && defined(CLEARTTY_PTY_CHILD_PATH)
+/* Drives the exact-byte fixture: tracking may exist only after its first frame, so
+ * the admitted poll press is exactly the report it admits first. Then follow the
+ * ordered motion, release, middle, right and both wheel axes, its focus handshake
+ * and a clean exit. */
+void run_mouse_report_fixture(canvas_terminal* terminal) {
+    const auto report = [&](cleartty_mouse_kind kind, uint32_t button, uint32_t row, uint32_t col) {
+        bool sent = false;
+        check_null(canvas_terminal_mouse(terminal, static_cast<uint32_t>(kind), button,
+            row, col, 0u, &sent));
+        return sent;
+    };
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    bool tracked = false;
+    do {
+        tracked = report(CLEARTTY_MOUSE_PRESS, 0u, 0u, 0u);
+        if (!tracked) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    } while (!tracked && std::chrono::steady_clock::now() < deadline);
+    check_true(tracked);
+    check_true(report(CLEARTTY_MOUSE_MOVE, 0u, 0u, 1u));
+    check_true(report(CLEARTTY_MOUSE_RELEASE, 0u, 0u, 1u));
+    check_true(report(CLEARTTY_MOUSE_PRESS, 1u, 0u, 0u));
+    check_true(report(CLEARTTY_MOUSE_RELEASE, 1u, 0u, 0u));
+    check_true(report(CLEARTTY_MOUSE_PRESS, 2u, 0u, 0u));
+    check_true(report(CLEARTTY_MOUSE_RELEASE, 2u, 0u, 0u));
+    check_true(report(CLEARTTY_MOUSE_WHEEL, 0u, 0u, 0u));
+    check_true(report(CLEARTTY_MOUSE_WHEEL, 3u, 0u, 0u));
+    check_true(report(CLEARTTY_MOUSE_WHEEL, 1u, 0u, 0u));
+    check_true(report(CLEARTTY_MOUSE_WHEEL, 2u, 0u, 0u));
+    /* The child then drops tracking and clears the screen to green. */
+    check_true(wait_for_background(terminal, 0x00c800ffu));
+    check_null(canvas_terminal_input(terminal, "\x1b[O\x1b[I", 6));
+    check_true(wait_for_background(terminal, 0x00c8c8ffu));
+    check_null(canvas_terminal_input(terminal, "n", 1));
+    int exited = 0;
+    uint32_t code = 1;
+    const auto exit_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    do {
+        check_null(canvas_terminal_exit(terminal, &exited, &code));
+        if (exited) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    } while (std::chrono::steady_clock::now() < exit_deadline);
+    check_equal(exited, 1);
+    check_equal(code, uint32_t{0});
+}
+#endif
+
+}
+
 
 suite("gCanvas tabs and panes") {
     before_each() {
@@ -152,11 +250,11 @@ suite("gCanvas tabs and panes") {
 
     it("routes the rename shortcut and keeps custom titles on the same tab after reordering") {
         canvas_shortcuts* keys = nullptr;
-        check_equal(canvas_shortcuts_open("keybindings/gcanvas.ini", &keys), GTY_OK);
+        check_equal(canvas_shortcuts_open("keybindings/gcanvas.ini", &keys), CLEARTTY_OK);
         shortcuts.reset(keys);
-        check_equal(press(0x71, GTY_MOD_CONTROL | GTY_MOD_SHIFT).action, int{GTY_ACTION_RENAME_TAB});
-        check_true(press('B', GTY_MOD_CONTROL).handled);
-        check_equal(press(0xbc).action, int{GTY_ACTION_RENAME_TAB});
+        check_equal(press(0x71, CLEARTTY_MOD_CONTROL | CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_RENAME_TAB});
+        check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
+        check_equal(press(0xbc).action, int{CLEARTTY_ACTION_RENAME_TAB});
 
         const size_t index = tabs->selected();
         const auto* session = tabs->at(index);
@@ -285,50 +383,50 @@ suite("gCanvas tabs and panes") {
 
     it("uses the tmux prefix for splits and can still send Ctrl+B to the shell") {
         canvas_shortcuts* keys = nullptr;
-        check_equal(canvas_shortcuts_open(nullptr, &keys), GTY_OK);
+        check_equal(canvas_shortcuts_open(nullptr, &keys), CLEARTTY_OK);
         shortcuts.reset(keys);
-        check_false(press('5', GTY_MOD_SHIFT).handled);
-        check_true(press('B', GTY_MOD_CONTROL).handled);
-        check_true(press(0x10, GTY_MOD_SHIFT).handled);
-        check_equal(press('5', GTY_MOD_SHIFT).action, int{GTY_ACTION_SPLIT_VERTICAL});
-        check_true(press('B', GTY_MOD_CONTROL).handled);
-        check_equal(press(0xde, GTY_MOD_SHIFT).action, int{GTY_ACTION_SPLIT_HORIZONTAL});
-        check_true(press('B', GTY_MOD_CONTROL).handled);
-        check_equal(press('2', GTY_MOD_SHIFT, 0xde).action, int{GTY_ACTION_SPLIT_HORIZONTAL});
-        check_true(press('B', GTY_MOD_CONTROL).handled);
-        check_equal(press(0x25).action, int{GTY_ACTION_FOCUS_PANE_LEFT});
-        check_true(press('B', GTY_MOD_CONTROL).handled);
-        check_equal(press('B', GTY_MOD_CONTROL).literal, '\x02');
-        check_true(press('B', GTY_MOD_CONTROL).handled);
+        check_false(press('5', CLEARTTY_MOD_SHIFT).handled);
+        check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
+        check_true(press(0x10, CLEARTTY_MOD_SHIFT).handled);
+        check_equal(press('5', CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_SPLIT_VERTICAL});
+        check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
+        check_equal(press(0xde, CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_SPLIT_HORIZONTAL});
+        check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
+        check_equal(press('2', CLEARTTY_MOD_SHIFT, 0xde).action, int{CLEARTTY_ACTION_SPLIT_HORIZONTAL});
+        check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
+        check_equal(press(0x25).action, int{CLEARTTY_ACTION_FOCUS_PANE_LEFT});
+        check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
+        check_equal(press('B', CLEARTTY_MOD_CONTROL).literal, '\x02');
+        check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
         check_true(press(0x1b).handled);
         check_false(press('X').handled);
-        check_true(press('B', GTY_MOD_CONTROL).handled);
+        check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
         canvas_shortcuts_cancel(shortcuts.get());
         check_false(press('X').handled);
-        check_equal(press('W', GTY_MOD_CONTROL | GTY_MOD_SHIFT).action, int{GTY_ACTION_CLOSE_TAB});
+        check_equal(press('W', CLEARTTY_MOD_CONTROL | CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_CLOSE_TAB});
     }
 
     it("loads the selected Salts INI prefix and aliases in place of the defaults") {
         canvas_shortcuts* keys = nullptr;
-        check_equal(canvas_shortcuts_open("tests/data/gcanvas-shortcuts.ini", &keys), GTY_OK);
+        check_equal(canvas_shortcuts_open("tests/data/gcanvas-shortcuts.ini", &keys), CLEARTTY_OK);
         shortcuts.reset(keys);
-        check_false(press('B', GTY_MOD_CONTROL).handled);
-        check_false(press('W', GTY_MOD_CONTROL | GTY_MOD_SHIFT).handled);
-        check_true(press('A', GTY_MOD_CONTROL).handled);
-        check_equal(press('V').action, int{GTY_ACTION_SPLIT_VERTICAL});
-        check_equal(press(0x75).action, int{GTY_ACTION_SPLIT_VERTICAL});
-        check_true(press('A', GTY_MOD_CONTROL).handled);
-        check_equal(press('H').action, int{GTY_ACTION_SPLIT_HORIZONTAL});
-        check_equal(press('2', GTY_MOD_SHIFT, '5').action, int{GTY_ACTION_SPLIT_HORIZONTAL});
-        check_true(press('A', GTY_MOD_CONTROL).handled);
-        check_equal(press('A', GTY_MOD_CONTROL).literal, '\x01');
+        check_false(press('B', CLEARTTY_MOD_CONTROL).handled);
+        check_false(press('W', CLEARTTY_MOD_CONTROL | CLEARTTY_MOD_SHIFT).handled);
+        check_true(press('A', CLEARTTY_MOD_CONTROL).handled);
+        check_equal(press('V').action, int{CLEARTTY_ACTION_SPLIT_VERTICAL});
+        check_equal(press(0x75).action, int{CLEARTTY_ACTION_SPLIT_VERTICAL});
+        check_true(press('A', CLEARTTY_MOD_CONTROL).handled);
+        check_equal(press('H').action, int{CLEARTTY_ACTION_SPLIT_HORIZONTAL});
+        check_equal(press('2', CLEARTTY_MOD_SHIFT, '5').action, int{CLEARTTY_ACTION_SPLIT_HORIZONTAL});
+        check_true(press('A', CLEARTTY_MOD_CONTROL).handled);
+        check_equal(press('A', CLEARTTY_MOD_CONTROL).literal, '\x01');
         check_true(press(0x76).handled);
     }
 
     it("consumes both split characters after creating the pane when gCanvas sends no scope ID") {
         using namespace gcanvas;
         canvas_shortcuts* keys = nullptr;
-        check_equal(canvas_shortcuts_open(nullptr, &keys), GTY_OK);
+        check_equal(canvas_shortcuts_open(nullptr, &keys), CLEARTTY_OK);
         shortcuts.reset(keys);
         cleartty::ShortcutText text;
         const auto raw_mod = static_cast<keyboard_mod>(KEY_MOD_SHIFT);
@@ -337,10 +435,10 @@ suite("gCanvas tabs and panes") {
             const char* character = vertical ? "%" : "\"";
             key_event event{vertical ? KEY_5 : KEY_APOSTROPHE, 0, ACTION_PRESS, raw_mod,
                 vertical ? "5" : "'", character};
-            check_true(press('B', GTY_MOD_CONTROL).handled);
-            const auto result = press(vertical ? '5' : 0xde, GTY_MOD_SHIFT);
+            check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
+            const auto result = press(vertical ? '5' : 0xde, CLEARTTY_MOD_SHIFT);
             check_true(result.handled);
-            check_equal(result.action, int{vertical ? GTY_ACTION_SPLIT_VERTICAL : GTY_ACTION_SPLIT_HORIZONTAL});
+            check_equal(result.action, int{vertical ? CLEARTTY_ACTION_SPLIT_VERTICAL : CLEARTTY_ACTION_SPLIT_HORIZONTAL});
             text.key(event, result.handled);
             check_null(tabs->split(vertical, 21, 9, 8, 16));
             check_not_equal(tabs->focused(tabs->selected()), slot);
@@ -403,28 +501,38 @@ suite("gCanvas tabs and panes") {
 
     it("selects legacy presets and passes through actions that the desktop does not implement") {
         canvas_shortcuts* keys = nullptr;
-        check_equal(canvas_shortcuts_open("keybindings/tmux.keys", &keys), GTY_OK);
+        check_equal(canvas_shortcuts_open("keybindings/tmux.keys", &keys), CLEARTTY_OK);
         shortcuts.reset(keys);
-        check_equal(press('V', GTY_MOD_CONTROL | GTY_MOD_SHIFT).action, int{GTY_ACTION_PASTE});
-        check_false(press('F', GTY_MOD_CONTROL | GTY_MOD_SHIFT).handled);
-        check_true(press('B', GTY_MOD_CONTROL).handled);
-        check_equal(press('5', GTY_MOD_SHIFT).action, int{GTY_ACTION_SPLIT_VERTICAL});
-        check_true(press('B', GTY_MOD_CONTROL).handled);
+        check_equal(press('V', CLEARTTY_MOD_CONTROL | CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_PASTE});
+        check_false(press('F', CLEARTTY_MOD_CONTROL | CLEARTTY_MOD_SHIFT).handled);
+        check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
+        check_equal(press('5', CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_SPLIT_VERTICAL});
+        check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
         const auto unsupported = press('D');
         check_true(unsupported.handled);
-        check_equal(unsupported.action, int{GTY_ACTION_NONE});
+        check_equal(unsupported.action, int{CLEARTTY_ACTION_NONE});
     }
 
     it("routes configured clipboard chords and preserves plain Ctrl+C and Ctrl+V") {
         canvas_shortcuts* keys = nullptr;
-        check_equal(canvas_shortcuts_open("keybindings/gcanvas.ini", &keys), GTY_OK);
+        check_equal(canvas_shortcuts_open("keybindings/gcanvas.ini", &keys), CLEARTTY_OK);
         shortcuts.reset(keys);
-        check_equal(press('C', GTY_MOD_CONTROL | GTY_MOD_SHIFT).action, int{GTY_ACTION_COPY});
-        check_equal(press('V', GTY_MOD_CONTROL | GTY_MOD_SHIFT).action, int{GTY_ACTION_PASTE});
-        check_equal(press('C', GTY_MOD_SUPER).action, int{GTY_ACTION_COPY});
-        check_equal(press('V', GTY_MOD_SUPER).action, int{GTY_ACTION_PASTE});
-        check_false(press('C', GTY_MOD_CONTROL).handled);
-        check_false(press('V', GTY_MOD_CONTROL).handled);
+        check_equal(press('C', CLEARTTY_MOD_CONTROL | CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_COPY});
+        check_equal(press('V', CLEARTTY_MOD_CONTROL | CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_PASTE});
+        check_equal(press('C', CLEARTTY_MOD_SUPER).action, int{CLEARTTY_ACTION_COPY});
+        check_equal(press('V', CLEARTTY_MOD_SUPER).action, int{CLEARTTY_ACTION_PASTE});
+        check_false(press('C', CLEARTTY_MOD_CONTROL).handled);
+        check_false(press('V', CLEARTTY_MOD_CONTROL).handled);
+    }
+
+    it("binds the scrollback chords in the shipped table") {
+        canvas_shortcuts* keys = nullptr;
+        check_equal(canvas_shortcuts_open("keybindings/gcanvas.ini", &keys), CLEARTTY_OK);
+        shortcuts.reset(keys);
+        check_equal(press(0x26, CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_SCROLL_LINE_UP});
+        check_equal(press(0x28, CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_SCROLL_LINE_DOWN});
+        /* An unmodified arrow stays terminal input. */
+        check_false(press(0x26).handled);
     }
 
     it("nests per-tab splits, preserves sessions across focus and applies the pane limit") {
@@ -521,9 +629,9 @@ suite("gCanvas tabs and panes") {
         check_null(canvas_terminal_copy_selection(terminal, text, sizeof(text), &length));
         check_equal(length, size_t{8});
         check_equal(text, "RAVO\r\nDE");
-        const gty_render_state* snapshot = nullptr;
+        const cleartty_render_state* snapshot = nullptr;
         check_null(canvas_terminal_snapshot(terminal, &snapshot));
-        const auto colors = gty_terminal_colors_defaults();
+        const auto colors = cleartty_terminal_colors_defaults();
         check_equal(snapshot->cells[1].background, colors.selection_background);
         check_equal(snapshot->cells[0].background, colors.background);
     }
@@ -574,7 +682,7 @@ suite("gCanvas tabs and panes") {
         auto* second = themed.at(1);
         check_null(themed.split(true, 20, 4, 8, 16));
         for (auto* terminal : {initial, second, themed.at(1)}) {
-            const gty_render_state* snapshot = nullptr;
+            const cleartty_render_state* snapshot = nullptr;
             check_null(canvas_terminal_snapshot(terminal, &snapshot));
             check_equal(snapshot->background_color, 0x102030ffu);
             check_equal(snapshot->cells[0].background, 0x102030ffu);
@@ -726,12 +834,12 @@ suite("gCanvas tabs and panes") {
                 startup(raw, canvas_startup_close);
             canvas_atlas_set atlas{};
             check_null(canvas_font_atlases(loaded.configured_font, &atlas));
-            std::array<gty_cell, 2> cells{};
+            std::array<cleartty_cell, 2> cells{};
             cells[0].codepoint = 0x4e2d;
             cells[0].width = 2;
             cells[0].foreground = 0xffffffffu;
-            cells[1].flags = GTY_CELL_CONTINUATION;
-            gty_render_state snapshot{};
+            cells[1].flags = CLEARTTY_CELL_CONTINUATION;
+            cleartty_render_state snapshot{};
             snapshot.rows = 1;
             snapshot.cols = 2;
             snapshot.cells = cells.data();
@@ -792,9 +900,9 @@ suite("gCanvas tabs and panes") {
         auto& context = window->create_context();
         context.set_clear_color({0, 0, 0});
         cleartty::TerminalView view(context, "tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, true, false);
-        std::array<gty_cell, 8> cells{};
+        std::array<cleartty_cell, 8> cells{};
         for (auto& cell : cells) cell.background = 0xc02030ffu;
-        gty_render_state first{};
+        cleartty_render_state first{};
         first.rows = 2;
         first.cols = 4;
         first.cells = cells.data();
@@ -831,18 +939,18 @@ suite("gCanvas tabs and panes") {
         const int width = context.get_width(), height = context.get_height();
         context.set_clear_color({0, 0, 0});
 
-        gty_font* raw = nullptr;
+        cleartty_font* raw = nullptr;
         check_null(canvas_font_open("tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, true, &raw));
-        const std::unique_ptr<gty_font, decltype(&canvas_font_close)> font(raw, canvas_font_close);
+        const std::unique_ptr<cleartty_font, decltype(&canvas_font_close)> font(raw, canvas_font_close);
         canvas_atlas_set atlas{};
         check_null(canvas_font_atlases(font.get(), &atlas));
 
-        gty_cell cell{};
+        cleartty_cell cell{};
         cell.codepoint = 'A';
         cell.width = 1;
         cell.foreground = 0xffffffffu;
         cell.background = 0x000000ffu;
-        gty_render_state snapshot{};
+        cleartty_render_state snapshot{};
         snapshot.rows = snapshot.cols = 1;
         snapshot.cells = &cell;
         canvas_glyph glyph{};
@@ -897,3 +1005,146 @@ suite("gCanvas tabs and panes") {
         check_less_equal(worst_error, 3);
     }
 }
+suite("gCanvas pointer routing") {
+    it("maps a window point to a clamped pane cell") {
+        const cleartty::TerminalViewport viewport{24, 30, 160, 64};
+        check_true(cleartty::mouse_cell(24, 30, viewport, 8, 16, 20, 4) == (cleartty::MouseCell{0, 0}));
+        check_true(cleartty::mouse_cell(24 + 8 * 3 + 7, 30 + 16 * 2 + 15, viewport, 8, 16, 20, 4) ==
+            (cleartty::MouseCell{2, 3}));
+        /* Padding, separators and captured drags clamp to an edge cell. */
+        check_true(cleartty::mouse_cell(-40, -40, viewport, 8, 16, 20, 4) == (cleartty::MouseCell{0, 0}));
+        check_true(cleartty::mouse_cell(1000, 1000, viewport, 8, 16, 20, 4) == (cleartty::MouseCell{3, 19}));
+        check_true(cleartty::mouse_cell(24, 30, viewport, 0, 0, 20, 4) == (cleartty::MouseCell{0, 0}));
+        check_true(cleartty::mouse_cell(24, 30, viewport, 8, 16, 0, 0) == (cleartty::MouseCell{0, 0}));
+    }
+
+    it("translates only the xterm button and modifier bits") {
+        check_equal(cleartty::mouse_button(gcanvas::MOUSE_BUTTON_LEFT), uint32_t{0});
+        check_equal(cleartty::mouse_button(gcanvas::MOUSE_BUTTON_MIDDL), uint32_t{1});
+        check_equal(cleartty::mouse_button(gcanvas::MOUSE_BUTTON_RIGHT), uint32_t{2});
+        check_equal(cleartty::mouse_button(gcanvas::MOUSE_BUTTON_4), uint32_t{3});
+        check_equal(cleartty::mouse_button(gcanvas::MOUSE_BUTTON_UNDEFINED), uint32_t{3});
+        check_equal(cleartty::mouse_mods(gcanvas::MOUSE_MOD_SHIFT | gcanvas::MOUSE_MOD_ALT |
+                gcanvas::MOUSE_MOD_CONTROL | gcanvas::MOUSE_MOD_SUPER | gcanvas::MOUSE_MOD_CAPS_LOCK),
+            uint32_t{CLEARTTY_MOD_SHIFT | CLEARTTY_MOD_ALT | CLEARTTY_MOD_CONTROL});
+        check_equal(cleartty::mouse_mods(gcanvas::MOUSE_MOD_SUPER), uint32_t{0});
+    }
+
+    it("accumulates fractional wheel deltas into whole notches") {
+        cleartty::WheelNotches wheel;
+        check_equal(wheel.take(0.4), 0);
+        check_equal(wheel.take(0.4), 0);
+        check_equal(wheel.take(0.4), 1);
+        /* One pending fraction survives in both directions. */
+        check_equal(wheel.take(-1.2), -1);
+        check_equal(wheel.take(-0.9), 0);
+        check_equal(wheel.take(-0.2), -1);
+        wheel.reset();
+        check_equal(wheel.take(-0.7), 0);
+    }
+
+    it("keeps a reported press inside its pane until the release") {
+        int marker = 0;
+        /* The gesture borrows the terminal only as an identity. */
+        auto* identity = reinterpret_cast<canvas_terminal*>(&marker);
+        cleartty::MouseGesture gesture;
+        const cleartty::TerminalViewport viewport{16, 20, 80, 48};
+        check_false(gesture.active());
+        check_false(gesture.track(16, 20, 8, 16));
+        gesture.press(identity, viewport, 10, 3, 0, cleartty::MouseCell{1, 2});
+        check_true(gesture.active());
+        check_true(gesture.terminal() == identity);
+        check_equal(gesture.button(), uint32_t{0});
+        check_true(gesture.cell() == (cleartty::MouseCell{1, 2}));
+        check_false(gesture.track(16 + 8 * 2 + 3, 20 + 16 * 1 + 5, 8, 16));
+        check_true(gesture.track(16 + 8 * 2 + 9, 20 + 16 * 1 + 5, 8, 16));
+        check_equal(gesture.cell().col, uint32_t{3});
+        check_true(gesture.track(1000, -10, 8, 16));
+        check_true(gesture.cell() == (cleartty::MouseCell{0, 9}));
+        gesture.cancel();
+        check_false(gesture.active());
+        check_false(gesture.track(16, 20, 8, 16));
+    }
+
+    it("maps only the two line-scroll actions to history rows") {
+        check_equal(cleartty::scroll_rows(CLEARTTY_ACTION_SCROLL_LINE_UP), int64_t{1});
+        check_equal(cleartty::scroll_rows(CLEARTTY_ACTION_SCROLL_LINE_DOWN), int64_t{-1});
+        check_equal(cleartty::scroll_rows(CLEARTTY_ACTION_COPY), int64_t{0});
+        check_equal(cleartty::scroll_rows(CLEARTTY_ACTION_NONE), int64_t{0});
+    }
+};
+suite("gCanvas terminal scrollback") {
+    before_each() {
+        settings = canvas_settings{};
+        settings.tab_limit = 8;
+        settings.pane_limit = 3;
+#ifdef _WIN32
+        settings.launch.command_line = "cmd.exe /d /q /c \"echo L1&echo L2&echo L3&echo L4"
+            "&echo L5&echo L6&echo L7&echo L8&set /p answer=\"";
+#else
+        settings.launch.command_line = "printf 'L1\\nL2\\nL3\\nL4\\nL5\\nL6\\nL7\\nL8\\n'; IFS= read -r answer";
+#endif
+        tabs.reset();
+        tabs = std::make_unique<cleartty::Tabs>(settings);
+    }
+
+    after_each() {
+        tabs.reset();
+    }
+
+    /* Eight lines in a four-row pane: the first half is retained history, so a
+     * scrolled viewport proves the view mapping reaches the rendered snapshot. */
+    it("scrolls retained lines into the viewport and back to the live bottom") {
+        check_null(tabs->open(20, 4, 8, 16));
+        auto* terminal = tabs->at(tabs->selected());
+        check_true(wait_for_text(terminal, U"L8"));
+        check_false(shows_text(terminal, U"L1"));
+        check_null(canvas_terminal_scroll_view(terminal, 64)); /* Clamped at the oldest row. */
+        check_true(shows_text(terminal, U"L1"));
+        check_false(shows_text(terminal, U"L8"));
+        check_null(canvas_terminal_scroll_view(terminal, -64)); /* Back to the live bottom. */
+        check_true(shows_text(terminal, U"L8"));
+        check_false(shows_text(terminal, U"L1"));
+    }
+};
+
+#if defined(_WIN32) && defined(CLEARTTY_PTY_CHILD_PATH)
+suite("gCanvas terminal mouse reports") {
+    before_each() {
+        settings = canvas_settings{};
+        settings.tab_limit = 8;
+        settings.pane_limit = 3;
+        settings.launch.command_line = "\"" CLEARTTY_PTY_CHILD_PATH "\" --mouse-reports";
+        tabs.reset();
+        tabs = std::make_unique<cleartty::Tabs>(settings);
+    }
+
+    after_each() {
+        tabs.reset();
+    }
+
+    /* The child admits exact bytes only, so a matching pass proves the ordering,
+     * coordinates, buttons and both wheel axes of every queued report. */
+    it("queues press, motion, release and wheel reports in the negotiated encoding") {
+        check_null(tabs->open(20, 8, 8, 16));
+        run_mouse_report_fixture(tabs->at(tabs->selected()));
+    }
+
+    /* A click inside a bash session must reach the program bash runs. bash only
+     * forwards the console input stream, so the same exact bytes must arrive. */
+    it("delivers the same reports to a program started by bash") {
+        const auto bash = bash_executable();
+        if (bash.empty()) return; /* Machine gate: no Git Bash to forward through. */
+        const auto script = write_script("\"$1\" --mouse-reports\nexit $?\n");
+        const std::string line = "\"" + bash + "\" \"" + script.generic_u8string() + "\" \"" +
+            CLEARTTY_PTY_CHILD_PATH "\"";
+        settings.launch.command_line = line.c_str();
+        check_null(tabs->open(20, 8, 8, 16));
+        run_mouse_report_fixture(tabs->at(tabs->selected()));
+        std::error_code ignored;
+        std::filesystem::remove(script, ignored);
+    }
+};
+#endif
+
+

@@ -6,32 +6,32 @@
 #include <string.h>
 #include <math.h>
 
-static gty_svg_font *owner;
+static svg_font *owner;
 suite("absolute SVG user-unit length mathematics") {
     static tstr text;
-    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = gty_heap_allocator(); owner->glyph_work = owner->work_left = UINT64_MAX; }
+    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = cleartty_heap_allocator(); owner->glyph_work = owner->work_left = UINT64_MAX; }
     after_each() { check_equal(owner->temp_bytes,(size_t)0u); free(owner); owner = NULL; tstr_free(text); text = NULL; }
     static const struct { const char *source; double value; unsigned unit; } css_geometry_values[] = {
-        {"0",0.,GTY_SVG_TILE_LENGTH},{"-0",0.,GTY_SVG_TILE_LENGTH},{"96px",96.,GTY_SVG_TILE_LENGTH},{"1in",96.,GTY_SVG_TILE_LENGTH},{"calc(2*64px)",128.,GTY_SVG_TILE_LENGTH},{"calc(0px)",0.,GTY_SVG_TILE_LENGTH},{"50%",.5,GTY_SVG_TILE_PERCENT},{"calc(50% + 8px)",0.,GTY_SVG_TILE_MATH},{"calc(50%*1deg/1deg)",0.,GTY_SVG_TILE_MATH},{"calc(2px*64px/1px)",128.,GTY_SVG_TILE_LENGTH}
+        {"0",0.,SVG_TILE_LENGTH},{"-0",0.,SVG_TILE_LENGTH},{"96px",96.,SVG_TILE_LENGTH},{"1in",96.,SVG_TILE_LENGTH},{"calc(2*64px)",128.,SVG_TILE_LENGTH},{"calc(0px)",0.,SVG_TILE_LENGTH},{"50%",.5,SVG_TILE_PERCENT},{"calc(50% + 8px)",0.,SVG_TILE_MATH},{"calc(50%*1deg/1deg)",0.,SVG_TILE_MATH},{"calc(2px*64px/1px)",128.,SVG_TILE_LENGTH}
     };
     for (unsigned i = 0u; i < sizeof(css_geometry_values)/sizeof(*css_geometry_values); ++i) {
     it("uses CSS length percentage grammar and folds known geometry expressions case=%u",i) {
-        owner->glyph_work = 0u; gty_svg_tile_length result; check_equal(gty_svg_math_used_css_length(owner,vstr_from_cstr(css_geometry_values[i].source),&result),GTY_OK); check_equal(result.unit,css_geometry_values[i].unit); check_equal(result.value,css_geometry_values[i].value); check_equal(owner->glyph_work,UINT64_C(0));
-        if (result.unit == GTY_SVG_TILE_MATH) { check_greater(result.math.count,0u); double used; check_equal(gty_svg_math_evaluate_parse(owner,result.math,128.,&used),GTY_OK); check_equal(used,i == 7u ? 72. : 64.); }
+        owner->glyph_work = 0u; svg_tile_length result; check_equal(svg_math_used_css_length(owner,vstr_from_cstr(css_geometry_values[i].source),&result),CLEARTTY_OK); check_equal(result.unit,css_geometry_values[i].unit); check_equal(result.value,css_geometry_values[i].value); check_equal(owner->glyph_work,UINT64_C(0));
+        if (result.unit == SVG_TILE_MATH) { check_greater(result.math.count,0u); double used; check_equal(svg_math_evaluate_parse(owner,result.math,128.,&used),CLEARTTY_OK); check_equal(used,i == 7u ? 72. : 64.); }
         else check_equal(result.math.count,0u);
     }
     }
     static const char *bad_css_geometry[] = {"64","64.","64.px","calc(64)","calc(0)","calc(64px/1px)","calc(1deg)","calc(25%*25%)","1em","auto","inherit","calc(1px/0)","calc(1px+1px)","64 px"};
     for (unsigned i = 0u; i < sizeof(bad_css_geometry)/sizeof(*bad_css_geometry); ++i) {
     it("rejects nonzero unitless CSS geometry and invalid typed syntax atomically case=%u",i) {
-        gty_svg_tile_length original,result; memset(&result,0x5a,sizeof(result)); memcpy(&original,&result,sizeof(result)); check_equal(gty_svg_math_used_css_length(owner,vstr_from_cstr(bad_css_geometry[i]),&result),GTY_INVALID_DATA); check_equal(&result,&original,sizeof(result)); check_equal(owner->math_count,0u);
+        svg_tile_length original,result; memset(&result,0x5a,sizeof(result)); memcpy(&original,&result,sizeof(result)); check_equal(svg_math_used_css_length(owner,vstr_from_cstr(bad_css_geometry[i]),&result),CLEARTTY_INVALID_DATA); check_equal(&result,&original,sizeof(result)); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned failure = 0u; failure < 5u; ++failure) {
     it("evaluates root declaration bytecode using only parse work with atomic output case=%u",failure) {
-        gty_svg_tile_length declaration; check_equal(gty_svg_math_used_css_length(owner,vstr_from_cstr(failure == 2u ? "calc(1px/sign(50% - 512px))" : "calc(50% + 8px)"),&declaration),GTY_OK); uint64_t charge = (uint64_t)declaration.math.count*8u; owner->glyph_work = 0u; owner->work_left = failure == 1u ? charge-1u : charge;
-        gty_svg_math_view view = declaration.math; if (failure == 3u) view.count = 0u; double value = 1234.; unsigned checkpoint = owner->math_count;
-        check_equal(gty_svg_math_evaluate_parse(owner,view,failure == 4u ? 1e13 : 1024.,&value),failure == 0u ? GTY_OK : failure == 1u ? GTY_CAPACITY_EXCEEDED : GTY_INVALID_DATA); check_equal(value,failure ? 1234. : 520.); check_equal(owner->glyph_work,UINT64_C(0)); check_equal(owner->math_count,checkpoint); check_equal(owner->work_left,failure == 1u ? charge-1u : failure >= 3u ? charge : UINT64_C(0));
+        svg_tile_length declaration; check_equal(svg_math_used_css_length(owner,vstr_from_cstr(failure == 2u ? "calc(1px/sign(50% - 512px))" : "calc(50% + 8px)"),&declaration),CLEARTTY_OK); uint64_t charge = (uint64_t)declaration.math.count*8u; owner->glyph_work = 0u; owner->work_left = failure == 1u ? charge-1u : charge;
+        svg_math_view view = declaration.math; if (failure == 3u) view.count = 0u; double value = 1234.; unsigned checkpoint = owner->math_count;
+        check_equal(svg_math_evaluate_parse(owner,view,failure == 4u ? 1e13 : 1024.,&value),failure == 0u ? CLEARTTY_OK : failure == 1u ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_INVALID_DATA); check_equal(value,failure ? 1234. : 520.); check_equal(owner->glyph_work,UINT64_C(0)); check_equal(owner->math_count,checkpoint); check_equal(owner->work_left,failure == 1u ? charge-1u : failure >= 3u ? charge : UINT64_C(0));
     }
     }
     static const struct { const char *source; double value; } values[] = {
@@ -50,10 +50,10 @@ suite("absolute SVG user-unit length mathematics") {
     };
     for (unsigned i = 0u; i < sizeof(values)/sizeof(*values); ++i) {
     it("folds absolute units and typed math without retaining bytecode case=%u",i) {
-        owner->math_count = GTY_SVG_MATH_DOCUMENT_OPS; double result = 1234.;
-        check_equal(gty_svg_length(owner,vstr_from_cstr(values[i].source),&result),GTY_OK);
+        owner->math_count = SVG_MATH_DOCUMENT_OPS; double result = 1234.;
+        check_equal(svg_length(owner,vstr_from_cstr(values[i].source),&result),CLEARTTY_OK);
         check_within(result,values[i].value,fabs(values[i].value)*2e-15+1e-323); if (values[i].value > 0.) check_greater(result,0.); else if (values[i].value < 0.) check_less(result,0.);
-        check_equal(owner->math_count,(unsigned)GTY_SVG_MATH_DOCUMENT_OPS); check_equal(owner->glyph_work,UINT64_MAX);
+        check_equal(owner->math_count,(unsigned)SVG_MATH_DOCUMENT_OPS); check_equal(owner->glyph_work,UINT64_MAX);
     }
     }
     static const char *bad[] = {"","px","pi","e","10%","0%","calc(0%)","calc(50% - 50% + 1px)","calc(sign(0%)*1px)",
@@ -62,32 +62,32 @@ suite("absolute SVG user-unit length mathematics") {
         "calc(1px/**/+/**/1px)","calc(1px+1px)","calc(1px) trailing","calc(1s)","min(1px,1deg)"};
     for (unsigned i = 0u; i < sizeof(bad)/sizeof(*bad); ++i) {
     it("rejects missing contexts syntax types and domains without a numeric output case=%u",i) {
-        double result = 1234.; check_equal(gty_svg_length(owner,vstr_from_cstr(bad[i]),&result),GTY_INVALID_DATA); check_equal(result,1234.); check_equal(owner->math_count,0u);
+        double result = 1234.; check_equal(svg_length(owner,vstr_from_cstr(bad[i]),&result),CLEARTTY_INVALID_DATA); check_equal(result,1234.); check_equal(owner->math_count,0u);
     }
     }
     static const char *large[] = {"10000001px","104167in","calc(1000000*11px)","calc(pow(10,13)*1px)","calc(pow(1e-300,2)*1px)","1e-301px"};
     for (unsigned i = 0u; i < sizeof(large)/sizeof(*large); ++i) {
     it("retains the geometry magnitude and finite precision bounds case=%u",i) {
-        double result = 1234.; check_equal(gty_svg_length(owner,vstr_from_cstr(large[i]),&result),GTY_CAPACITY_EXCEEDED); check_equal(result,1234.); check_equal(owner->math_count,0u);
+        double result = 1234.; check_equal(svg_length(owner,vstr_from_cstr(large[i]),&result),CLEARTTY_CAPACITY_EXCEEDED); check_equal(result,1234.); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned excess = 0u; excess < 2u; ++excess) {
     it("bounds constant geometry operation counts without using document pool space excess=%u",excess) {
         text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0u; i < 64u+excess; ++i) { text = tstr_cat(text,i ? " + 1px" : "1px"); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text);
-        double result = 1234.; check_equal(gty_svg_length(owner,tstr_to_v(text),&result),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); check_equal(result,excess ? 1234. : 64.); check_equal(owner->math_count,0u);
+        double result = 1234.; check_equal(svg_length(owner,tstr_to_v(text),&result),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); check_equal(result,excess ? 1234. : 64.); check_equal(owner->math_count,0u);
     }
     it("bounds constant geometry nesting and preserves output on failure excess=%u",excess) {
-        text = tstr_new(); check_not_null(text); for (unsigned i = 0u; i < GTY_SVG_DEPTH+excess; ++i) { text = tstr_cat(text,"calc("); check_not_null(text); } text = tstr_cat(text,"1px"); check_not_null(text); for (unsigned i = 0u; i < GTY_SVG_DEPTH+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); }
-        double result = 1234.; check_equal(gty_svg_length(owner,tstr_to_v(text),&result),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); check_equal(result,excess ? 1234. : 1.); check_equal(owner->math_count,0u);
+        text = tstr_new(); check_not_null(text); for (unsigned i = 0u; i < SVG_DEPTH+excess; ++i) { text = tstr_cat(text,"calc("); check_not_null(text); } text = tstr_cat(text,"1px"); check_not_null(text); for (unsigned i = 0u; i < SVG_DEPTH+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); }
+        double result = 1234.; check_equal(svg_length(owner,tstr_to_v(text),&result),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); check_equal(result,excess ? 1234. : 1.); check_equal(owner->math_count,0u);
     }
     it("charges the exact source work budget before publishing folded geometry excess=%u",excess) {
-        vstr source = vstr_from_cstr("calc(sin(90deg)*128px)"); owner->work_left = source.len-excess; double result = 1234.; check_equal(gty_svg_length(owner,source,&result),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); check_equal(result,excess ? 1234. : 128.); if (!excess) check_equal(owner->work_left,UINT64_C(0)); check_equal(owner->math_count,0u);
+        vstr source = vstr_from_cstr("calc(sin(90deg)*128px)"); owner->work_left = source.len-excess; double result = 1234.; check_equal(svg_length(owner,source,&result),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); check_equal(result,excess ? 1234. : 128.); if (!excess) check_equal(owner->work_left,UINT64_C(0)); check_equal(owner->math_count,0u);
     }
     }
 }
 
 suite("retained SVG Number or Length mathematics") {
-    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = gty_heap_allocator(); owner->glyph_work = owner->work_left = UINT64_MAX; }
+    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = cleartty_heap_allocator(); owner->glyph_work = owner->work_left = UINT64_MAX; }
     after_each() { check_equal(owner->temp_bytes,(size_t)0u); free(owner); owner = NULL; }
     static const struct { const char *text; double expected; } folded[] = {
         {"calc(64)",64},{"calc(4pc)",64},{"calc(sin(90deg)*64)",64},{"calc(0%)",0},
@@ -95,25 +95,25 @@ suite("retained SVG Number or Length mathematics") {
     };
     for (unsigned i = 0u; i < sizeof(folded)/sizeof(*folded); ++i) {
     it("folds known SVG values without retaining operations even with a full pool case=%u",i) {
-        owner->math_count = GTY_SVG_MATH_DOCUMENT_OPS; gty_svg_tile_length result; check_equal(gty_svg_math_used_length(owner,vstr_from_cstr(folded[i].text),&result),GTY_OK); check_equal(result.unit,(unsigned)GTY_SVG_TILE_LENGTH); check_within(result.value,folded[i].expected,1e-12); check_equal(result.math.count,0u); check_equal(owner->math_count,(unsigned)GTY_SVG_MATH_DOCUMENT_OPS);
+        owner->math_count = SVG_MATH_DOCUMENT_OPS; svg_tile_length result; check_equal(svg_math_used_length(owner,vstr_from_cstr(folded[i].text),&result),CLEARTTY_OK); check_equal(result.unit,(unsigned)SVG_TILE_LENGTH); check_within(result.value,folded[i].expected,1e-12); check_equal(result.math.count,0u); check_equal(owner->math_count,(unsigned)SVG_MATH_DOCUMENT_OPS);
     }
     }
     static const char *bad[] = {"calc(1deg)","calc(1px + 1)","calc(1px*1deg)","calc(64px/0)","calc(sqrt(-1)*1px)","calc(sin(1px)*1px)","calc(pi%*1px)","calc(1.px)","calc(1s)","pi","e","1em"};
     for (unsigned i = 0u; i < sizeof(bad)/sizeof(*bad); ++i) {
     it("keeps failed SVG used-length compilation atomic while retaining an older mask expression case=%u",i) {
-        gty_svg_tile_length prior; check_equal(gty_svg_math_length(owner,vstr_from_cstr("calc(25% + 1px)"),&prior),GTY_OK); unsigned checkpoint = owner->math_count; gty_svg_tile_length actual,original; memset(&actual,0x5a,sizeof(actual)); memcpy(&original,&actual,sizeof(actual)); check_equal(gty_svg_math_used_length(owner,vstr_from_cstr(bad[i]),&actual),GTY_INVALID_DATA); check_equal(&actual,&original,sizeof(actual)); check_equal(owner->math_count,checkpoint); double value; check_equal(gty_svg_math_evaluate(owner,prior.math,8.,&value),GTY_OK); check_equal(value,3.);
+        svg_tile_length prior; check_equal(svg_math_length(owner,vstr_from_cstr("calc(25% + 1px)"),&prior),CLEARTTY_OK); unsigned checkpoint = owner->math_count; svg_tile_length actual,original; memset(&actual,0x5a,sizeof(actual)); memcpy(&original,&actual,sizeof(actual)); check_equal(svg_math_used_length(owner,vstr_from_cstr(bad[i]),&actual),CLEARTTY_INVALID_DATA); check_equal(&actual,&original,sizeof(actual)); check_equal(owner->math_count,checkpoint); double value; check_equal(svg_math_evaluate(owner,prior.math,8.,&value),CLEARTTY_OK); check_equal(value,3.);
     }
     }
     for (unsigned number = 0u; number < 2u; ++number) for (unsigned shortfall = 0u; shortfall < 2u; ++shortfall) {
     it("publishes an unknown typed expression only with enough remaining document pool number=%u shortfall=%u",number,shortfall) {
-        vstr source = vstr_from_cstr(number ? "calc(sign(25%)*2)" : "calc(25% + 1px)"); gty_svg_tile_length value; check_equal(gty_svg_math_used_length(owner,source,&value),GTY_OK); check_equal(value.unit,(unsigned)GTY_SVG_TILE_MATH); unsigned count = value.math.count; owner->math_count = GTY_SVG_MATH_DOCUMENT_OPS-count+shortfall;
-        gty_svg_tile_length actual,original; memset(&actual,0x5a,sizeof(actual)); memcpy(&original,&actual,sizeof(actual)); unsigned checkpoint = owner->math_count; check_equal(gty_svg_math_used_length(owner,source,&actual),shortfall ? GTY_CAPACITY_EXCEEDED : GTY_OK);
-        if (shortfall) { check_equal(owner->math_count,checkpoint); check_equal(&actual,&original,sizeof(actual)); } else { check_equal(owner->math_count,(unsigned)GTY_SVG_MATH_DOCUMENT_OPS); check_equal(actual.math.count,(uint16_t)count); double result; check_equal(gty_svg_math_evaluate(owner,actual.math,8.,&result),GTY_OK); check_equal(result,number ? 2. : 3.); }
+        vstr source = vstr_from_cstr(number ? "calc(sign(25%)*2)" : "calc(25% + 1px)"); svg_tile_length value; check_equal(svg_math_used_length(owner,source,&value),CLEARTTY_OK); check_equal(value.unit,(unsigned)SVG_TILE_MATH); unsigned count = value.math.count; owner->math_count = SVG_MATH_DOCUMENT_OPS-count+shortfall;
+        svg_tile_length actual,original; memset(&actual,0x5a,sizeof(actual)); memcpy(&original,&actual,sizeof(actual)); unsigned checkpoint = owner->math_count; check_equal(svg_math_used_length(owner,source,&actual),shortfall ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK);
+        if (shortfall) { check_equal(owner->math_count,checkpoint); check_equal(&actual,&original,sizeof(actual)); } else { check_equal(owner->math_count,(unsigned)SVG_MATH_DOCUMENT_OPS); check_equal(actual.math.count,(uint16_t)count); double result; check_equal(svg_math_evaluate(owner,actual.math,8.,&result),CLEARTTY_OK); check_equal(result,number ? 2. : 3.); }
     }
     }
     for (unsigned kind = 0u; kind < 2u; ++kind) {
     it("rejects constant geometry magnitude and source work exhaustion before view publication kind=%u",kind) {
-        vstr source = vstr_from_cstr(kind ? "calc(25% + 1px)" : "calc(1000000*11px)"); if (kind) owner->work_left = source.len-1u; gty_svg_tile_length actual,original; memset(&actual,0x5a,sizeof(actual)); memcpy(&original,&actual,sizeof(actual)); check_equal(gty_svg_math_used_length(owner,source,&actual),GTY_CAPACITY_EXCEEDED); check_equal(&actual,&original,sizeof(actual)); check_equal(owner->math_count,0u);
+        vstr source = vstr_from_cstr(kind ? "calc(25% + 1px)" : "calc(1000000*11px)"); if (kind) owner->work_left = source.len-1u; svg_tile_length actual,original; memset(&actual,0x5a,sizeof(actual)); memcpy(&original,&actual,sizeof(actual)); check_equal(svg_math_used_length(owner,source,&actual),CLEARTTY_CAPACITY_EXCEEDED); check_equal(&actual,&original,sizeof(actual)); check_equal(owner->math_count,0u);
     }
     }
 }
@@ -302,7 +302,7 @@ static const char *invalid_angles[] = {
     "asin(1.1)","acos(-1.1)","atan(1px)","atan2(1,1px)","atan2(25%,2px)","asin(1deg)","acos(25%)","atan2(1,2,3)"
 };
 suite("computed dash percentage classification") {
-    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = gty_heap_allocator(); owner->glyph_work = 0u; owner->work_left = UINT64_MAX; }
+    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = cleartty_heap_allocator(); owner->glyph_work = 0u; owner->work_left = UINT64_MAX; }
     after_each() { check_equal(owner->temp_bytes,(size_t)0u); free(owner); owner = NULL; }
     static const struct { const char *source; bool percent; } classifications[] = {
         {"calc(6.25%)",true},{"calc(3.125% + 3.125%)",true},{"min(6.25%,12.5%)",true},{"clamp(0%,6.25%,12.5%)",true},
@@ -315,29 +315,29 @@ suite("computed dash percentage classification") {
     };
     for (unsigned i = 0u; i < sizeof(classifications)/sizeof(*classifications); ++i) {
     it("preserves only pure Percentage computed roots for dash calibration without changing generic used-length tags case=%u",i) {
-        gty_svg_tile_length dash,generic; check_equal(gty_svg_math_dash_length(owner,vstr_from_cstr(classifications[i].source),&dash),GTY_OK); check_equal(dash.unit,classifications[i].percent ? GTY_SVG_TILE_PERCENT : GTY_SVG_TILE_MATH); check_greater(dash.math.count,0u); check_equal(gty_svg_math_used_length(owner,vstr_from_cstr(classifications[i].source),&generic),GTY_OK); check_equal(generic.unit,(unsigned)GTY_SVG_TILE_MATH); check_equal(owner->glyph_work,UINT64_C(0)); owner->glyph_work = UINT64_MAX;
-        for (unsigned reference = 0u; reference < 2u; ++reference) { double actual,expected; check_equal(gty_svg_math_evaluate(owner,dash.math,reference ? 1024. : 320.,&actual),GTY_OK); check_equal(gty_svg_math_evaluate(owner,generic.math,reference ? 1024. : 320.,&expected),GTY_OK); check_equal(actual,expected); }
+        svg_tile_length dash,generic; check_equal(svg_math_dash_length(owner,vstr_from_cstr(classifications[i].source),&dash),CLEARTTY_OK); check_equal(dash.unit,classifications[i].percent ? SVG_TILE_PERCENT : SVG_TILE_MATH); check_greater(dash.math.count,0u); check_equal(svg_math_used_length(owner,vstr_from_cstr(classifications[i].source),&generic),CLEARTTY_OK); check_equal(generic.unit,(unsigned)SVG_TILE_MATH); check_equal(owner->glyph_work,UINT64_C(0)); owner->glyph_work = UINT64_MAX;
+        for (unsigned reference = 0u; reference < 2u; ++reference) { double actual,expected; check_equal(svg_math_evaluate(owner,dash.math,reference ? 1024. : 320.,&actual),CLEARTTY_OK); check_equal(svg_math_evaluate(owner,generic.math,reference ? 1024. : 320.,&expected),CLEARTTY_OK); check_equal(actual,expected); }
     }
     }
     for (unsigned full = 0u; full < 2u; ++full) for (unsigned expression = 0u; expression < 2u; ++expression) {
     it("keeps literal and computed zero Percentage kinds without consuming the document pool full=%u expression=%u",full,expression) {
-        owner->math_count = full ? GTY_SVG_MATH_DOCUMENT_OPS : 0u; gty_svg_tile_length dash; check_equal(gty_svg_math_dash_length(owner,vstr_from_cstr(expression ? "calc(0%)" : "0%"),&dash),GTY_OK); check_equal(dash.value,0.); check_equal(dash.unit,(unsigned)GTY_SVG_TILE_PERCENT); check_equal(dash.math.count,0u); check_equal(owner->math_count,full ? (unsigned)GTY_SVG_MATH_DOCUMENT_OPS : 0u); check_equal(owner->glyph_work,UINT64_C(0));
+        owner->math_count = full ? SVG_MATH_DOCUMENT_OPS : 0u; svg_tile_length dash; check_equal(svg_math_dash_length(owner,vstr_from_cstr(expression ? "calc(0%)" : "0%"),&dash),CLEARTTY_OK); check_equal(dash.value,0.); check_equal(dash.unit,(unsigned)SVG_TILE_PERCENT); check_equal(dash.math.count,0u); check_equal(owner->math_count,full ? (unsigned)SVG_MATH_DOCUMENT_OPS : 0u); check_equal(owner->glyph_work,UINT64_C(0));
     }
     }
     for (unsigned shortfall = 0u; shortfall < 2u; ++shortfall) {
     it("bounds dash expression storage with atomic output at the exact document limit shortfall=%u",shortfall) {
-        owner->math_count = GTY_SVG_MATH_DOCUMENT_OPS-1u+shortfall; unsigned checkpoint = owner->math_count; gty_svg_tile_length dash,original; memset(&dash,0xa5,sizeof(dash)); memcpy(&original,&dash,sizeof(original)); check_equal(gty_svg_math_dash_length(owner,vstr_from_cstr("calc(6.25%)"),&dash),shortfall ? GTY_CAPACITY_EXCEEDED : GTY_OK); if (shortfall) { check_equal(&dash,&original,sizeof(original)); check_equal(owner->math_count,checkpoint); } else { check_equal(dash.math.count,1u); check_equal(dash.math.first,checkpoint); check_equal(owner->math_count,(unsigned)GTY_SVG_MATH_DOCUMENT_OPS); } check_equal(owner->glyph_work,UINT64_C(0));
+        owner->math_count = SVG_MATH_DOCUMENT_OPS-1u+shortfall; unsigned checkpoint = owner->math_count; svg_tile_length dash,original; memset(&dash,0xa5,sizeof(dash)); memcpy(&original,&dash,sizeof(original)); check_equal(svg_math_dash_length(owner,vstr_from_cstr("calc(6.25%)"),&dash),shortfall ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); if (shortfall) { check_equal(&dash,&original,sizeof(original)); check_equal(owner->math_count,checkpoint); } else { check_equal(dash.math.count,1u); check_equal(dash.math.first,checkpoint); check_equal(owner->math_count,(unsigned)SVG_MATH_DOCUMENT_OPS); } check_equal(owner->glyph_work,UINT64_C(0));
     }
     }
     for (unsigned shortfall = 0u; shortfall < 2u; ++shortfall) {
     it("charges dash expression source work exactly before publishing its percentage view shortfall=%u",shortfall) {
-        vstr input = vstr_from_cstr("calc(3.125% + 3.125%)"); owner->work_left = input.len-shortfall; gty_svg_tile_length dash,original; memset(&dash,0xa5,sizeof(dash)); memcpy(&original,&dash,sizeof(original)); check_equal(gty_svg_math_dash_length(owner,input,&dash),shortfall ? GTY_CAPACITY_EXCEEDED : GTY_OK); if (shortfall) { check_equal(&dash,&original,sizeof(original)); check_equal(owner->math_count,0u); } else { check_equal(dash.unit,(unsigned)GTY_SVG_TILE_PERCENT); check_equal(owner->work_left,UINT64_C(0)); } check_equal(owner->glyph_work,UINT64_C(0));
+        vstr input = vstr_from_cstr("calc(3.125% + 3.125%)"); owner->work_left = input.len-shortfall; svg_tile_length dash,original; memset(&dash,0xa5,sizeof(dash)); memcpy(&original,&dash,sizeof(original)); check_equal(svg_math_dash_length(owner,input,&dash),shortfall ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); if (shortfall) { check_equal(&dash,&original,sizeof(original)); check_equal(owner->math_count,0u); } else { check_equal(dash.unit,(unsigned)SVG_TILE_PERCENT); check_equal(owner->work_left,UINT64_C(0)); } check_equal(owner->glyph_work,UINT64_C(0));
     }
     }
 }
 suite("finite dimensional multiplication division and cancellation") {
     static tstr text;
-    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = gty_heap_allocator(); owner->glyph_work = owner->work_left = UINT64_MAX; }
+    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = cleartty_heap_allocator(); owner->glyph_work = owner->work_left = UINT64_MAX; }
     after_each() { check_equal(owner->temp_bytes,(size_t)0u); free(owner); owner = NULL; tstr_free(text); text = NULL; }
     static const struct { const char *source; double value; bool number; } lengths[] = {
         {"calc(2px*3px/1px)",6.,false},{"calc(1in*2px/48px)",4.,false},{"calc(4px/(2px/3px))",6.,false},
@@ -353,16 +353,16 @@ suite("finite dimensional multiplication division and cancellation") {
     };
     for (unsigned i = 0u; i < sizeof(lengths)/sizeof(*lengths); ++i) for (unsigned mode = 0u; mode < 3u; ++mode) {
     it("matches authored dimensional length and number results across absolute used and strict length roots case=%u mode=%u",i,mode) {
-        double result = 1234.; gty_status status;
-        if (!mode) status = gty_svg_length(owner,vstr_from_cstr(lengths[i].source),&result);
-        else { gty_svg_tile_length length; status = mode == 1u ? gty_svg_math_used_length(owner,vstr_from_cstr(lengths[i].source),&length) : gty_svg_math_length(owner,vstr_from_cstr(lengths[i].source),&length); if (status == GTY_OK) { if (length.math.count) status = gty_svg_math_evaluate(owner,length.math,256.,&result); else result = length.value; } }
-        bool invalid_root = mode == 2u && lengths[i].number; check_equal(status,invalid_root ? GTY_INVALID_DATA : GTY_OK); if (invalid_root) check_equal(result,1234.); else check_within(result,lengths[i].value,1e-12);
+        double result = 1234.; cleartty_status status;
+        if (!mode) status = svg_length(owner,vstr_from_cstr(lengths[i].source),&result);
+        else { svg_tile_length length; status = mode == 1u ? svg_math_used_length(owner,vstr_from_cstr(lengths[i].source),&length) : svg_math_length(owner,vstr_from_cstr(lengths[i].source),&length); if (status == CLEARTTY_OK) { if (length.math.count) status = svg_math_evaluate(owner,length.math,256.,&result); else result = length.value; } }
+        bool invalid_root = mode == 2u && lengths[i].number; check_equal(status,invalid_root ? CLEARTTY_INVALID_DATA : CLEARTTY_OK); if (invalid_root) check_equal(result,1234.); else check_within(result,lengths[i].value,1e-12);
     }
     }
     static const char *angle_products[] = {"calc(45deg*2px/1px)","calc(2px*45deg/(1in/96))","calc(45deg/(1px/2px))","calc(1/(1/90deg))","calc(hypot(54deg*1px,72deg*1px)/1px)","calc(sin(45deg*2px/1px)*90deg)","calc(pow(1px/1px,2)*90deg)"};
     for (unsigned i = 0u; i < sizeof(angle_products)/sizeof(*angle_products); ++i) {
     it("admits dimension-cancelled Angle roots for strict CSS and SVG orientation case=%u",i) {
-        double value = 1234.; check_equal(gty_svg_math_angle(owner,vstr_from_cstr(angle_products[i]),&value),GTY_OK); check_within(value,90.,1e-12); check_equal(gty_svg_math_orientation(owner,vstr_from_cstr(angle_products[i]),&value),GTY_OK); check_within(value,1.5707963267948966,4e-15); check_equal(owner->math_count,0u);
+        double value = 1234.; check_equal(svg_math_angle(owner,vstr_from_cstr(angle_products[i]),&value),CLEARTTY_OK); check_within(value,90.,1e-12); check_equal(svg_math_orientation(owner,vstr_from_cstr(angle_products[i]),&value),CLEARTTY_OK); check_within(value,1.5707963267948966,4e-15); check_equal(owner->math_count,0u);
     }
     }
     static const struct { const char *source; bool zero_valid; } dynamic[] = {
@@ -372,8 +372,8 @@ suite("finite dimensional multiplication division and cancellation") {
     };
     for (unsigned i = 0u; i < sizeof(dynamic)/sizeof(*dynamic); ++i) for (unsigned mode = 0u; mode < 2u; ++mode) for (unsigned reference = 0u; reference < 5u; ++reference) {
     it("retains used references and division domains through dimensional cancellation case=%u mode=%u reference=%u",i,mode,reference) {
-        static const double refs[] = {-256.,-128.,0.,128.,256.}; gty_svg_tile_length length; check_equal(mode ? gty_svg_math_length(owner,vstr_from_cstr(dynamic[i].source),&length) : gty_svg_math_used_length(owner,vstr_from_cstr(dynamic[i].source),&length),GTY_OK); check_greater(length.math.count,0u); unsigned checkpoint = owner->math_count; double result = 1234.; bool invalid_reference = reference == 2u && !dynamic[i].zero_valid;
-        check_equal(gty_svg_math_evaluate(owner,length.math,refs[reference],&result),invalid_reference ? GTY_INVALID_DATA : GTY_OK); if (invalid_reference) check_equal(result,1234.); else { static const double proportional[] = {-4.,-2.,0.,2.,4.},inverse[] = {-32.,-64.,0.,64.,32.}; check_within(result,i == 0u ? proportional[reference] : i == 3u ? inverse[reference] : i == 4u ? 0. : i == 5u ? 16. : 12.,1e-12); } check_equal(owner->math_count,checkpoint);
+        static const double refs[] = {-256.,-128.,0.,128.,256.}; svg_tile_length length; check_equal(mode ? svg_math_length(owner,vstr_from_cstr(dynamic[i].source),&length) : svg_math_used_length(owner,vstr_from_cstr(dynamic[i].source),&length),CLEARTTY_OK); check_greater(length.math.count,0u); unsigned checkpoint = owner->math_count; double result = 1234.; bool invalid_reference = reference == 2u && !dynamic[i].zero_valid;
+        check_equal(svg_math_evaluate(owner,length.math,refs[reference],&result),invalid_reference ? CLEARTTY_INVALID_DATA : CLEARTTY_OK); if (invalid_reference) check_equal(result,1234.); else { static const double proportional[] = {-4.,-2.,0.,2.,4.},inverse[] = {-32.,-64.,0.,64.,32.}; check_within(result,i == 0u ? proportional[reference] : i == 3u ? inverse[reference] : i == 4u ? 0. : i == 5u ? 16. : 12.,1e-12); } check_equal(owner->math_count,checkpoint);
     }
     }
     static const char *bad_dimensions[] = {
@@ -383,28 +383,28 @@ suite("finite dimensional multiplication division and cancellation") {
     };
     for (unsigned i = 0u; i < sizeof(bad_dimensions)/sizeof(*bad_dimensions); ++i) for (unsigned mode = 0u; mode < 3u; ++mode) {
     it("rejects irreducible dimensions mismatched products and invalid function domains atomically case=%u mode=%u",i,mode) {
-        double result = 1234.; gty_svg_tile_length length,original; memset(&length,0xa5,sizeof(length)); memcpy(&original,&length,sizeof(original)); gty_status status = !mode ? gty_svg_length(owner,vstr_from_cstr(bad_dimensions[i]),&result) : mode == 1u ? gty_svg_math_used_length(owner,vstr_from_cstr(bad_dimensions[i]),&length) : gty_svg_math_orientation(owner,vstr_from_cstr(bad_dimensions[i]),&result); check_equal(status,GTY_INVALID_DATA); check_equal(result,1234.); check_equal(&length,&original,sizeof(original)); check_equal(owner->math_count,0u);
+        double result = 1234.; svg_tile_length length,original; memset(&length,0xa5,sizeof(length)); memcpy(&original,&length,sizeof(original)); cleartty_status status = !mode ? svg_length(owner,vstr_from_cstr(bad_dimensions[i]),&result) : mode == 1u ? svg_math_used_length(owner,vstr_from_cstr(bad_dimensions[i]),&length) : svg_math_orientation(owner,vstr_from_cstr(bad_dimensions[i]),&result); check_equal(status,CLEARTTY_INVALID_DATA); check_equal(result,1234.); check_equal(&length,&original,sizeof(original)); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned tiny = 0u; tiny < 2u; ++tiny) {
     it("does not algebraically erase numeric overflow or underflow before unit cancellation tiny=%u",tiny) {
-        gty_svg_tile_length length; check_equal(gty_svg_math_used_length(owner,vstr_from_cstr("calc((100%*100%)/100%)"),&length),GTY_OK); double result = 1234.; check_equal(gty_svg_math_evaluate(owner,length.math,tiny ? 1e-200 : 1e7,&result),GTY_CAPACITY_EXCEEDED); check_equal(result,1234.);
+        svg_tile_length length; check_equal(svg_math_used_length(owner,vstr_from_cstr("calc((100%*100%)/100%)"),&length),CLEARTTY_OK); double result = 1234.; check_equal(svg_math_evaluate(owner,length.math,tiny ? 1e-200 : 1e7,&result),CLEARTTY_CAPACITY_EXCEEDED); check_equal(result,1234.);
     }
     }
     for (unsigned excess = 0u; excess < 2u; ++excess) {
     it("bounds high dimensional powers and inverse products at128 ops without changing storage admission excess=%u",excess) {
         text = tstr_dup(excess ? "abs(abs(calc((" : "abs(calc(("); check_not_null(text); for (unsigned side = 0u; side < 2u; ++side) { for (unsigned i = 0u; i < 32u; ++i) { text = tstr_cat(text,i ? "*1px" : "1px"); check_not_null(text); } if (!side) { text = tstr_cat(text,")/("); check_not_null(text); } } text = tstr_cat(text,excess ? "))))" : ")))"); check_not_null(text);
-        gty_svg_tile_length length,original; memset(&length,0xa5,sizeof(length)); memcpy(&original,&length,sizeof(original)); check_equal(gty_svg_math_used_length(owner,tstr_to_v(text),&length),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); if (excess) check_equal(&length,&original,sizeof(original)); else { check_equal(length.value,1.); check_equal(length.math.count,0u); } check_equal(owner->math_count,0u);
+        svg_tile_length length,original; memset(&length,0xa5,sizeof(length)); memcpy(&original,&length,sizeof(original)); check_equal(svg_math_used_length(owner,tstr_to_v(text),&length),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); if (excess) check_equal(&length,&original,sizeof(original)); else { check_equal(length.value,1.); check_equal(length.math.count,0u); } check_equal(owner->math_count,0u);
     }
     }
 }
-static uint64_t orientation_pool_hash(const gty_svg_font *font) {
+static uint64_t orientation_pool_hash(const svg_font *font) {
     const unsigned char *bytes = (const unsigned char *)font->math_ops; uint64_t hash = UINT64_C(14695981039346656037);
     for (size_t i = 0u; i < font->math_count*sizeof(*font->math_ops); ++i) hash = (hash^bytes[i])*UINT64_C(1099511628211); return hash;
 }
 suite("bounded SVG marker orientation mathematics") {
     static tstr text;
-    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = gty_heap_allocator(); owner->glyph_work = 0u; owner->work_left = UINT64_MAX; }
+    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = cleartty_heap_allocator(); owner->glyph_work = 0u; owner->work_left = UINT64_MAX; }
     after_each() { check_equal(owner->temp_bytes,(size_t)0u); free(owner); owner = NULL; tstr_free(text); text = NULL; }
     static const struct { const char *source; double radians; } values[] = {
         {"calc(45 + 45)",1.5707963267948966},{"min(90,180)",1.5707963267948966},{"max(-90,-180)",-1.5707963267948966},
@@ -423,7 +423,7 @@ suite("bounded SVG marker orientation mathematics") {
     };
     for (unsigned i = 0u; i < sizeof(values)/sizeof(*values); ++i) {
     it("folds SVG Number or Angle math to authored radians without borrowing glyph work case=%u",i) {
-        double result = 1234.; check_equal(gty_svg_math_orientation(owner,vstr_from_cstr(values[i].source),&result),GTY_OK); check_within(result,values[i].radians,4e-15); check_equal(owner->math_count,0u); check_equal(owner->glyph_work,UINT64_C(0)); if (values[i].radians == 0.) check_false(signbit(result));
+        double result = 1234.; check_equal(svg_math_orientation(owner,vstr_from_cstr(values[i].source),&result),CLEARTTY_OK); check_within(result,values[i].radians,4e-15); check_equal(owner->math_count,0u); check_equal(owner->glyph_work,UINT64_C(0)); if (values[i].radians == 0.) check_false(signbit(result));
     }
     }
     static const char *orientation_invalid[] = {
@@ -434,92 +434,92 @@ suite("bounded SVG marker orientation mathematics") {
     };
     for (unsigned i = 0u; i < sizeof(orientation_invalid)/sizeof(*orientation_invalid); ++i) {
     it("rejects marker orientation type grammar and domain failures without touching a retained length slice case=%u",i) {
-        gty_svg_tile_length prior; check_equal(gty_svg_math_used_length(owner,vstr_from_cstr("calc(25% + 1px)"),&prior),GTY_OK); unsigned checkpoint = owner->math_count; uint64_t hash = orientation_pool_hash(owner); double result = 1234.; check_equal(gty_svg_math_orientation(owner,vstr_from_cstr(orientation_invalid[i]),&result),GTY_INVALID_DATA); check_equal(result,1234.); check_equal(owner->math_count,checkpoint); check_equal(orientation_pool_hash(owner),hash); check_equal(owner->glyph_work,UINT64_C(0));
+        svg_tile_length prior; check_equal(svg_math_used_length(owner,vstr_from_cstr("calc(25% + 1px)"),&prior),CLEARTTY_OK); unsigned checkpoint = owner->math_count; uint64_t hash = orientation_pool_hash(owner); double result = 1234.; check_equal(svg_math_orientation(owner,vstr_from_cstr(orientation_invalid[i]),&result),CLEARTTY_INVALID_DATA); check_equal(result,1234.); check_equal(owner->math_count,checkpoint); check_equal(orientation_pool_hash(owner),hash); check_equal(owner->glyph_work,UINT64_C(0));
     }
     }
     for (unsigned error = 0u; error < 5u; ++error) {
     it("propagates orientation intermediate and radians-conversion limits atomically error=%u",error) {
-        static const char *bad[] = {"calc(1000000*1000000*1000000)","calc(1deg/1e-300)","calc(1deg*1e-300*1e-300)","calc(1e-300deg*1e-22)","calc(exp(-1000))"}; double result = 1234.; check_equal(gty_svg_math_orientation(owner,vstr_from_cstr(bad[error]),&result),GTY_CAPACITY_EXCEEDED); check_equal(result,1234.); check_equal(owner->math_count,0u);
+        static const char *bad[] = {"calc(1000000*1000000*1000000)","calc(1deg/1e-300)","calc(1deg*1e-300*1e-300)","calc(1e-300deg*1e-22)","calc(exp(-1000))"}; double result = 1234.; check_equal(svg_math_orientation(owner,vstr_from_cstr(bad[error]),&result),CLEARTTY_CAPACITY_EXCEEDED); check_equal(result,1234.); check_equal(owner->math_count,0u);
     }
     }
     it("preserves a tiny nonzero orientation until radians conversion actually underflows") {
-        double result = 1234.; check_equal(gty_svg_math_orientation(owner,vstr_from_cstr("calc(1e-300deg*1e-21)"),&result),GTY_OK); check_greater(result,0.); check_within(result,1.4821969375237396e-323,4.9406564584124654e-324); check_equal(owner->glyph_work,UINT64_C(0));
+        double result = 1234.; check_equal(svg_math_orientation(owner,vstr_from_cstr("calc(1e-300deg*1e-21)"),&result),CLEARTTY_OK); check_greater(result,0.); check_within(result,1.4821969375237396e-323,4.9406564584124654e-324); check_equal(owner->glyph_work,UINT64_C(0));
     }
     for (unsigned excess = 0u; excess < 2u; ++excess) {
     it("charges exact orientation source work before atomic publication excess=%u",excess) {
-        vstr input = vstr_from_cstr("clamp(none,45 + 45,180)"); owner->work_left = input.len-excess; double result = 1234.; check_equal(gty_svg_math_orientation(owner,input,&result),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); if (excess) check_equal(result,1234.); else check_equal(result,1.5707963267948966); check_equal(owner->work_left,excess ? input.len-1u : 0u); check_equal(owner->glyph_work,UINT64_C(0)); check_equal(owner->math_count,0u);
+        vstr input = vstr_from_cstr("clamp(none,45 + 45,180)"); owner->work_left = input.len-excess; double result = 1234.; check_equal(svg_math_orientation(owner,input,&result),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); if (excess) check_equal(result,1234.); else check_equal(result,1.5707963267948966); check_equal(owner->work_left,excess ? input.len-1u : 0u); check_equal(owner->glyph_work,UINT64_C(0)); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned excess = 0u; excess < 2u; ++excess) {
     it("enforces the exact128-operation orientation bound without using document pool capacity excess=%u",excess) {
-        text = tstr_dup(excess ? "abs(abs(calc(" : "abs(calc("); check_not_null(text); for (unsigned i = 0u; i < 64u; ++i) { text = tstr_cat(text,i ? " + 1" : "1"); check_not_null(text); } text = tstr_cat(text,excess ? ")))" : "))"); check_not_null(text); double result = 1234.; check_equal(gty_svg_math_orientation(owner,tstr_to_v(text),&result),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); if (excess) check_equal(result,1234.); else check_within(result,1.117010721276371,1e-15); check_equal(owner->math_count,0u);
+        text = tstr_dup(excess ? "abs(abs(calc(" : "abs(calc("); check_not_null(text); for (unsigned i = 0u; i < 64u; ++i) { text = tstr_cat(text,i ? " + 1" : "1"); check_not_null(text); } text = tstr_cat(text,excess ? ")))" : "))"); check_not_null(text); double result = 1234.; check_equal(svg_math_orientation(owner,tstr_to_v(text),&result),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); if (excess) check_equal(result,1234.); else check_within(result,1.117010721276371,1e-15); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned excess = 0u; excess < 2u; ++excess) {
     it("bounds orientation nesting at the existing32 levels excess=%u",excess) {
-        text = tstr_new(); check_not_null(text); for (unsigned i = 0u; i < GTY_SVG_DEPTH+excess; ++i) { text = tstr_cat(text,"calc("); check_not_null(text); } text = tstr_cat(text,"90"); check_not_null(text); for (unsigned i = 0u; i < GTY_SVG_DEPTH+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } double result = 1234.; check_equal(gty_svg_math_orientation(owner,tstr_to_v(text),&result),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); if (excess) check_equal(result,1234.); else check_equal(result,1.5707963267948966); check_equal(owner->math_count,0u);
+        text = tstr_new(); check_not_null(text); for (unsigned i = 0u; i < SVG_DEPTH+excess; ++i) { text = tstr_cat(text,"calc("); check_not_null(text); } text = tstr_cat(text,"90"); check_not_null(text); for (unsigned i = 0u; i < SVG_DEPTH+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } double result = 1234.; check_equal(svg_math_orientation(owner,tstr_to_v(text),&result),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); if (excess) check_equal(result,1234.); else check_equal(result,1.5707963267948966); check_equal(owner->math_count,0u);
     }
     }
     it("folds repeated orientations beside a full immutable length pool without retaining instructions") {
-        gty_svg_tile_length prior; check_equal(gty_svg_math_used_length(owner,vstr_from_cstr("calc(25% + 1px)"),&prior),GTY_OK); owner->math_count = GTY_SVG_MATH_DOCUMENT_OPS; uint64_t hash = orientation_pool_hash(owner);
-        for (unsigned i = 0u; i < 64u; ++i) { double result; check_equal(gty_svg_math_orientation(owner,vstr_from_cstr("calc(45 + 45)"),&result),GTY_OK); check_equal(result,1.5707963267948966); check_equal(owner->math_count,(unsigned)GTY_SVG_MATH_DOCUMENT_OPS); check_equal(orientation_pool_hash(owner),hash); check_equal(owner->glyph_work,UINT64_C(0)); }
+        svg_tile_length prior; check_equal(svg_math_used_length(owner,vstr_from_cstr("calc(25% + 1px)"),&prior),CLEARTTY_OK); owner->math_count = SVG_MATH_DOCUMENT_OPS; uint64_t hash = orientation_pool_hash(owner);
+        for (unsigned i = 0u; i < 64u; ++i) { double result; check_equal(svg_math_orientation(owner,vstr_from_cstr("calc(45 + 45)"),&result),CLEARTTY_OK); check_equal(result,1.5707963267948966); check_equal(owner->math_count,(unsigned)SVG_MATH_DOCUMENT_OPS); check_equal(orientation_pool_hash(owner),hash); check_equal(owner->glyph_work,UINT64_C(0)); }
     }
 }
 suite("bounded CSS gradient angle mathematics") {
     static tstr text;
-    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = gty_heap_allocator(); owner->glyph_work = owner->work_left = UINT64_MAX; }
+    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = cleartty_heap_allocator(); owner->glyph_work = owner->work_left = UINT64_MAX; }
     after_each() { check_equal(owner->temp_bytes,(size_t)0u); free(owner); owner = NULL; tstr_free(text); text = NULL; }
     for (unsigned i = 0; i < sizeof(angles)/sizeof(*angles); ++i) {
     it("reduces context-independent mixed angle units and nested typed arithmetic to degrees case=%u",i) {
-        double result = NAN; check_equal(gty_svg_math_angle(owner,vstr_from_cstr(angles[i].text),&result),GTY_OK); check_within(result,angles[i].degrees,fabs(angles[i].degrees)*2e-15+1e-323); check_equal(owner->math_count,0u); check_equal(owner->glyph_work,UINT64_MAX);
+        double result = NAN; check_equal(svg_math_angle(owner,vstr_from_cstr(angles[i].text),&result),CLEARTTY_OK); check_within(result,angles[i].degrees,fabs(angles[i].degrees)*2e-15+1e-323); check_equal(owner->math_count,0u); check_equal(owner->glyph_work,UINT64_MAX);
     }
     }
     for (unsigned small = 0; small < 2u; ++small) {
     it("preserves tiny nonzero atan2 angles or fails actual zero-producing underflow small=%u",small) {
-        double result = 1234.; check_equal(gty_svg_math_angle(owner,vstr_from_cstr(small ? "atan2(pow(1e-160,2),1000000*1000000)" : "atan2(1e-300,1000000*1000000)"),&result),small ? GTY_CAPACITY_EXCEEDED : GTY_OK); if (small) check_equal(result,1234.); else { check_greater(result,0.); check_less(result,1e-308); } check_equal(owner->math_count,0u);
+        double result = 1234.; check_equal(svg_math_angle(owner,vstr_from_cstr(small ? "atan2(pow(1e-160,2),1000000*1000000)" : "atan2(1e-300,1000000*1000000)"),&result),small ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); if (small) check_equal(result,1234.); else { check_greater(result,0.); check_less(result,1e-308); } check_equal(owner->math_count,0u);
     }
     }
     for (unsigned i = 0; i < sizeof(invalid_angles)/sizeof(*invalid_angles); ++i) {
     it("rejects invalid angle syntax types and zero division without touching prior length bytecode case=%u",i) {
-        gty_svg_tile_length prior; check_equal(gty_svg_math_length(owner,vstr_from_cstr("calc(50% + 1px)"),&prior),GTY_OK); unsigned checkpoint = owner->math_count; double result = 1234.; check_equal(gty_svg_math_angle(owner,vstr_from_cstr(invalid_angles[i]),&result),GTY_INVALID_DATA); check_equal(result,1234.); check_equal(owner->math_count,checkpoint); check_equal(gty_svg_math_evaluate(owner,prior.math,8.,&result),GTY_OK); check_equal(result,5.);
+        svg_tile_length prior; check_equal(svg_math_length(owner,vstr_from_cstr("calc(50% + 1px)"),&prior),CLEARTTY_OK); unsigned checkpoint = owner->math_count; double result = 1234.; check_equal(svg_math_angle(owner,vstr_from_cstr(invalid_angles[i]),&result),CLEARTTY_INVALID_DATA); check_equal(result,1234.); check_equal(owner->math_count,checkpoint); check_equal(svg_math_evaluate(owner,prior.math,8.,&result),CLEARTTY_OK); check_equal(result,5.);
     }
     }
     for (unsigned i = 3u; i < sizeof(angles)/sizeof(*angles); ++i) {
     it("keeps angle units out of the length grammar even inside nested or zero-valued math case=%u",i) {
-        gty_svg_tile_length actual,original; memset(&actual,0x5a,sizeof(actual)); memcpy(&original,&actual,sizeof(actual)); check_equal(gty_svg_math_length(owner,vstr_from_cstr(angles[i].text),&actual),GTY_INVALID_DATA); check_equal(&actual,&original,sizeof(actual)); check_equal(owner->math_count,0u);
+        svg_tile_length actual,original; memset(&actual,0x5a,sizeof(actual)); memcpy(&original,&actual,sizeof(actual)); check_equal(svg_math_length(owner,vstr_from_cstr(angles[i].text),&actual),CLEARTTY_INVALID_DATA); check_equal(&actual,&original,sizeof(actual)); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned form = 0; form < 2u; ++form) for (unsigned excess = 0; excess < 2u; ++excess) {
     it("bounds angle function and parenthesis nesting at32 levels form=%u excess=%u",form,excess) {
-        text = tstr_new(); check_not_null(text); for (unsigned i = 0; i < GTY_SVG_DEPTH+excess; ++i) { text = tstr_cat(text,!form || !i ? "calc(" : "("); check_not_null(text); } text = tstr_cat(text,"90deg"); check_not_null(text); for (unsigned i = 0; i < GTY_SVG_DEPTH+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } double result = 1234.; check_equal(gty_svg_math_angle(owner,tstr_to_v(text),&result),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); check_equal(result,excess ? 1234. : 90.); check_equal(owner->math_count,0u);
+        text = tstr_new(); check_not_null(text); for (unsigned i = 0; i < SVG_DEPTH+excess; ++i) { text = tstr_cat(text,!form || !i ? "calc(" : "("); check_not_null(text); } text = tstr_cat(text,"90deg"); check_not_null(text); for (unsigned i = 0; i < SVG_DEPTH+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } double result = 1234.; check_equal(svg_math_angle(owner,tstr_to_v(text),&result),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); check_equal(result,excess ? 1234. : 90.); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned excess = 0; excess < 2u; ++excess) {
     it("bounds constant angle operations even though no bytecode is retained excess=%u",excess) {
-        text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0; i < GTY_SVG_MATH_EXPRESSION_OPS/2u+excess; ++i) { text = tstr_append_format(text,"{}1deg",i ? " + " : ""); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text); double result = 1234.; check_equal(gty_svg_math_angle(owner,tstr_to_v(text),&result),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); check_equal(result,excess ? 1234. : 64.); check_equal(owner->math_count,0u);
+        text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0; i < SVG_MATH_EXPRESSION_OPS/2u+excess; ++i) { text = tstr_append_format(text,"{}1deg",i ? " + " : ""); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text); double result = 1234.; check_equal(svg_math_angle(owner,tstr_to_v(text),&result),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); check_equal(result,excess ? 1234. : 64.); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned kind = 0; kind < 6u; ++kind) {
     it("propagates angle numeric overflow positive underflow and token magnitude failures kind=%u",kind) {
-        static const char *bad[] = {"calc(10000000deg*10000000)","calc(1deg/1e-300)","calc(1e-300deg*1e-300)","calc(0deg + 1e-301deg)","10000001deg","calc(1deg/(1e-300*1e-300))"}; double result = 1234.; check_equal(gty_svg_math_angle(owner,vstr_from_cstr(bad[kind]),&result),GTY_CAPACITY_EXCEEDED); check_equal(result,1234.); check_equal(owner->math_count,0u);
+        static const char *bad[] = {"calc(10000000deg*10000000)","calc(1deg/1e-300)","calc(1e-300deg*1e-300)","calc(0deg + 1e-301deg)","10000001deg","calc(1deg/(1e-300*1e-300))"}; double result = 1234.; check_equal(svg_math_angle(owner,vstr_from_cstr(bad[kind]),&result),CLEARTTY_CAPACITY_EXCEEDED); check_equal(result,1234.); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned excess = 0; excess < 2u; ++excess) {
     it("charges exact angle parse work and leaves output unchanged at one-less budget excess=%u",excess) {
-        vstr input = vstr_from_cstr("clamp(none,45deg + .125turn,1turn)"); owner->work_left = input.len-excess; owner->glyph_work = 0u; double result = 1234.; check_equal(gty_svg_math_angle(owner,input,&result),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); check_equal(result,excess ? 1234. : 90.); check_equal(owner->work_left,excess ? (uint64_t)input.len-1u : UINT64_C(0)); check_equal(owner->glyph_work,UINT64_C(0)); check_equal(owner->math_count,0u);
+        vstr input = vstr_from_cstr("clamp(none,45deg + .125turn,1turn)"); owner->work_left = input.len-excess; owner->glyph_work = 0u; double result = 1234.; check_equal(svg_math_angle(owner,input,&result),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); check_equal(result,excess ? 1234. : 90.); check_equal(owner->work_left,excess ? (uint64_t)input.len-1u : UINT64_C(0)); check_equal(owner->glyph_work,UINT64_C(0)); check_equal(owner->math_count,0u);
     }
     }
     it("does not consume the document bytecode pool when reducing repeated angles beside a full length pool") {
-        gty_svg_tile_length value; for (unsigned i = 0; i < GTY_SVG_MATH_DOCUMENT_OPS; ++i) check_equal(gty_svg_math_length(owner,vstr_from_cstr("calc(1px)"),&value),GTY_OK);
-        for (unsigned i = 0; i < 64u; ++i) { double result; check_equal(gty_svg_math_angle(owner,vstr_from_cstr("calc(45deg + .125turn)"),&result),GTY_OK); check_equal(result,90.); check_equal(owner->math_count,(unsigned)GTY_SVG_MATH_DOCUMENT_OPS); }
-        double prior; check_equal(gty_svg_math_evaluate(owner,value.math,0.,&prior),GTY_OK); check_equal(prior,1.);
+        svg_tile_length value; for (unsigned i = 0; i < SVG_MATH_DOCUMENT_OPS; ++i) check_equal(svg_math_length(owner,vstr_from_cstr("calc(1px)"),&value),CLEARTTY_OK);
+        for (unsigned i = 0; i < 64u; ++i) { double result; check_equal(svg_math_angle(owner,vstr_from_cstr("calc(45deg + .125turn)"),&result),CLEARTTY_OK); check_equal(result,90.); check_equal(owner->math_count,(unsigned)SVG_MATH_DOCUMENT_OPS); }
+        double prior; check_equal(svg_math_evaluate(owner,value.math,0.,&prior),CLEARTTY_OK); check_equal(prior,1.);
     }
     it("keeps mutated angle grammar bounded without publishing invalid output or retaining bytecode") {
         uint32_t seed = UINT32_C(0x7a9214c3); unsigned accepted = 0u,rejected = 0u; static const char alphabet[] = "0129degtrun%px()+-*/,. \t";
         for (unsigned run = 0; run < 16u; ++run) for (unsigned i = 3u; i < sizeof(angles)/sizeof(*angles); ++i) {
-            char input[128]; size_t length = strlen(angles[i].text); check_less(length,sizeof(input)); memcpy(input,angles[i].text,length); seed = seed*UINT32_C(1664525)+UINT32_C(1013904223); size_t at = seed%length; seed = seed*UINT32_C(1664525)+UINT32_C(1013904223); input[at] = alphabet[seed%(sizeof(alphabet)-1u)]; double result = 1234.; gty_status status = gty_svg_math_angle(owner,vstr_from_buf(input,length),&result);
-            if (status == GTY_OK) { ++accepted; check_true(isfinite(result)); check_less_equal(fabs(result),1e12); }
-            else { ++rejected; check_true(status == GTY_INVALID_DATA || status == GTY_CAPACITY_EXCEEDED); check_equal(result,1234.); }
+            char input[128]; size_t length = strlen(angles[i].text); check_less(length,sizeof(input)); memcpy(input,angles[i].text,length); seed = seed*UINT32_C(1664525)+UINT32_C(1013904223); size_t at = seed%length; seed = seed*UINT32_C(1664525)+UINT32_C(1013904223); input[at] = alphabet[seed%(sizeof(alphabet)-1u)]; double result = 1234.; cleartty_status status = svg_math_angle(owner,vstr_from_buf(input,length),&result);
+            if (status == CLEARTTY_OK) { ++accepted; check_true(isfinite(result)); check_less_equal(fabs(result),1e12); }
+            else { ++rejected; check_true(status == CLEARTTY_INVALID_DATA || status == CLEARTTY_CAPACITY_EXCEEDED); check_equal(result,1234.); }
             check_equal(owner->math_count,0u);
         }
         check_greater(accepted,5u); check_greater(rejected,50u);
@@ -527,11 +527,11 @@ suite("bounded CSS gradient angle mathematics") {
 }
 suite("fixed-reference SVG length mathematics") {
     static tstr text;
-    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = gty_heap_allocator(); owner->glyph_work = 0u; owner->work_left = UINT64_MAX; }
+    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = cleartty_heap_allocator(); owner->glyph_work = 0u; owner->work_left = UINT64_MAX; }
     after_each() { check_equal(owner->temp_bytes,(size_t)0u); free(owner); owner = NULL; tstr_free(text); text = NULL; }
     for (unsigned i = 0u; i < sizeof(expressions)/sizeof(*expressions); ++i) for (unsigned reference = 0u; reference < 5u; ++reference) {
     it("folds typed math at an explicit reference against independent numeric oracles without glyph work case=%u reference=%u",i,reference) {
-        static const double references[] = {-16,0,8,40,128}; owner->math_count = GTY_SVG_MATH_DOCUMENT_OPS; double value = 1234.; check_equal(gty_svg_math_resolved_length(owner,vstr_from_cstr(expressions[i].text),references[reference],&value),GTY_OK); check_within(value,expressions[i].expected[reference],1e-12); check_equal(owner->glyph_work,UINT64_C(0)); check_equal(owner->math_count,(unsigned)GTY_SVG_MATH_DOCUMENT_OPS);
+        static const double references[] = {-16,0,8,40,128}; owner->math_count = SVG_MATH_DOCUMENT_OPS; double value = 1234.; check_equal(svg_math_resolved_length(owner,vstr_from_cstr(expressions[i].text),references[reference],&value),CLEARTTY_OK); check_within(value,expressions[i].expected[reference],1e-12); check_equal(owner->glyph_work,UINT64_C(0)); check_equal(owner->math_count,(unsigned)SVG_MATH_DOCUMENT_OPS);
     }
     }
     static const struct { const char *source; double value; } roots[] = {
@@ -542,205 +542,205 @@ suite("fixed-reference SVG length mathematics") {
     };
     for (unsigned i = 0u; i < sizeof(roots)/sizeof(*roots); ++i) {
     it("folds literal percentages Number roots and whole root dimension functions case=%u",i) {
-        double value = 1234.; check_equal(gty_svg_math_resolved_length(owner,vstr_from_cstr(roots[i].source),1024.,&value),GTY_OK); check_within(value,roots[i].value,1e-12); check_equal(owner->math_count,0u); check_equal(owner->glyph_work,UINT64_C(0));
+        double value = 1234.; check_equal(svg_math_resolved_length(owner,vstr_from_cstr(roots[i].source),1024.,&value),CLEARTTY_OK); check_within(value,roots[i].value,1e-12); check_equal(owner->math_count,0u); check_equal(owner->glyph_work,UINT64_C(0));
     }
     }
     static const char *bad[] = {"pi","e","calc(1px + 1)","calc(1deg)","calc(1s)","calc(sin(1px)*1px)","calc(pi%*1px)","calc(1.px)","calc(64px/sign(50% - 512px))","calc(sin(asin(2*sign(25%)))*1px)","calc(pow(log(sign(25% - 512px)),0)*1px)"};
     for (unsigned i = 0u; i < sizeof(bad)/sizeof(*bad); ++i) {
     it("rejects syntax types and actual referenced domains without publishing a result or touching mask views case=%u",i) {
-        owner->math_count = GTY_SVG_MATH_DOCUMENT_OPS; double value = 1234.; check_equal(gty_svg_math_resolved_length(owner,vstr_from_cstr(bad[i]),1024.,&value),GTY_INVALID_DATA); check_equal(value,1234.); check_equal(owner->math_count,(unsigned)GTY_SVG_MATH_DOCUMENT_OPS);
+        owner->math_count = SVG_MATH_DOCUMENT_OPS; double value = 1234.; check_equal(svg_math_resolved_length(owner,vstr_from_cstr(bad[i]),1024.,&value),CLEARTTY_INVALID_DATA); check_equal(value,1234.); check_equal(owner->math_count,(unsigned)SVG_MATH_DOCUMENT_OPS);
     }
     }
     for (unsigned kind = 0u; kind < 3u; ++kind) {
     it("rejects nonfinite or out-of-range references before charging source work kind=%u",kind) {
-        static const double references[] = {NAN,INFINITY,1e13}; double value = 1234.; check_equal(gty_svg_math_resolved_length(owner,vstr_from_cstr("100%"),references[kind],&value),GTY_INVALID_DATA); check_equal(value,1234.); check_equal(owner->work_left,UINT64_MAX);
+        static const double references[] = {NAN,INFINITY,1e13}; double value = 1234.; check_equal(svg_math_resolved_length(owner,vstr_from_cstr("100%"),references[kind],&value),CLEARTTY_INVALID_DATA); check_equal(value,1234.); check_equal(owner->work_left,UINT64_MAX);
     }
     }
     for (unsigned tiny = 0u; tiny < 2u; ++tiny) {
     it("preserves tiny referenced values and fails actual zero-producing underflow tiny=%u",tiny) {
-        double value = 1234.; check_equal(gty_svg_math_resolved_length(owner,vstr_from_cstr("1e-300%"),tiny ? 1e-24 : 1e-20,&value),tiny ? GTY_CAPACITY_EXCEEDED : GTY_OK); if (tiny) check_equal(value,1234.); else { check_greater(value,0.); check_within(value,1e-322,1e-323); }
+        double value = 1234.; check_equal(svg_math_resolved_length(owner,vstr_from_cstr("1e-300%"),tiny ? 1e-24 : 1e-20,&value),tiny ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); if (tiny) check_equal(value,1234.); else { check_greater(value,0.); check_within(value,1e-322,1e-323); }
     }
     }
     for (unsigned excess = 0u; excess < 2u; ++excess) {
     it("admits128 fixed-reference instructions and rejects instruction overflow without document pool use excess=%u",excess) {
-        text = tstr_dup("abs(calc("); check_not_null(text); for (unsigned i = 0u; i < 64u+excess; ++i) { text = tstr_cat(text,i ? " + 1%" : "1%"); check_not_null(text); } text = tstr_cat(text,"))"); check_not_null(text); double value = 1234.; check_equal(gty_svg_math_resolved_length(owner,tstr_to_v(text),100.,&value),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); check_equal(value,excess ? 1234. : 64.); check_equal(owner->math_count,0u);
+        text = tstr_dup("abs(calc("); check_not_null(text); for (unsigned i = 0u; i < 64u+excess; ++i) { text = tstr_cat(text,i ? " + 1%" : "1%"); check_not_null(text); } text = tstr_cat(text,"))"); check_not_null(text); double value = 1234.; check_equal(svg_math_resolved_length(owner,tstr_to_v(text),100.,&value),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); check_equal(value,excess ? 1234. : 64.); check_equal(owner->math_count,0u);
     }
     it("bounds fixed-reference nesting without partial results excess=%u",excess) {
-        text = tstr_new(); check_not_null(text); for (unsigned i = 0u; i < GTY_SVG_DEPTH+excess; ++i) { text = tstr_cat(text,"calc("); check_not_null(text); } text = tstr_cat(text,"25%"); check_not_null(text); for (unsigned i = 0u; i < GTY_SVG_DEPTH+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } double value = 1234.; check_equal(gty_svg_math_resolved_length(owner,tstr_to_v(text),128.,&value),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); check_equal(value,excess ? 1234. : 32.);
+        text = tstr_new(); check_not_null(text); for (unsigned i = 0u; i < SVG_DEPTH+excess; ++i) { text = tstr_cat(text,"calc("); check_not_null(text); } text = tstr_cat(text,"25%"); check_not_null(text); for (unsigned i = 0u; i < SVG_DEPTH+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } double value = 1234.; check_equal(svg_math_resolved_length(owner,tstr_to_v(text),128.,&value),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); check_equal(value,excess ? 1234. : 32.);
     }
     it("requires the exact document compile budget without substituting glyph work excess=%u",excess) {
-        vstr source = vstr_from_cstr("calc(25% + 128px)"); owner->work_left = source.len-excess; double value = 1234.; check_equal(gty_svg_math_resolved_length(owner,source,1024.,&value),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); check_equal(value,excess ? 1234. : 384.); if (!excess) check_equal(owner->work_left,UINT64_C(0)); check_equal(owner->glyph_work,UINT64_C(0));
+        vstr source = vstr_from_cstr("calc(25% + 128px)"); owner->work_left = source.len-excess; double value = 1234.; check_equal(svg_math_resolved_length(owner,source,1024.,&value),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); check_equal(value,excess ? 1234. : 384.); if (!excess) check_equal(owner->work_left,UINT64_C(0)); check_equal(owner->glyph_work,UINT64_C(0));
     }
     }
     it("rejects a finite used dimension beyond the geometry bound before publication") {
-        double value = 1234.; check_equal(gty_svg_math_resolved_length(owner,vstr_from_cstr("calc(100%*1000000)"),1024.,&value),GTY_CAPACITY_EXCEEDED); check_equal(value,1234.); check_equal(owner->math_count,0u);
+        double value = 1234.; check_equal(svg_math_resolved_length(owner,vstr_from_cstr("calc(100%*1000000)"),1024.,&value),CLEARTTY_CAPACITY_EXCEEDED); check_equal(value,1234.); check_equal(owner->math_count,0u);
     }
 }
 
 suite("bounded CSS mask length mathematics") {
-    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = gty_heap_allocator(); owner->glyph_work = owner->work_left = UINT64_MAX; }
+    before_each() { owner = calloc(1u,sizeof(*owner)); check_not_null(owner); owner->memory.allocator = cleartty_heap_allocator(); owner->glyph_work = owner->work_left = UINT64_MAX; }
     after_each() { check_equal(owner->temp_bytes,(size_t)0u); free(owner); owner = NULL; }
     for (unsigned i = 0; i < sizeof(expressions)/sizeof(*expressions); ++i) for (unsigned reference = 0; reference < 5u; ++reference) {
     it("evaluates typed math against independent fixed/percentage/negative-space values expression=%u reference=%u",i,reference) {
-        static const double references[] = {-16,0,8,40,128}; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(expressions[i].text),&value),GTY_OK); check_equal(value.unit,GTY_SVG_TILE_MATH); double actual = NAN; check_equal(gty_svg_math_evaluate(owner,value.math,references[reference],&actual),GTY_OK); check_within(actual,expressions[i].expected[reference],1e-12);
+        static const double references[] = {-16,0,8,40,128}; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(expressions[i].text),&value),CLEARTTY_OK); check_equal(value.unit,SVG_TILE_MATH); double actual = NAN; check_equal(svg_math_evaluate(owner,value.math,references[reference],&actual),CLEARTTY_OK); check_within(actual,expressions[i].expected[reference],1e-12);
     }
     }
     for (unsigned kind = 0u; kind < 3u; ++kind) {
     it("defers scalar sign divisors until their percentage reference is resolved and preserves failure outputs kind=%u",kind) {
-        static const char *values[] = {"calc(4px/sign(25% - 2px))","calc(4px/(sign(25% - 2px) + 1))","calc(4px/abs(sign(25% - 2px)))"}; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(values[kind]),&value),GTY_OK);
-        static const double refs[] = {0.,8.,40.}; for (unsigned i = 0; i < 3u; ++i) { double result = 1234.; bool zero = kind == 1u ? i == 0u : i == 1u; check_equal(gty_svg_math_evaluate(owner,value.math,refs[i],&result),zero ? GTY_INVALID_DATA : GTY_OK); if (zero) check_equal(result,1234.); else check_equal(result,kind == 0u && i == 0u ? -4. : kind == 1u && i == 2u ? 2. : 4.); }
+        static const char *values[] = {"calc(4px/sign(25% - 2px))","calc(4px/(sign(25% - 2px) + 1))","calc(4px/abs(sign(25% - 2px)))"}; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(values[kind]),&value),CLEARTTY_OK);
+        static const double refs[] = {0.,8.,40.}; for (unsigned i = 0; i < 3u; ++i) { double result = 1234.; bool zero = kind == 1u ? i == 0u : i == 1u; check_equal(svg_math_evaluate(owner,value.math,refs[i],&result),zero ? CLEARTTY_INVALID_DATA : CLEARTTY_OK); if (zero) check_equal(result,1234.); else check_equal(result,kind == 0u && i == 0u ? -4. : kind == 1u && i == 2u ? 2. : 4.); }
     }
     }
     for (int base = -4; base <= 4; ++base) for (int exponent = -4; exponent <= 6; ++exponent) {
         if (!base && exponent < 0) continue;
     it("matches bounded integer and reciprocal power oracles including signs and zero exponent base=%d exponent=%d",base,exponent) {
-        int product = 1; for (int i = 0; i < (exponent < 0 ? -exponent : exponent); ++i) product *= base; double expected = exponent < 0 ? 1./product : product; tstr text = tstr_format("calc(pow({},{})*1px)",base,exponent); check_not_null(text); gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&value),GTY_OK); tstr_free(text); double result; check_equal(gty_svg_math_evaluate(owner,value.math,16.,&result),GTY_OK); check_within(result,expected,fabs(expected)*2e-15+1e-300);
+        int product = 1; for (int i = 0; i < (exponent < 0 ? -exponent : exponent); ++i) product *= base; double expected = exponent < 0 ? 1./product : product; tstr text = tstr_format("calc(pow({},{})*1px)",base,exponent); check_not_null(text); svg_tile_length value; check_equal(svg_math_length(owner,tstr_to_v(text),&value),CLEARTTY_OK); tstr_free(text); double result; check_equal(svg_math_evaluate(owner,value.math,16.,&result),CLEARTTY_OK); check_within(result,expected,fabs(expected)*2e-15+1e-300);
     }
     }
     for (unsigned excess = 0; excess < 2u; ++excess) {
     it("bounds exponent operands operators and enclosing scalar math at exactly128 instructions excess=%u",excess) {
-        tstr text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0; i < 3u+excess; ++i) { text = tstr_cat(text,"abs("); check_not_null(text); } for (unsigned i = 0; i < 31u; ++i) { text = tstr_append_format(text,"{}pow(1,2)",i ? " + " : ""); check_not_null(text); } for (unsigned i = 0; i < 3u+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } text = tstr_cat(text,"*1px)"); check_not_null(text); gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&value),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); tstr_free(text); if (excess) check_equal(owner->math_count,0u); else { check_equal(value.math.count,128u); double result; check_equal(gty_svg_math_evaluate(owner,value.math,16.,&result),GTY_OK); check_equal(result,31.); }
+        tstr text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0; i < 3u+excess; ++i) { text = tstr_cat(text,"abs("); check_not_null(text); } for (unsigned i = 0; i < 31u; ++i) { text = tstr_append_format(text,"{}pow(1,2)",i ? " + " : ""); check_not_null(text); } for (unsigned i = 0; i < 3u+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } text = tstr_cat(text,"*1px)"); check_not_null(text); svg_tile_length value; check_equal(svg_math_length(owner,tstr_to_v(text),&value),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); tstr_free(text); if (excess) check_equal(owner->math_count,0u); else { check_equal(value.math.count,128u); double result; check_equal(svg_math_evaluate(owner,value.math,16.,&result),CLEARTTY_OK); check_equal(result,31.); }
     }
     }
     for (unsigned excess = 0; excess < 2u; ++excess) {
     it("enforces32-level nesting across type-changing forward and inverse calls excess=%u",excess) {
-        tstr text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0; i < 31u+excess; ++i) { text = tstr_cat(text,i%2u ? "asin(" : "sin("); check_not_null(text); } text = tstr_cat(text,"0"); check_not_null(text); for (unsigned i = 0; i < 31u+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } text = tstr_cat(text,"*1px)"); check_not_null(text); gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&value),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); tstr_free(text); if (excess) check_equal(owner->math_count,0u); else { double result; check_equal(gty_svg_math_evaluate(owner,value.math,8.,&result),GTY_OK); check_equal(result,0.); }
+        tstr text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0; i < 31u+excess; ++i) { text = tstr_cat(text,i%2u ? "asin(" : "sin("); check_not_null(text); } text = tstr_cat(text,"0"); check_not_null(text); for (unsigned i = 0; i < 31u+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } text = tstr_cat(text,"*1px)"); check_not_null(text); svg_tile_length value; check_equal(svg_math_length(owner,tstr_to_v(text),&value),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); tstr_free(text); if (excess) check_equal(owner->math_count,0u); else { double result; check_equal(svg_math_evaluate(owner,value.math,8.,&result),CLEARTTY_OK); check_equal(result,0.); }
     }
     }
     for (unsigned kind = 0; kind < 3u; ++kind) for (int quadrant = -16; quadrant <= 16; ++quadrant) {
     it("uses exact angle quadrants and rejects tangent poles without unit guessing kind=%u quadrant=%d",kind,quadrant) {
-        static const char *functions[] = {"sin","cos","tan"}; static const int sine[] = {0,1,0,-1},cosine[] = {1,0,-1,0}; unsigned q = (unsigned)((quadrant%4+4)%4); tstr text = tstr_format("calc({}({}deg)*1px)",functions[kind],quadrant*90); check_not_null(text); gty_svg_tile_length value; bool pole = kind == 2u && quadrant%2 != 0; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&value),pole ? GTY_INVALID_DATA : GTY_OK); tstr_free(text); if (pole) check_equal(owner->math_count,0u); else { double result; check_equal(gty_svg_math_evaluate(owner,value.math,8.,&result),GTY_OK); check_equal(result,(double)(kind == 0u ? sine[q] : kind == 1u ? cosine[q] : 0)); }
+        static const char *functions[] = {"sin","cos","tan"}; static const int sine[] = {0,1,0,-1},cosine[] = {1,0,-1,0}; unsigned q = (unsigned)((quadrant%4+4)%4); tstr text = tstr_format("calc({}({}deg)*1px)",functions[kind],quadrant*90); check_not_null(text); svg_tile_length value; bool pole = kind == 2u && quadrant%2 != 0; check_equal(svg_math_length(owner,tstr_to_v(text),&value),pole ? CLEARTTY_INVALID_DATA : CLEARTTY_OK); tstr_free(text); if (pole) check_equal(owner->math_count,0u); else { double result; check_equal(svg_math_evaluate(owner,value.math,8.,&result),CLEARTTY_OK); check_equal(result,(double)(kind == 0u ? sine[q] : kind == 1u ? cosine[q] : 0)); }
     }
     }
     for (unsigned kind = 0; kind < 2u; ++kind) {
     it("keeps representable near-quadrant inputs distinct from exact axes kind=%u",kind) {
-        const char *text = kind ? "calc(tan(90.00000001deg)*1px)" : "calc(cos(90.000000000001deg)*1px)"; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(text),&value),GTY_OK); double result; check_equal(gty_svg_math_evaluate(owner,value.math,8.,&result),GTY_OK); check_less(result,0.); if (kind) { check_greater(result,-1e11); check_less(result,-1e8); }
+        const char *text = kind ? "calc(tan(90.00000001deg)*1px)" : "calc(cos(90.000000000001deg)*1px)"; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(text),&value),CLEARTTY_OK); double result; check_equal(svg_math_evaluate(owner,value.math,8.,&result),CLEARTTY_OK); check_less(result,0.); if (kind) { check_greater(result,-1e11); check_less(result,-1e8); }
     }
     }
     for (unsigned kind = 0; kind < 3u; ++kind) {
     it("checks inverse and tangent domains after resolving percentage-dependent arguments kind=%u",kind) {
-        static const char *values[] = {"calc(sin(asin(2*sign(25%)))*1px)","calc(cos(acos(2*sign(25%)))*1px)","calc(tan(asin(sign(25%)))*1px)"}; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(values[kind]),&value),GTY_OK); static const double refs[] = {-16,0,16}; for (unsigned i = 0; i < 3u; ++i) { double result = 1234.; check_equal(gty_svg_math_evaluate(owner,value.math,refs[i],&result),i == 1u ? GTY_OK : GTY_INVALID_DATA); check_equal(result,i == 1u ? 0. : 1234.); }
+        static const char *values[] = {"calc(sin(asin(2*sign(25%)))*1px)","calc(cos(acos(2*sign(25%)))*1px)","calc(tan(asin(sign(25%)))*1px)"}; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(values[kind]),&value),CLEARTTY_OK); static const double refs[] = {-16,0,16}; for (unsigned i = 0; i < 3u; ++i) { double result = 1234.; check_equal(svg_math_evaluate(owner,value.math,refs[i],&result),i == 1u ? CLEARTTY_OK : CLEARTTY_INVALID_DATA); check_equal(result,i == 1u ? 0. : 1234.); }
     }
     }
     for (unsigned kind = 0; kind < 2u; ++kind) {
     it("fails excessive finite tangent values instead of censoring them kind=%u",kind) {
-        gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(kind ? "calc(tan(90.000000000001deg)*1px)" : "calc(tan(pi/2)*1px)"),&value),GTY_CAPACITY_EXCEEDED); check_equal(owner->math_count,0u);
+        svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(kind ? "calc(tan(90.000000000001deg)*1px)" : "calc(tan(pi/2)*1px)"),&value),CLEARTTY_CAPACITY_EXCEEDED); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned kind = 0u; kind < 5u; ++kind) {
     it("propagates reference-dependent exponent and logarithm domain errors without replacing the output kind=%u",kind) {
-        static const char *values[] = {"calc(sqrt(sign(25%))*1px)","calc(log(sign(25%))*1px)","calc(pow(0,sign(25%))*1px)","calc(log(4,sign(25%) + 1)*1px)","calc(pow(log(sign(25%)),0)*1px)"}; static const double references[] = {-16.,0.,16.}; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(values[kind]),&value),GTY_OK); for (unsigned i = 0; i < 3u; ++i) { bool bad = kind == 0u || kind == 2u ? i == 0u : i < 2u; double result = 1234.; check_equal(gty_svg_math_evaluate(owner,value.math,references[i],&result),bad ? GTY_INVALID_DATA : GTY_OK); if (bad) check_equal(result,1234.); else check_equal(result,kind == 3u ? 2. : kind == 1u ? 0. : kind == 2u ? i == 1u ? 1. : 0. : i == 1u ? 0. : 1.); }
+        static const char *values[] = {"calc(sqrt(sign(25%))*1px)","calc(log(sign(25%))*1px)","calc(pow(0,sign(25%))*1px)","calc(log(4,sign(25%) + 1)*1px)","calc(pow(log(sign(25%)),0)*1px)"}; static const double references[] = {-16.,0.,16.}; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(values[kind]),&value),CLEARTTY_OK); for (unsigned i = 0; i < 3u; ++i) { bool bad = kind == 0u || kind == 2u ? i == 0u : i < 2u; double result = 1234.; check_equal(svg_math_evaluate(owner,value.math,references[i],&result),bad ? CLEARTTY_INVALID_DATA : CLEARTTY_OK); if (bad) check_equal(result,1234.); else check_equal(result,kind == 3u ? 2. : kind == 1u ? 0. : kind == 2u ? i == 1u ? 1. : 0. : i == 1u ? 0. : 1.); }
     }
     }
     for (unsigned kind = 0; kind < 3u; ++kind) {
     it("preserves representable small nonzero exponent results and rejects only zero-producing underflow kind=%u",kind) {
-        static const char *values[] = {"calc(pow(1e-160,2)*1px)","calc(sqrt(1e-300)*1px)","calc(exp(-700)*1px)"}; static const double expected[] = {1e-320,1e-150,9.8596765437597708e-305}; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(values[kind]),&value),GTY_OK); double result; check_equal(gty_svg_math_evaluate(owner,value.math,16.,&result),GTY_OK); check_greater(result,0.); check_within(result,expected[kind],expected[kind]*2e-14+5e-324);
+        static const char *values[] = {"calc(pow(1e-160,2)*1px)","calc(sqrt(1e-300)*1px)","calc(exp(-700)*1px)"}; static const double expected[] = {1e-320,1e-150,9.8596765437597708e-305}; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(values[kind]),&value),CLEARTTY_OK); double result; check_equal(svg_math_evaluate(owner,value.math,16.,&result),CLEARTTY_OK); check_greater(result,0.); check_within(result,expected[kind],expected[kind]*2e-14+5e-324);
     }
     }
     for (unsigned kind = 0; kind < 5u; ++kind) {
     it("rejects finite-profile exponent overflow underflow and magnitude excess atomically kind=%u",kind) {
-        static const char *values[] = {"calc(pow(10,13)*1px)","calc(pow(1e-300,2)*1px)","calc(exp(1000)*1px)","calc(exp(-1000)*1px)","calc(pow(2,1000000)*1px)"}; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(values[kind]),&value),GTY_CAPACITY_EXCEEDED); check_equal(owner->math_count,0u);
+        static const char *values[] = {"calc(pow(10,13)*1px)","calc(pow(1e-300,2)*1px)","calc(exp(1000)*1px)","calc(exp(-1000)*1px)","calc(pow(2,1000000)*1px)"}; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(values[kind]),&value),CLEARTTY_CAPACITY_EXCEEDED); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned strategy = 0; strategy < 4u; ++strategy) for (unsigned negative = 0; negative < 2u; ++negative) for (int numerator = -13; numerator <= 13; ++numerator) {
     it("matches integer rational rounding oracles across signs exact multiples and ties strategy=%u negative=%u numerator=%d",strategy,negative,numerator) {
-        static const char *strategies[] = {"nearest","up","down","to-zero"}; tstr text = tstr_format("round({},{}px/2,{}3px)",strategies[strategy],numerator,negative ? "-" : ""); check_not_null(text); gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&value),GTY_OK); tstr_free(text); double result; check_equal(gty_svg_math_evaluate(owner,value.math,16.,&result),GTY_OK); int lower = numerator >= 0 ? numerator/6 : -((5-numerator)/6),upper = numerator%6 ? lower+1 : lower,expected = strategy == 1u ? upper : strategy == 2u ? lower : strategy == 3u ? numerator < 0 ? upper : lower : numerator-lower*6 < upper*6-numerator ? lower : upper; check_equal(result,(double)expected*3.);
+        static const char *strategies[] = {"nearest","up","down","to-zero"}; tstr text = tstr_format("round({},{}px/2,{}3px)",strategies[strategy],numerator,negative ? "-" : ""); check_not_null(text); svg_tile_length value; check_equal(svg_math_length(owner,tstr_to_v(text),&value),CLEARTTY_OK); tstr_free(text); double result; check_equal(svg_math_evaluate(owner,value.math,16.,&result),CLEARTTY_OK); int lower = numerator >= 0 ? numerator/6 : -((5-numerator)/6),upper = numerator%6 ? lower+1 : lower,expected = strategy == 1u ? upper : strategy == 2u ? lower : strategy == 3u ? numerator < 0 ? upper : lower : numerator-lower*6 < upper*6-numerator ? lower : upper; check_equal(result,(double)expected*3.);
     }
     }
     for (unsigned excess = 0; excess < 2u; ++excess) {
     it("bounds variadic hypot at exactly128 emitted operations excess=%u",excess) {
-        tstr text = tstr_dup("hypot("); check_not_null(text); for (unsigned i = 0; i < 64u+excess; ++i) { text = tstr_append_format(text,"{}1px",i ? "," : ""); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text); gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&value),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); tstr_free(text); if (excess) check_equal(owner->math_count,0u); else { check_equal(value.math.count,128u); double result; check_equal(gty_svg_math_evaluate(owner,value.math,8.,&result),GTY_OK); check_within(result,8.,1e-13); }
+        tstr text = tstr_dup("hypot("); check_not_null(text); for (unsigned i = 0; i < 64u+excess; ++i) { text = tstr_append_format(text,"{}1px",i ? "," : ""); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text); svg_tile_length value; check_equal(svg_math_length(owner,tstr_to_v(text),&value),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); tstr_free(text); if (excess) check_equal(owner->math_count,0u); else { check_equal(value.math.count,128u); double result; check_equal(svg_math_evaluate(owner,value.math,8.,&result),CLEARTTY_OK); check_within(result,8.,1e-13); }
     }
     }
     it("evaluates small vector norms without squaring their components into zero") {
-        gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr("hypot(1e-300px,1e-300px)"),&value),GTY_OK); double result; check_equal(gty_svg_math_evaluate(owner,value.math,8.,&result),GTY_OK); check_greater(result,0.); check_within(result,1.4142135623730951e-300,1e-314);
+        svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr("hypot(1e-300px,1e-300px)"),&value),CLEARTTY_OK); double result; check_equal(svg_math_evaluate(owner,value.math,8.,&result),CLEARTTY_OK); check_greater(result,0.); check_within(result,1.4142135623730951e-300,1e-314);
     }
     for (unsigned kind = 0u; kind < 3u; ++kind) {
     it("resolves signed step percentages at use and rejects zero steps without partial output kind=%u",kind) {
-        static const char *values[] = {"round(10px,25%)","mod(10px,25%)","rem(10px,25%)"}; static const double refs[] = {-16,0,8,40,128},expected[][5] = {{12,0,10,10,0},{-2,0,0,0,10},{2,0,0,0,10}}; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(values[kind]),&value),GTY_OK); for (unsigned i = 0u; i < 5u; ++i) { double result = 1234.; check_equal(gty_svg_math_evaluate(owner,value.math,refs[i],&result),i == 1u ? GTY_INVALID_DATA : GTY_OK); check_equal(result,i == 1u ? 1234. : expected[kind][i]); }
+        static const char *values[] = {"round(10px,25%)","mod(10px,25%)","rem(10px,25%)"}; static const double refs[] = {-16,0,8,40,128},expected[][5] = {{12,0,10,10,0},{-2,0,0,0,10},{2,0,0,0,10}}; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(values[kind]),&value),CLEARTTY_OK); for (unsigned i = 0u; i < 5u; ++i) { double result = 1234.; check_equal(svg_math_evaluate(owner,value.math,refs[i],&result),i == 1u ? CLEARTTY_INVALID_DATA : CLEARTTY_OK); check_equal(result,i == 1u ? 1234. : expected[kind][i]); }
     }
     }
     for (unsigned kind = 0u; kind < 3u; ++kind) {
     it("fails norm overflow rounded magnitude overflow and unrepresentable open modulus endpoints kind=%u",kind) {
-        static const char *values[] = {"hypot(1000000px*1000000,1000000px*1000000)","round(up,1000000px*1000000,700000px*1000000)","mod(-1e-300px,1000000px*1000000)"}; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(values[kind]),&value),GTY_CAPACITY_EXCEEDED); check_equal(owner->math_count,0u);
+        static const char *values[] = {"hypot(1000000px*1000000,1000000px*1000000)","round(up,1000000px*1000000,700000px*1000000)","mod(-1e-300px,1000000px*1000000)"}; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(values[kind]),&value),CLEARTTY_CAPACITY_EXCEEDED); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned kind = 0; kind < 4u; ++kind) {
     it("keeps internal computed signed zeros and censors top-level zero for unary functions kind=%u",kind) {
-        static const char *values[] = {"calc(sign(0px* -1)*1px)","abs(0px* -1)","calc(min(0,sign(0px* -1))*1px)","calc(max(sign(0px* -1),0)*1px)"}; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(values[kind]),&value),GTY_OK); double result = 1.; check_equal(gty_svg_math_evaluate(owner,value.math,8.,&result),GTY_OK); check_equal(result,0.); check_false(signbit(result));
+        static const char *values[] = {"calc(sign(0px* -1)*1px)","abs(0px* -1)","calc(min(0,sign(0px* -1))*1px)","calc(max(sign(0px* -1),0)*1px)"}; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(values[kind]),&value),CLEARTTY_OK); double result = 1.; check_equal(svg_math_evaluate(owner,value.math,8.,&result),CLEARTTY_OK); check_equal(result,0.); check_false(signbit(result));
     }
     }
     for (unsigned excess = 0; excess < 2u; ++excess) {
     it("charges unary instructions to the exact128-op expression bound and rolls back excess=%u",excess) {
-        tstr text = tstr_new(); check_not_null(text); for (unsigned i = 0; i < 3u+excess; ++i) { text = tstr_cat(text,"abs("); check_not_null(text); } text = tstr_cat(text,"calc("); check_not_null(text); for (unsigned i = 0; i < 63u; ++i) { text = tstr_append_format(text,"{}1px",i ? " + " : ""); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text); for (unsigned i = 0; i < 3u+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&value),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); tstr_free(text); if (excess) check_equal(owner->math_count,0u); else { check_equal(value.math.count,128u); double result; check_equal(gty_svg_math_evaluate(owner,value.math,16.,&result),GTY_OK); check_equal(result,63.); }
+        tstr text = tstr_new(); check_not_null(text); for (unsigned i = 0; i < 3u+excess; ++i) { text = tstr_cat(text,"abs("); check_not_null(text); } text = tstr_cat(text,"calc("); check_not_null(text); for (unsigned i = 0; i < 63u; ++i) { text = tstr_append_format(text,"{}1px",i ? " + " : ""); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text); for (unsigned i = 0; i < 3u+excess; ++i) { text = tstr_cat(text,")"); check_not_null(text); } svg_tile_length value; check_equal(svg_math_length(owner,tstr_to_v(text),&value),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); tstr_free(text); if (excess) check_equal(owner->math_count,0u); else { check_equal(value.math.count,128u); double result; check_equal(svg_math_evaluate(owner,value.math,16.,&result),CLEARTTY_OK); check_equal(result,63.); }
     }
     }
     for (unsigned i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i) {
     it("rejects invalid numeric grammar/types/functions and zero division atomically case=%u",i) {
-        gty_svg_tile_length value,original; memset(&value,0x5a,sizeof(value)); memcpy(&original,&value,sizeof(value)); check_equal(gty_svg_math_length(owner,vstr_from_cstr(invalid[i]),&value),GTY_INVALID_DATA); check_equal(&value,&original,sizeof(value)); check_equal(owner->math_count,0u);
+        svg_tile_length value,original; memset(&value,0x5a,sizeof(value)); memcpy(&original,&value,sizeof(value)); check_equal(svg_math_length(owner,vstr_from_cstr(invalid[i]),&value),CLEARTTY_INVALID_DATA); check_equal(&value,&original,sizeof(value)); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned unit = 0; unit < 7u; ++unit) for (unsigned negative = 0; negative < 2u; ++negative) {
     it("converts absolute CSS units at96px/in without a font or device DPI unit=%u negative=%u",unit,negative) {
-        static const char *units[] = {"96px","1in","2.54cm","25.4mm","101.6Q","72pt","6pc"}; tstr text = tstr_format("{}{}",negative ? "-" : "",units[unit]); check_not_null(text); gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&value),GTY_OK); tstr_free(text); check_equal(value.unit,GTY_SVG_TILE_LENGTH); check_within(value.value,negative ? -96. : 96.,3e-14); check_equal(owner->math_count,0u); check_equal(value.math.count,0u);
+        static const char *units[] = {"96px","1in","2.54cm","25.4mm","101.6Q","72pt","6pc"}; tstr text = tstr_format("{}{}",negative ? "-" : "",units[unit]); check_not_null(text); svg_tile_length value; check_equal(svg_math_length(owner,tstr_to_v(text),&value),CLEARTTY_OK); tstr_free(text); check_equal(value.unit,SVG_TILE_LENGTH); check_within(value.value,negative ? -96. : 96.,3e-14); check_equal(owner->math_count,0u); check_equal(value.math.count,0u);
     }
     }
     for (unsigned reference = 0; reference < 5u; ++reference) {
     it("re-evaluates branch-dependent used sizes and edge offsets across changing and negative available space reference=%u",reference) {
-        static const double areas[] = {4,8,12,40,128}; double width = areas[reference]; gty_svg_tile_style style = {0}; gty_svg_tile_size size; check_equal(gty_svg_tile_parse_size(owner,vstr_from_cstr("clamp(6px,50%,20px) 2px"),&size),GTY_OK); memcpy(style.size,size.axis,sizeof(style.size)); check_equal(gty_svg_tile_parse_position(owner,vstr_from_cstr("right min(25%,2px) bottom calc(50% - 1px)"),style.position),GTY_OK);
-        gty_svg_tile_rect area = {10,20,width,8}; gty_svg_tiles tiles; check_equal(gty_svg_tiles_layout(owner,&style,4u,2u,area,&tiles),GTY_OK); double expected = fmax(6.,fmin(width*.5,20.)),space = width-expected; check_equal(tiles.axis[0].extent,expected); check_equal(tiles.axis[0].origin,10.+space-fmin(space*.25,2.)); check_equal(tiles.axis[1].origin,24.);
+        static const double areas[] = {4,8,12,40,128}; double width = areas[reference]; svg_tile_style style = {0}; svg_tile_size size; check_equal(svg_tile_parse_size(owner,vstr_from_cstr("clamp(6px,50%,20px) 2px"),&size),CLEARTTY_OK); memcpy(style.size,size.axis,sizeof(style.size)); check_equal(svg_tile_parse_position(owner,vstr_from_cstr("right min(25%,2px) bottom calc(50% - 1px)"),style.position),CLEARTTY_OK);
+        svg_tile_rect area = {10,20,width,8}; svg_tiles tiles; check_equal(svg_tiles_layout(owner,&style,4u,2u,area,&tiles),CLEARTTY_OK); double expected = fmax(6.,fmin(width*.5,20.)),space = width-expected; check_equal(tiles.axis[0].extent,expected); check_equal(tiles.axis[0].origin,10.+space-fmin(space*.25,2.)); check_equal(tiles.axis[1].origin,24.);
     }
     }
     for (unsigned value = 0; value < 4u; ++value) {
     it("applies nonnegative used-size range to math while rejecting negative literal sizes value=%u",value) {
-        static const char *values[] = {"calc(-1px)","calc(5px - 10px)","min(-1px,50%)","clamp(-5px,-2px,-1px)"}; gty_svg_tile_style style = {0}; gty_svg_tile_size size; check_equal(gty_svg_tile_parse_size(owner,vstr_from_cstr(values[value]),&size),GTY_OK); memcpy(style.size,size.axis,sizeof(style.size)); gty_svg_tile_rect area = {0,0,8,8}; gty_svg_tiles tiles; check_equal(gty_svg_tiles_layout(owner,&style,4u,2u,area,&tiles),GTY_OK); check_true(tiles.empty); check_equal(tiles.axis[0].extent,0.); check_equal(tiles.axis[1].extent,0.); check_equal(gty_svg_tile_parse_size(owner,vstr_from_cstr("-1px"),&size),GTY_INVALID_DATA);
+        static const char *values[] = {"calc(-1px)","calc(5px - 10px)","min(-1px,50%)","clamp(-5px,-2px,-1px)"}; svg_tile_style style = {0}; svg_tile_size size; check_equal(svg_tile_parse_size(owner,vstr_from_cstr(values[value]),&size),CLEARTTY_OK); memcpy(style.size,size.axis,sizeof(style.size)); svg_tile_rect area = {0,0,8,8}; svg_tiles tiles; check_equal(svg_tiles_layout(owner,&style,4u,2u,area,&tiles),CLEARTTY_OK); check_true(tiles.empty); check_equal(tiles.axis[0].extent,0.); check_equal(tiles.axis[1].extent,0.); check_equal(svg_tile_parse_size(owner,vstr_from_cstr("-1px"),&size),CLEARTTY_INVALID_DATA);
     }
     }
     for (unsigned kind = 0; kind < 2u; ++kind) {
     it("rolls back incomplete multi-axis compilation without changing earlier immutable expressions kind=%u",kind) {
-        gty_svg_tile_length first; check_equal(gty_svg_math_length(owner,vstr_from_cstr("calc(50% + 1px)"),&first),GTY_OK); unsigned checkpoint = owner->math_count; gty_svg_tile_size size,original_size; gty_svg_tile_position position[2],original_position[2]; memset(&size,0x5a,sizeof(size)); memcpy(&original_size,&size,sizeof(size)); memset(position,0x5a,sizeof(position)); memcpy(original_position,position,sizeof(position));
-        check_equal(kind ? gty_svg_tile_parse_position(owner,vstr_from_cstr("calc(25% + 2px) bad"),position) : gty_svg_tile_parse_size(owner,vstr_from_cstr("calc(25% + 2px) bad"),&size),GTY_INVALID_DATA); check_equal(owner->math_count,checkpoint); check_equal(&size,&original_size,sizeof(size)); check_equal(position,original_position,sizeof(position)); double result; check_equal(gty_svg_math_evaluate(owner,first.math,8.,&result),GTY_OK); check_equal(result,5.);
+        svg_tile_length first; check_equal(svg_math_length(owner,vstr_from_cstr("calc(50% + 1px)"),&first),CLEARTTY_OK); unsigned checkpoint = owner->math_count; svg_tile_size size,original_size; svg_tile_position position[2],original_position[2]; memset(&size,0x5a,sizeof(size)); memcpy(&original_size,&size,sizeof(size)); memset(position,0x5a,sizeof(position)); memcpy(original_position,position,sizeof(position));
+        check_equal(kind ? svg_tile_parse_position(owner,vstr_from_cstr("calc(25% + 2px) bad"),position) : svg_tile_parse_size(owner,vstr_from_cstr("calc(25% + 2px) bad"),&size),CLEARTTY_INVALID_DATA); check_equal(owner->math_count,checkpoint); check_equal(&size,&original_size,sizeof(size)); check_equal(position,original_position,sizeof(position)); double result; check_equal(svg_math_evaluate(owner,first.math,8.,&result),CLEARTTY_OK); check_equal(result,5.);
     }
     }
     for (unsigned form = 0; form < 2u; ++form) for (unsigned excess = 0; excess < 2u; ++excess) {
     it("bounds nested functions and parentheses at the shared32-level limit form=%u excess=%u",form,excess) {
-        tstr text = tstr_new(); check_not_null(text); unsigned nesting = GTY_SVG_DEPTH+excess; for (unsigned i = 0; i < nesting; ++i) { text = tstr_cat(text,!form || !i ? "calc(" : "("); check_not_null(text); } text = tstr_cat(text,"1px"); check_not_null(text); for (unsigned i = 0; i < nesting; ++i) { text = tstr_cat(text,")"); check_not_null(text); }
-        gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&value),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); tstr_free(text); if (!excess) { double result; check_equal(gty_svg_math_evaluate(owner,value.math,8.,&result),GTY_OK); check_equal(result,1.); } else check_equal(owner->math_count,0u);
+        tstr text = tstr_new(); check_not_null(text); unsigned nesting = SVG_DEPTH+excess; for (unsigned i = 0; i < nesting; ++i) { text = tstr_cat(text,!form || !i ? "calc(" : "("); check_not_null(text); } text = tstr_cat(text,"1px"); check_not_null(text); for (unsigned i = 0; i < nesting; ++i) { text = tstr_cat(text,")"); check_not_null(text); }
+        svg_tile_length value; check_equal(svg_math_length(owner,tstr_to_v(text),&value),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); tstr_free(text); if (!excess) { double result; check_equal(svg_math_evaluate(owner,value.math,8.,&result),CLEARTTY_OK); check_equal(result,1.); } else check_equal(owner->math_count,0u);
     }
     }
     for (unsigned excess = 0; excess < 2u; ++excess) {
     it("bounds individual expressions while admitting at least the CSS minimum20 terms excess=%u",excess) {
-        tstr text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0; i < GTY_SVG_MATH_EXPRESSION_OPS/2u+excess; ++i) { text = tstr_append_format(text,"{}1px",i ? " + " : ""); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text); gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&value),excess ? GTY_CAPACITY_EXCEEDED : GTY_OK); tstr_free(text); if (!excess) { check_equal(value.math.count,127u); double result; check_equal(gty_svg_math_evaluate(owner,value.math,0.,&result),GTY_OK); check_equal(result,64.); } else check_equal(owner->math_count,0u);
+        tstr text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0; i < SVG_MATH_EXPRESSION_OPS/2u+excess; ++i) { text = tstr_append_format(text,"{}1px",i ? " + " : ""); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text); svg_tile_length value; check_equal(svg_math_length(owner,tstr_to_v(text),&value),excess ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); tstr_free(text); if (!excess) { check_equal(value.math.count,127u); double result; check_equal(svg_math_evaluate(owner,value.math,0.,&result),CLEARTTY_OK); check_equal(result,64.); } else check_equal(owner->math_count,0u);
     }
     }
     it("admits exactly the document bytecode capacity and preserves old slices on overflow") {
-        tstr text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0; i < 64u; ++i) { text = tstr_append_format(text,"{}1px",i ? " + " : ""); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text); gty_svg_tile_length first; check_equal(gty_svg_math_length(owner,tstr_to_v(text),&first),GTY_OK); gty_svg_tile_length last = first;
-        while (owner->math_count+127u <= GTY_SVG_MATH_DOCUMENT_OPS) check_equal(gty_svg_math_length(owner,tstr_to_v(text),&last),GTY_OK); tstr_free(text); while (owner->math_count < GTY_SVG_MATH_DOCUMENT_OPS) check_equal(gty_svg_math_length(owner,vstr_from_cstr("calc(1px)"),&last),GTY_OK);
-        gty_svg_tile_length original = last; check_equal(gty_svg_math_length(owner,vstr_from_cstr("calc(1px)"),&last),GTY_CAPACITY_EXCEEDED); check_equal(&last,&original,sizeof(last)); check_equal(owner->math_count,(unsigned)GTY_SVG_MATH_DOCUMENT_OPS); double result; check_equal(gty_svg_math_evaluate(owner,first.math,0.,&result),GTY_OK); check_equal(result,64.); check_equal(gty_svg_math_evaluate(owner,last.math,0.,&result),GTY_OK); check_equal(result,1.);
+        tstr text = tstr_dup("calc("); check_not_null(text); for (unsigned i = 0; i < 64u; ++i) { text = tstr_append_format(text,"{}1px",i ? " + " : ""); check_not_null(text); } text = tstr_cat(text,")"); check_not_null(text); svg_tile_length first; check_equal(svg_math_length(owner,tstr_to_v(text),&first),CLEARTTY_OK); svg_tile_length last = first;
+        while (owner->math_count+127u <= SVG_MATH_DOCUMENT_OPS) check_equal(svg_math_length(owner,tstr_to_v(text),&last),CLEARTTY_OK); tstr_free(text); while (owner->math_count < SVG_MATH_DOCUMENT_OPS) check_equal(svg_math_length(owner,vstr_from_cstr("calc(1px)"),&last),CLEARTTY_OK);
+        svg_tile_length original = last; check_equal(svg_math_length(owner,vstr_from_cstr("calc(1px)"),&last),CLEARTTY_CAPACITY_EXCEEDED); check_equal(&last,&original,sizeof(last)); check_equal(owner->math_count,(unsigned)SVG_MATH_DOCUMENT_OPS); double result; check_equal(svg_math_evaluate(owner,first.math,0.,&result),CLEARTTY_OK); check_equal(result,64.); check_equal(svg_math_evaluate(owner,last.math,0.,&result),CLEARTTY_OK); check_equal(result,1.);
     }
     for (unsigned kind = 0; kind < 4u; ++kind) {
     it("rejects arithmetic overflow/underflow during compilation without publishing a slice kind=%u",kind) {
-        static const char *values[] = {"calc(10000000px*10000000)","calc(1px/(1e-300*1e-300))","calc(1px/1e-300)","calc(1e-301%)"}; gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(values[kind]),&value),GTY_CAPACITY_EXCEEDED); check_equal(owner->math_count,0u);
+        static const char *values[] = {"calc(10000000px*10000000)","calc(1px/(1e-300*1e-300))","calc(1px/1e-300)","calc(1e-301%)"}; svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(values[kind]),&value),CLEARTTY_CAPACITY_EXCEEDED); check_equal(owner->math_count,0u);
     }
     }
     for (unsigned kind = 0; kind < 3u; ++kind) {
     it("propagates reference-dependent overflow/underflow and invalid references without changing output kind=%u",kind) {
-        gty_svg_tile_length value; check_equal(gty_svg_math_length(owner,vstr_from_cstr(kind == 1u ? "calc(1e-300%)" : "calc(100%*10000000)"),&value),GTY_OK); double actual = 1234.; check_equal(gty_svg_math_evaluate(owner,value.math,kind == 0u ? 1e6 : kind == 1u ? 1e-100 : NAN,&actual),kind == 2u ? GTY_INVALID_DATA : GTY_CAPACITY_EXCEEDED); check_equal(actual,1234.);
+        svg_tile_length value; check_equal(svg_math_length(owner,vstr_from_cstr(kind == 1u ? "calc(1e-300%)" : "calc(100%*10000000)"),&value),CLEARTTY_OK); double actual = 1234.; check_equal(svg_math_evaluate(owner,value.math,kind == 0u ? 1e6 : kind == 1u ? 1e-100 : NAN,&actual),kind == 2u ? CLEARTTY_INVALID_DATA : CLEARTTY_CAPACITY_EXCEEDED); check_equal(actual,1234.);
     }
     }
     for (unsigned budget = 0; budget < 3u; ++budget) {
     it("admits exact parse/evaluation work and rejects one less atomically budget=%u",budget) {
         const vstr text = vstr_from_cstr("abs(clamp(1px,50% + 1px,8px)/sign(50%))"); uint64_t used = 0u;
-        for (unsigned run = 0; run < 3u; ++run) { owner->glyph_work = owner->work_left = UINT64_MAX; owner->math_count = 0u; gty_svg_tile_length value,original; memset(&value,0x5a,sizeof(value)); memcpy(&original,&value,sizeof(value)); if (budget == 0u && run) owner->work_left = text.len-(run == 2u ? 1u : 0u);
-            gty_status status = gty_svg_math_length(owner,text,&value); if (budget == 0u) { check_equal(status,run == 2u ? GTY_CAPACITY_EXCEEDED : GTY_OK); if (run == 1u) check_equal(owner->work_left,UINT64_C(0)); if (run == 2u) { check_equal(&value,&original,sizeof(value)); check_equal(owner->math_count,0u); } }
-            else { check_equal(status,GTY_OK); if (run) { if (budget == 1u) owner->glyph_work = used-(run == 2u ? 1u : 0u); else owner->work_left = used-(run == 2u ? 1u : 0u); } uint64_t before = budget == 1u ? owner->glyph_work : owner->work_left; double result = 1234.; check_equal(gty_svg_math_evaluate(owner,value.math,8.,&result),run == 2u ? GTY_CAPACITY_EXCEEDED : GTY_OK); if (!run) used = before-(budget == 1u ? owner->glyph_work : owner->work_left); else if (run == 1u) { check_equal(budget == 1u ? owner->glyph_work : owner->work_left,UINT64_C(0)); check_equal(result,5.); } else check_equal(result,1234.); }
+        for (unsigned run = 0; run < 3u; ++run) { owner->glyph_work = owner->work_left = UINT64_MAX; owner->math_count = 0u; svg_tile_length value,original; memset(&value,0x5a,sizeof(value)); memcpy(&original,&value,sizeof(value)); if (budget == 0u && run) owner->work_left = text.len-(run == 2u ? 1u : 0u);
+            cleartty_status status = svg_math_length(owner,text,&value); if (budget == 0u) { check_equal(status,run == 2u ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); if (run == 1u) check_equal(owner->work_left,UINT64_C(0)); if (run == 2u) { check_equal(&value,&original,sizeof(value)); check_equal(owner->math_count,0u); } }
+            else { check_equal(status,CLEARTTY_OK); if (run) { if (budget == 1u) owner->glyph_work = used-(run == 2u ? 1u : 0u); else owner->work_left = used-(run == 2u ? 1u : 0u); } uint64_t before = budget == 1u ? owner->glyph_work : owner->work_left; double result = 1234.; check_equal(svg_math_evaluate(owner,value.math,8.,&result),run == 2u ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OK); if (!run) used = before-(budget == 1u ? owner->glyph_work : owner->work_left); else if (run == 1u) { check_equal(budget == 1u ? owner->glyph_work : owner->work_left,UINT64_C(0)); check_equal(result,5.); } else check_equal(result,1234.); }
         }
     }
     }
     for (unsigned kind = 0; kind < 3u; ++kind) {
     it("does not commit tile layout after mathematical size/edge-offset/work failure kind=%u",kind) {
-        gty_svg_tile_style style = {0}; gty_svg_tile_size size; check_equal(gty_svg_tile_parse_size(owner,vstr_from_cstr(kind == 0u ? "calc(100%*10000000) 2px" : "4px 2px"),&size),GTY_OK); memcpy(style.size,size.axis,sizeof(style.size)); check_equal(gty_svg_tile_parse_position(owner,vstr_from_cstr(kind == 1u ? "right calc(1e-300px) top" : "calc(25% + 1px) 0"),style.position),GTY_OK); if (kind == 2u) owner->glyph_work = 128u;
-        gty_svg_tile_rect area = {0,0,kind == 0u ? 1e6 : 8.,8.}; gty_svg_tiles actual,original; memset(&actual,0x5a,sizeof(actual)); memcpy(&original,&actual,sizeof(actual)); check_equal(gty_svg_tiles_layout(owner,&style,4u,2u,area,&actual),GTY_CAPACITY_EXCEEDED); check_equal(&actual,&original,sizeof(actual));
+        svg_tile_style style = {0}; svg_tile_size size; check_equal(svg_tile_parse_size(owner,vstr_from_cstr(kind == 0u ? "calc(100%*10000000) 2px" : "4px 2px"),&size),CLEARTTY_OK); memcpy(style.size,size.axis,sizeof(style.size)); check_equal(svg_tile_parse_position(owner,vstr_from_cstr(kind == 1u ? "right calc(1e-300px) top" : "calc(25% + 1px) 0"),style.position),CLEARTTY_OK); if (kind == 2u) owner->glyph_work = 128u;
+        svg_tile_rect area = {0,0,kind == 0u ? 1e6 : 8.,8.}; svg_tiles actual,original; memset(&actual,0x5a,sizeof(actual)); memcpy(&original,&actual,sizeof(actual)); check_equal(svg_tiles_layout(owner,&style,4u,2u,area,&actual),CLEARTTY_CAPACITY_EXCEEDED); check_equal(&actual,&original,sizeof(actual));
     }
     }
     it("keeps grammar mutation inputs bounded and preserves every failed compile transaction") {
@@ -748,9 +748,9 @@ suite("bounded CSS mask length mathematics") {
         static const char alphabet[] = "0123456789px%+-*/,(). abcdefinlmnotXYZ\t";
         for (unsigned i = 0; i < sizeof(expressions)/sizeof(*expressions); ++i) for (unsigned mutation = 0; mutation < 128u; ++mutation) {
             char text[256]; size_t length = strlen(expressions[i].text); check_less(length,sizeof(text)); memcpy(text,expressions[i].text,length); seed = seed*UINT32_C(1664525)+UINT32_C(1013904223); size_t at = seed%length; seed = seed*UINT32_C(1664525)+UINT32_C(1013904223); text[at] = alphabet[seed%(sizeof(alphabet)-1u)]; owner->math_count = 0u;
-            gty_svg_tile_length value,original; memset(&value,0x5a,sizeof(value)); memcpy(&original,&value,sizeof(value)); gty_status status = gty_svg_math_length(owner,vstr_from_buf(text,length),&value);
-            if (status == GTY_OK) { ++accepted; if (value.unit == GTY_SVG_TILE_MATH) { check_less_equal(value.math.count,(unsigned)GTY_SVG_MATH_EXPRESSION_OPS); check_equal(owner->math_count,(unsigned)value.math.count); for (unsigned reference = 0; reference < 3u; ++reference) { static const double references[] = {-16.,0.,128.}; double actual = 1234.; status = gty_svg_math_evaluate(owner,value.math,references[reference],&actual); check_true(status == GTY_OK || status == GTY_CAPACITY_EXCEEDED || status == GTY_INVALID_DATA); if (status == GTY_OK) check_true(isfinite(actual)); else check_equal(actual,1234.); } } }
-            else { ++rejected; check_true(status == GTY_INVALID_DATA || status == GTY_CAPACITY_EXCEEDED); check_equal(&value,&original,sizeof(value)); check_equal(owner->math_count,0u); }
+            svg_tile_length value,original; memset(&value,0x5a,sizeof(value)); memcpy(&original,&value,sizeof(value)); cleartty_status status = svg_math_length(owner,vstr_from_buf(text,length),&value);
+            if (status == CLEARTTY_OK) { ++accepted; if (value.unit == SVG_TILE_MATH) { check_less_equal(value.math.count,(unsigned)SVG_MATH_EXPRESSION_OPS); check_equal(owner->math_count,(unsigned)value.math.count); for (unsigned reference = 0; reference < 3u; ++reference) { static const double references[] = {-16.,0.,128.}; double actual = 1234.; status = svg_math_evaluate(owner,value.math,references[reference],&actual); check_true(status == CLEARTTY_OK || status == CLEARTTY_CAPACITY_EXCEEDED || status == CLEARTTY_INVALID_DATA); if (status == CLEARTTY_OK) check_true(isfinite(actual)); else check_equal(actual,1234.); } } }
+            else { ++rejected; check_true(status == CLEARTTY_INVALID_DATA || status == CLEARTTY_CAPACITY_EXCEEDED); check_equal(&value,&original,sizeof(value)); check_equal(owner->math_count,0u); }
         }
         check_greater(accepted,50u); check_greater(rejected,50u);
     }

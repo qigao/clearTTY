@@ -5,19 +5,19 @@
 #include <file/fs.h>
 
 /* Exact synchronous callback accepted by native checkpoint preparation. */
-typedef gty_status (*gty_workspace_previous_validator)(void *context, vstr previous);
-typedef struct gty_workspace_write {
+typedef cleartty_status (*cleartty_workspace_previous_validator)(void *context, vstr previous);
+typedef struct cleartty_workspace_write {
     vstr path, contents;
     size_t max_bytes;
-    gty_workspace_previous_validator validate_previous;
+    cleartty_workspace_previous_validator validate_previous;
     void *validation_context;
-} gty_workspace_write;
+} cleartty_workspace_write;
 
-#define GTY_WORKSPACE_WRITER_METHODS(X, I) \
-    X(I, R1, gty_status, prepare, const gty_workspace_write *, request) \
-    X(I, R1, gty_status, commit, fs_replace_state_t *, out_state) \
+#define CLEARTTY_WORKSPACE_WRITER_METHODS(X, I) \
+    X(I, R1, cleartty_status, prepare, const cleartty_workspace_write *, request) \
+    X(I, R1, cleartty_status, commit, fs_replace_state_t *, out_state) \
     X(I, V0, void, release, _)
-CMETA_INTERFACE(gty_workspace_writer, GTY_WORKSPACE_WRITER_METHODS);
+CMETA_INTERFACE(cleartty_workspace_writer, CLEARTTY_WORKSPACE_WRITER_METHODS);
 
 /* Single exclusive, synchronous save. The explicit allocator
  * is copied and its context/callbacks must survive the synchronous invocation,
@@ -45,9 +45,9 @@ CMETA_INTERFACE(gty_workspace_writer, GTY_WORKSPACE_WRITER_METHODS);
  * Allocator context/code survive returned path destruction. No controller
  * allocation follows successful prepare; the returned path is already owned.
  * Format stays4.
- * Example: gty_workspace_save(allocator, source, writer, vstr_from_cstr("workspace.ctty"),
- *     GTY_WORKSPACE_MAX_BYTES, &committed_path). */
-gty_status gty_workspace_save(stl_allocator allocator, gty_workspace_source source, gty_workspace_writer writer,
-    vstr path, size_t max_transcript_bytes, gty_owned_bytes *out_path);
+ * Example: cleartty_workspace_save(allocator, source, writer, vstr_from_cstr("workspace.ctty"),
+ *     CLEARTTY_WORKSPACE_MAX_BYTES, &committed_path). */
+cleartty_status cleartty_workspace_save(stl_allocator allocator, cleartty_workspace_source source, cleartty_workspace_writer writer,
+    vstr path, size_t max_transcript_bytes, cleartty_owned_bytes *out_path);
 
 #endif

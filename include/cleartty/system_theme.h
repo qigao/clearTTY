@@ -8,5 +8,5 @@
  * malformed type/value -> INVALID_DATA; NULL -> INVALID_ARGUMENT. Failures
  * preserve output. Example: query(&dark), then source_theme(source,dark,...).
  * The GUI observes WM_SETTINGCHANGE and owns subsequent queries. */
-gty_status gty_system_theme_query(bool *out_dark);
+cleartty_status cleartty_system_theme_query(bool *out_dark);
 #endif

@@ -2,7 +2,7 @@
 /* Reentry is sent only to the fixture-owned HWND. No global keyboard/input or
  * desktop compositing assertions; native composition has a separate gate. */
 typedef struct startup_appearance_probe {
-    gty_app *app;
+    win32_app *app;
     unsigned action,menus;
     bool fired,guarded;
     RECT latest;
@@ -25,9 +25,9 @@ static LRESULT CALLBACK startup_appearance_reentry(HWND window,UINT message,WPAR
     }
     return DefSubclassProc(window,message,wparam,lparam);
 }
-#define GTY_APPEARANCE_HEAD "[font]\nfile=\"" CLEARTTY_PRIMARY_FONT_PATH "\"\nsize_pt=12\n" \
+#define APPEARANCE_HEAD "[font]\nfile=\"" CLEARTTY_PRIMARY_FONT_PATH "\"\nsize_pt=12\n" \
     "[surface]\nrows=4\ncols=40\nscrollback_lines=32\nresize_wait_ms=3000\n" \
     "[limits]\nwindows_max=8\nsessions_max=64\ntabs_max=8\nruntime_threads_max=1024\npanes_per_tab_max=16\ngpu_storage_bytes_max=1073741824\n"
-#define GTY_APPEARANCE_OPAQUE GTY_APPEARANCE_HEAD "[window]\nopacity=1\nblur=false\ndecorations=true\n"
-#define GTY_APPEARANCE_CLEAR GTY_APPEARANCE_HEAD "[window]\nopacity=0.65\nblur=false\ndecorations=false\n"
-#define GTY_APPEARANCE_BLUR GTY_APPEARANCE_HEAD "[window]\nopacity=0.65\nblur=true\ndecorations=false\n"
+#define APPEARANCE_OPAQUE APPEARANCE_HEAD "[window]\nopacity=1\nblur=false\ndecorations=true\n"
+#define APPEARANCE_CLEAR APPEARANCE_HEAD "[window]\nopacity=0.65\nblur=false\ndecorations=false\n"
+#define APPEARANCE_BLUR APPEARANCE_HEAD "[window]\nopacity=0.65\nblur=true\ndecorations=false\n"

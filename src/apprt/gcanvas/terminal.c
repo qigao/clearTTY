@@ -19,19 +19,19 @@ extern char **environ;
 #endif
 
 struct canvas_terminal {
-    gty_termio *io;
-    gty_render_scene scene;
-    gty_render_state state;
+    cleartty_termio *io;
+    cleartty_render_scene scene;
+    cleartty_render_state state;
 };
 
-static const char *failure(gty_status status) {
-    return status == GTY_OK ? NULL : gty_status_string(status);
+static const char *failure(cleartty_status status) {
+    return status == CLEARTTY_OK ? NULL : cleartty_status_string(status);
 }
 
 const char *canvas_terminal_setup_environment(void) {
 #ifdef _WIN32
     if (SetEnvironmentVariableW(L"TERM", L"xterm-256color")) {
-        if (SetEnvironmentVariableW(GTY_KITTY_OSC_ENV, L"1")) return NULL;
+        if (SetEnvironmentVariableW(KITTY_OSC_ENV, L"1")) return NULL;
         return "Could not enable Kitty image transport for terminal sessions";
     }
 #else
@@ -42,17 +42,17 @@ const char *canvas_terminal_setup_environment(void) {
 
 const char *canvas_terminal_open(canvas_terminal **out, const canvas_launch *launch,
     uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height) {
-    const stl_allocator allocator = gty_heap_allocator();
+    const stl_allocator allocator = cleartty_heap_allocator();
     void *storage = NULL;
     size_t bytes = 0;
-    gty_status status = gty_array_allocate(allocator, 1, sizeof(canvas_terminal), &storage, &bytes);
-    if (status != GTY_OK) return failure(status);
+    cleartty_status status = array_allocate(allocator, 1, sizeof(canvas_terminal), &storage, &bytes);
+    if (status != CLEARTTY_OK) return failure(status);
     canvas_terminal *terminal = storage;
-    gty_session_options options = {
-        .cols = cols, .rows = rows, .history_rows = GTY_HISTORY_DEFAULT_ROWS,
+    cleartty_session_options options = {
+        .cols = cols, .rows = rows, .history_rows = CLEARTTY_HISTORY_DEFAULT_ROWS,
         .cell_width = cell_width, .cell_height = cell_height,
-        .cursor_style = GTY_CURSOR_STEADY_BLOCK,
-        .colors = launch->colors ? *launch->colors : gty_terminal_colors_defaults()
+        .cursor_style = CLEARTTY_CURSOR_STEADY_BLOCK,
+        .colors = launch->colors ? *launch->colors : cleartty_terminal_colors_defaults()
     };
     options.directory = vstr_from_cstr(launch->directory);
 #ifdef _WIN32
@@ -60,16 +60,16 @@ const char *canvas_terminal_open(canvas_terminal **out, const canvas_launch *lau
 #else
     char *shell_command[] = {"/bin/sh", "-c", (char *)launch->command_line, NULL};
     char **command = launch->command_line != NULL ? shell_command : launch->argv;
-    options.launch_kind = GTY_SESSION_LAUNCH_POSIX;
-    options.posix = (gty_session_posix_launch){command[0], command, environ};
+    options.launch_kind = CLEARTTY_SESSION_LAUNCH_POSIX;
+    options.posix = (cleartty_session_posix_launch){command[0], command, environ};
 #endif
-    status = gty_render_state_init(allocator, &terminal->state, rows, cols);
-    if (status == GTY_OK) status = gty_termio_launch(allocator, &options, &terminal->io);
-    if (status == GTY_OK) {
-        status = gty_render_scene_init(allocator, &terminal->scene,
-            gty_native_render_source_backend(terminal), terminal->io);
+    status = cleartty_render_state_init(allocator, &terminal->state, rows, cols);
+    if (status == CLEARTTY_OK) status = cleartty_termio_launch(allocator, &options, &terminal->io);
+    if (status == CLEARTTY_OK) {
+        status = cleartty_render_scene_init(allocator, &terminal->scene,
+            cleartty_native_render_source_backend(terminal), terminal->io);
     }
-    if (status != GTY_OK) {
+    if (status != CLEARTTY_OK) {
         canvas_terminal_close(terminal);
         return failure(status);
     }
@@ -79,29 +79,29 @@ const char *canvas_terminal_open(canvas_terminal **out, const canvas_launch *lau
 
 void canvas_terminal_close(canvas_terminal *terminal) {
     if (!terminal) return;
-    gty_render_scene_destroy(&terminal->scene);
-    if (terminal->io) gty_termio_destroy(terminal->io);
-    gty_render_state_destroy(&terminal->state);
-    const stl_allocator allocator = gty_heap_allocator();
+    cleartty_render_scene_destroy(&terminal->scene);
+    if (terminal->io) cleartty_termio_destroy(terminal->io);
+    cleartty_render_state_destroy(&terminal->state);
+    const stl_allocator allocator = cleartty_heap_allocator();
     allocator.deallocate(allocator.context, terminal, sizeof(*terminal));
 }
 
 const char *canvas_terminal_resize(canvas_terminal *terminal, uint16_t cols, uint16_t rows) {
     if (terminal->state.cols == cols && terminal->state.rows == rows) return NULL;
-    gty_render_state next = {0};
-    gty_status status = gty_render_state_init(gty_heap_allocator(), &next, rows, cols);
-    if (status == GTY_OK) status = gty_render_scene_resize(&terminal->scene, cols, rows);
-    if (status == GTY_OK) {
-        gty_render_state_destroy(&terminal->state);
+    cleartty_render_state next = {0};
+    cleartty_status status = cleartty_render_state_init(cleartty_heap_allocator(), &next, rows, cols);
+    if (status == CLEARTTY_OK) status = cleartty_render_scene_resize(&terminal->scene, cols, rows);
+    if (status == CLEARTTY_OK) {
+        cleartty_render_state_destroy(&terminal->state);
         terminal->state = next;
     } else {
-        gty_render_state_destroy(&next);
+        cleartty_render_state_destroy(&next);
     }
     return failure(status);
 }
 
 const char *canvas_terminal_input(canvas_terminal *terminal, const char *bytes, size_t size) {
-    return failure(gty_termio_enqueue_input(terminal->io, (const uint8_t *)bytes, size));
+    return failure(cleartty_termio_enqueue_input(terminal->io, (const uint8_t *)bytes, size));
 }
 
 static bool valid_text(vstr source, bool paste) {
@@ -117,15 +117,15 @@ static bool valid_text(vstr source, bool paste) {
 }
 
 const char *canvas_terminal_commit_text(canvas_terminal *terminal, const char *bytes, size_t size) {
-    if (!bytes || size == 0) return failure(GTY_INVALID_ARGUMENT);
-    if (!valid_text(vstr_from_buf(bytes, size), false)) return failure(GTY_INVALID_DATA);
+    if (!bytes || size == 0) return failure(CLEARTTY_INVALID_ARGUMENT);
+    if (!valid_text(vstr_from_buf(bytes, size), false)) return failure(CLEARTTY_INVALID_DATA);
     return canvas_terminal_input(terminal, bytes, size);
 }
 
 const char *canvas_terminal_paste(canvas_terminal *terminal, char *text, size_t size) {
     if (size == 0) return NULL;
-    if (size > GTY_INPUT_MAX_TEXT_BYTES) return failure(GTY_CAPACITY_EXCEEDED);
-    if (!text || !valid_text(vstr_from_buf(text, size), true)) return failure(GTY_INVALID_DATA);
+    if (size > CLEARTTY_INPUT_MAX_TEXT_BYTES) return failure(CLEARTTY_CAPACITY_EXCEEDED);
+    if (!text || !valid_text(vstr_from_buf(text, size), true)) return failure(CLEARTTY_INVALID_DATA);
     size_t length = 0;
     bool previous_cr = false;
     for (size_t i = 0; i < size; ++i) {
@@ -133,38 +133,72 @@ const char *canvas_terminal_paste(canvas_terminal *terminal, char *text, size_t 
         if (byte != '\n' || !previous_cr) text[length++] = byte == '\n' ? '\r' : byte;
         previous_cr = byte == '\r';
     }
-    return failure(gty_termio_enqueue_paste(terminal->io, (const uint8_t *)text, length));
+    return failure(cleartty_termio_enqueue_paste(terminal->io, (const uint8_t *)text, length));
 }
 
 const char *canvas_terminal_begin_selection(canvas_terminal *terminal, uint32_t row, uint32_t col) {
-    return failure(gty_termio_selection_begin(terminal->io, row, col));
+    return failure(cleartty_termio_selection_begin(terminal->io, row, col));
 }
 
 const char *canvas_terminal_drag_selection(canvas_terminal *terminal, uint32_t row, uint32_t col,
     bool finish, bool *dragging) {
-    return failure(gty_termio_selection_drag(terminal->io, 0, row, col, finish, dragging));
+    return failure(cleartty_termio_selection_drag(terminal->io, 0, row, col, finish, dragging));
 }
 
 const char *canvas_terminal_end_selection(canvas_terminal *terminal) {
-    return failure(gty_termio_selection_end(terminal->io));
+    return failure(cleartty_termio_selection_end(terminal->io));
+}
+
+const char *canvas_terminal_clear_selection(canvas_terminal *terminal) {
+    bool cleared = false;
+    return failure(cleartty_termio_selection_clear(terminal->io, &cleared));
+}
+
+const char *canvas_terminal_mouse(canvas_terminal *terminal, uint32_t kind, uint32_t button,
+    uint32_t row, uint32_t col, uint32_t mods, bool *out_sent) {
+    /* Largest coordinate any supported encoding can express. */
+    enum { CANVAS_MOUSE_MAX_CELL = 4096 };
+    cleartty_vt_input_modes modes;
+    cleartty_mouse_sequence packet;
+    if (out_sent == NULL || kind > (uint32_t)CLEARTTY_MOUSE_WHEEL || button > 3u ||
+        row >= CANVAS_MOUSE_MAX_CELL || col >= CANVAS_MOUSE_MAX_CELL)
+        return failure(CLEARTTY_INVALID_ARGUMENT);
+    const cleartty_mouse_event event = {
+        .row = row, .col = col, .mods = mods, .kind = (cleartty_mouse_kind)kind,
+        .button = (uint8_t)button
+    };
+    cleartty_status status = cleartty_termio_input_modes(terminal->io, &modes);
+    if (status != CLEARTTY_OK) return failure(status);
+    /* Untracked or unencodable reports stay local: the caller then keeps its
+     * own selection or history scrolling. */
+    if (!cleartty_input_mouse(&modes, &event, &packet)) { *out_sent = false; return NULL; }
+    status = cleartty_termio_enqueue_input(terminal->io, (const uint8_t *)packet.bytes, packet.length);
+    if (status != CLEARTTY_OK) return failure(status);
+    *out_sent = true;
+    return NULL;
+}
+
+const char *canvas_terminal_scroll_view(canvas_terminal *terminal, int64_t rows) {
+    if (rows == 0) return NULL;
+    return failure(cleartty_termio_scroll_view(terminal->io, rows));
 }
 
 const char *canvas_terminal_copy_selection(canvas_terminal *terminal, char *destination,
     size_t capacity, size_t *length) {
-    return failure(gty_termio_copy_selection(terminal->io, destination, capacity, length));
+    return failure(termio_copy_selection(terminal->io, destination, capacity, length));
 }
 
 const char *canvas_terminal_snapshot(canvas_terminal *terminal,
-    const gty_render_state **out) {
+    const cleartty_render_state **out) {
     size_t copied = 0;
     /* TermIO already has the fixed font metrics installed at launch. */
-    const gty_status status = gty_render_scene_sync(&terminal->scene, &terminal->state, 0, 0, &copied);
-    if (status == GTY_OK) *out = &terminal->state;
+    const cleartty_status status = cleartty_render_scene_sync(&terminal->scene, &terminal->state, 0, 0, &copied);
+    if (status == CLEARTTY_OK) *out = &terminal->state;
     return failure(status);
 }
 
 const char *canvas_terminal_exit(canvas_terminal *terminal, int *exited, uint32_t *code) {
-    const gty_status status = gty_termio_poll_exit(terminal->io, code);
-    *exited = status == GTY_OK;
-    return status == GTY_TIMEOUT ? NULL : failure(status);
+    const cleartty_status status = cleartty_termio_poll_exit(terminal->io, code);
+    *exited = status == CLEARTTY_OK;
+    return status == CLEARTTY_TIMEOUT ? NULL : failure(status);
 }

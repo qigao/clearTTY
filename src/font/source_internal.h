@@ -4,11 +4,11 @@
 #include <cleartty/allocation.h>
 #include <core/vstr.h>
 
-enum { GTY_FONT_SOURCE_BYTES = 64*1024*1024, GTY_FONT_SOURCE_MEMBERS = 4096 };
+enum { FONT_SOURCE_BYTES = 64*1024*1024, FONT_SOURCE_MEMBERS = 4096 };
 /* Sole owner of immutable expanded/normalized decoder bytes, not a mutable string.
  * Move by assignment only when retiring the source value without closing it.
  * allocator context/code must outlive all borrowed views and close. */
-typedef struct gty_font_decoded { vstr bytes; stl_allocator allocator; } gty_font_decoded;
+typedef struct font_decoded { vstr bytes; stl_allocator allocator; } font_decoded;
 /* Synchronous borrowed input, one explicit gzip/bzip2/LZW layer, no codec retry.
  * limit is1..64MiB decoded content. Plain input commits an empty owner; compressed
  * input commits one selected length+1 allocation, with a NUL beyond bytes.len.
@@ -26,11 +26,11 @@ typedef struct gty_font_decoded { vstr bytes; stl_allocator allocator; } gty_fon
  * DEPENDENCY_ERROR for codec API/version failures. No retained decoder state. */
 /* Output must not contain an owner on success: retire any previous owner first.
  * On failure its complete value is untouched. */
-gty_status gty_font_source_decode(stl_allocator allocator,vstr input,size_t limit,gty_font_decoded *out);
+cleartty_status font_source_decode(stl_allocator allocator,vstr input,size_t limit,font_decoded *out);
 /* Exclusive close of a valid owner or zero value; resets after exact retirement. */
-void gty_font_source_close(gty_font_decoded *source);
+void font_source_close(font_decoded *source);
 /* Private .Z phase: input header>=3 and immutable. output=NULL validates/counts;
  * output!=NULL requires prior successful validation and limit=measured length,
  * with writable limit bytes. No retained state; outputs commit only on success. */
-gty_status gty_font_source_lzw(stl_allocator allocator,vstr input,size_t limit,char *output,size_t *length,unsigned char prefix[3]);
+cleartty_status font_source_lzw(stl_allocator allocator,vstr input,size_t limit,char *output,size_t *length,unsigned char prefix[3]);
 #endif

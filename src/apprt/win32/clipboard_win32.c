@@ -2,30 +2,30 @@
 #include "../../common/owned_bytes_internal.h"
 #include <string.h>
 
-gty_win32_clipboard_api gty_win32_clipboard_native(void) {
-    return (gty_win32_clipboard_api){GlobalAlloc,GlobalFree,GlobalLock,GlobalUnlock,GlobalSize,
+win32_clipboard_api win32_clipboard_native(void) {
+    return (win32_clipboard_api){GlobalAlloc,GlobalFree,GlobalLock,GlobalUnlock,GlobalSize,
         OpenClipboard,CloseClipboard,EmptyClipboard,GetClipboardData,SetClipboardData,IsClipboardFormatAvailable};
 }
-static bool clipboard_api_valid(const gty_win32_clipboard_api *api) {
+static bool clipboard_api_valid(const win32_clipboard_api *api) {
     return api!=NULL && api->allocate!=NULL && api->free!=NULL && api->lock!=NULL && api->unlock!=NULL &&
         api->size!=NULL && api->open!=NULL && api->close!=NULL && api->empty!=NULL && api->get!=NULL &&
         api->set!=NULL && api->available!=NULL;
 }
-bool gty_win32_clipboard_idle(const gty_win32_clipboard *state) {
+bool win32_clipboard_idle(const win32_clipboard *state) {
     return state!=NULL && state->owned==NULL && state->locked==NULL && state->bytes==0u &&
         state->budget.context==NULL && state->budget.acquire==NULL && state->budget.release==NULL &&
         !state->opened && !state->busy && !state->failed;
 }
-static void clipboard_release_charge(gty_win32_clipboard *state) {
+static void clipboard_release_charge(win32_clipboard *state) {
     state->budget.release(state->budget.context,state->bytes);
-    state->bytes=0u; state->budget=(gty_win32_clipboard_budget){0};
+    state->bytes=0u; state->budget=(win32_clipboard_budget){0};
 }
-static void clipboard_cleanup_error(gty_win32_clipboard *state,gty_status *status) {
+static void clipboard_cleanup_error(win32_clipboard *state,cleartty_status *status) {
     if (!state->failed) state->cleanup_error=GetLastError();
     state->failed=true;
-    if (*status==GTY_OK) *status=GTY_DEPENDENCY_ERROR;
+    if (*status==CLEARTTY_OK) *status=CLEARTTY_DEPENDENCY_ERROR;
 }
-static gty_status clipboard_unlock(gty_win32_clipboard *state,const gty_win32_clipboard_api *api,gty_status status) {
+static cleartty_status clipboard_unlock(win32_clipboard *state,const win32_clipboard_api *api,cleartty_status status) {
     if (state->locked!=NULL) {
         SetLastError(NO_ERROR);
         if (api->unlock(state->locked) || GetLastError()==NO_ERROR) state->locked=NULL;
@@ -35,7 +35,7 @@ static gty_status clipboard_unlock(gty_win32_clipboard *state,const gty_win32_cl
 }
 /* Each independent safe obligation is attempted once. A failed lock obligation
  * forbids close/free, leaving the owner alive for normal nonzero process exit. */
-static gty_status clipboard_finish(gty_win32_clipboard *state,const gty_win32_clipboard_api *api,gty_status status) {
+static cleartty_status clipboard_finish(win32_clipboard *state,const win32_clipboard_api *api,cleartty_status status) {
     status=clipboard_unlock(state,api,status);
     if (state->opened && state->locked==NULL) {
         if (api->close()) state->opened=false;
@@ -47,47 +47,47 @@ static gty_status clipboard_finish(gty_win32_clipboard *state,const gty_win32_cl
     }
     state->busy=false; return status;
 }
-gty_status gty_win32_clipboard_write(gty_win32_clipboard *state,const gty_win32_clipboard_api *api,
-    gty_win32_clipboard_budget budget,HWND window,vstr text) {
+cleartty_status win32_clipboard_write(win32_clipboard *state,const win32_clipboard_api *api,
+    win32_clipboard_budget budget,HWND window,vstr text) {
     if (state==NULL || !clipboard_api_valid(api) || budget.acquire==NULL || budget.release==NULL || !vstr_is_valid(text))
-        return GTY_INVALID_ARGUMENT;
-    if (!gty_win32_clipboard_idle(state)) return GTY_INVALID_STATE;
-    if (text.len>GTY_INPUT_MAX_TEXT_BYTES) return GTY_CAPACITY_EXCEEDED;
-    if (text.len!=0u && (memchr(text.data,0,text.len)!=NULL || !vstr_utf8_valid(text))) return GTY_INVALID_DATA;
+        return CLEARTTY_INVALID_ARGUMENT;
+    if (!win32_clipboard_idle(state)) return CLEARTTY_INVALID_STATE;
+    if (text.len>CLEARTTY_INPUT_MAX_TEXT_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
+    if (text.len!=0u && (memchr(text.data,0,text.len)!=NULL || !vstr_utf8_valid(text))) return CLEARTTY_INVALID_DATA;
     int units=text.len==0u?0:MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data,(int)text.len,NULL,0);
-    if (text.len!=0u && units<=0) return GTY_INVALID_DATA;
+    if (text.len!=0u && units<=0) return CLEARTTY_INVALID_DATA;
     size_t bytes=((size_t)units+1u)*sizeof(wchar_t);
     state->busy=true;
-    gty_status status=budget.acquire(budget.context,bytes);
-    if (status!=GTY_OK) { state->busy=false; return status; }
+    cleartty_status status=budget.acquire(budget.context,bytes);
+    if (status!=CLEARTTY_OK) { state->busy=false; return status; }
     state->bytes=bytes; state->budget=budget;
     state->owned=api->allocate(GMEM_MOVEABLE,bytes);
-    if (state->owned==NULL) { clipboard_release_charge(state); state->busy=false; return GTY_OUT_OF_MEMORY; }
+    if (state->owned==NULL) { clipboard_release_charge(state); state->busy=false; return CLEARTTY_OUT_OF_MEMORY; }
     wchar_t *wide=api->lock(state->owned);
-    if (wide==NULL) return clipboard_finish(state,api,GTY_DEPENDENCY_ERROR);
+    if (wide==NULL) return clipboard_finish(state,api,CLEARTTY_DEPENDENCY_ERROR);
     state->locked=state->owned;
     if (units!=0 && MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data,(int)text.len,wide,units)!=units)
-        return clipboard_finish(state,api,GTY_INVALID_DATA);
+        return clipboard_finish(state,api,CLEARTTY_INVALID_DATA);
     wide[units]=L'\0';
-    status=clipboard_unlock(state,api,GTY_OK);
+    status=clipboard_unlock(state,api,CLEARTTY_OK);
     /* An explicit unlock failure has already consumed its one cleanup attempt. */
-    if (status!=GTY_OK) { state->busy=false; return status; }
-    if (!api->open(window)) return clipboard_finish(state,api,GTY_TIMEOUT);
+    if (status!=CLEARTTY_OK) { state->busy=false; return status; }
+    if (!api->open(window)) return clipboard_finish(state,api,CLEARTTY_TIMEOUT);
     state->opened=true;
-    if (!api->empty() || api->set(CF_UNICODETEXT,state->owned)==NULL) status=GTY_DEPENDENCY_ERROR;
+    if (!api->empty() || api->set(CF_UNICODETEXT,state->owned)==NULL) status=CLEARTTY_DEPENDENCY_ERROR;
     else { state->owned=NULL; clipboard_release_charge(state); }
     return clipboard_finish(state,api,status);
 }
-gty_status gty_win32_clipboard_read(gty_win32_clipboard *state,const gty_win32_clipboard_api *api,
-    stl_allocator allocator,HWND window,size_t maximum,bool paste,gty_owned_bytes *out) {
-    if (state==NULL || !clipboard_api_valid(api) || !gty_allocator_valid(allocator) || out==NULL || maximum>GTY_INPUT_MAX_TEXT_BYTES)
-        return GTY_INVALID_ARGUMENT;
-    if (!gty_owned_bytes_empty(out) || !gty_win32_clipboard_idle(state)) return GTY_INVALID_STATE;
+cleartty_status win32_clipboard_read(win32_clipboard *state,const win32_clipboard_api *api,
+    stl_allocator allocator,HWND window,size_t maximum,bool paste,cleartty_owned_bytes *out) {
+    if (state==NULL || !clipboard_api_valid(api) || !allocator_valid(allocator) || out==NULL || maximum>CLEARTTY_INPUT_MAX_TEXT_BYTES)
+        return CLEARTTY_INVALID_ARGUMENT;
+    if (!owned_bytes_empty(out) || !win32_clipboard_idle(state)) return CLEARTTY_INVALID_STATE;
     state->busy=true;
-    if (!api->open(window)) { state->busy=false; return GTY_TIMEOUT; }
+    if (!api->open(window)) { state->busy=false; return CLEARTTY_TIMEOUT; }
     state->opened=true;
-    gty_owned_bytes text={0}; gty_status status=GTY_INVALID_DATA;
-    if (!api->available(CF_UNICODETEXT)) { status=gty_owned_bytes_copy(allocator,vstr_from_buf(NULL,0u),maximum,&text); goto done; }
+    cleartty_owned_bytes text={0}; cleartty_status status=CLEARTTY_INVALID_DATA;
+    if (!api->available(CF_UNICODETEXT)) { status=cleartty_owned_bytes_copy(allocator,vstr_from_buf(NULL,0u),maximum,&text); goto done; }
     HGLOBAL memory=api->get(CF_UNICODETEXT);
     if (memory==NULL) goto done;
     SIZE_T size=api->size(memory);
@@ -96,21 +96,21 @@ gty_status gty_win32_clipboard_read(gty_win32_clipboard *state,const gty_win32_c
      * text length. Admit the terminated prefix, bounded by the input domain;
      * caller maximum applies to normalized UTF8 bytes, not native padding. */
     size_t capacity=size/sizeof(wchar_t);
-    size_t scan=capacity>(size_t)GTY_INPUT_MAX_TEXT_BYTES+1u?(size_t)GTY_INPUT_MAX_TEXT_BYTES+1u:capacity;
+    size_t scan=capacity>(size_t)CLEARTTY_INPUT_MAX_TEXT_BYTES+1u?(size_t)CLEARTTY_INPUT_MAX_TEXT_BYTES+1u:capacity;
     const wchar_t *wide=api->lock(memory);
-    if (wide==NULL) { status=GTY_DEPENDENCY_ERROR; goto done; }
+    if (wide==NULL) { status=CLEARTTY_DEPENDENCY_ERROR; goto done; }
     state->locked=memory;
     size_t units=0u;
     while (units<scan && wide[units]!=L'\0') ++units;
     if (units==scan) {
-        if (capacity>GTY_INPUT_MAX_TEXT_BYTES) status=GTY_CAPACITY_EXCEEDED;
+        if (capacity>CLEARTTY_INPUT_MAX_TEXT_BYTES) status=CLEARTTY_CAPACITY_EXCEEDED;
         goto done;
     }
-    status=gty_input_text16(allocator,(const uint16_t *)wide,units,paste,&text);
-    if (status==GTY_OK && text.bytes.len>maximum) status=GTY_CAPACITY_EXCEEDED;
+    status=cleartty_input_text16(allocator,(const uint16_t *)wide,units,paste,&text);
+    if (status==CLEARTTY_OK && text.bytes.len>maximum) status=CLEARTTY_CAPACITY_EXCEEDED;
 done:
     status=clipboard_finish(state,api,status);
-    if (status==GTY_OK) *out=text;
-    else gty_owned_bytes_destroy(&text);
+    if (status==CLEARTTY_OK) *out=text;
+    else cleartty_owned_bytes_destroy(&text);
     return status;
 }

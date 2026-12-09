@@ -46,8 +46,8 @@ suite("GPU-free RenderState golden images") {
     static FT_Library library;
     static FT_Face face;
     static fs_buf_t source;
-    static gty_terminal terminal;
-    static gty_render_state state, full;
+    static cleartty_terminal terminal;
+    static cleartty_render_state state, full;
     static headless_frame frame, full_frame;
     static uint8_t *actual, *expected;
     static UINT cell_width, cell_height, width, height;
@@ -65,7 +65,7 @@ suite("GPU-free RenderState golden images") {
         check_true(SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL,
             CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&factory)));
         check_equal(fs_read_file(CLEARTTY_RENDER_FONT, &source), 0);
-        check_equal(gty_test_sha256(source.base, source.len, digest), 0);
+        check_equal(test_sha256(source.base, source.len, digest), 0);
         check_equal(memcmp(digest, pinned, sizeof(pinned)), 0);
         check_equal(FT_Init_FreeType(&library), 0);
         check_true(source.len <= LONG_MAX);
@@ -84,21 +84,21 @@ suite("GPU-free RenderState golden images") {
         actual = (uint8_t *)calloc(bytes, 1u); expected = (uint8_t *)calloc(bytes, 1u);
         check_not_null(actual); check_not_null(expected);
         memset(&frame, 0, sizeof(frame)); memset(&full_frame, 0, sizeof(full_frame));
-        gty_recording_backend_init(&frame.recording); gty_recording_backend_init(&full_frame.recording);
-        check_equal(gty_terminal_init(gty_heap_allocator(), &terminal, HEADLESS_ROWS, HEADLESS_COLS), GTY_OK);
-        check_equal(gty_terminal_feed(&terminal, headless_scene, sizeof(headless_scene) - 1u), GTY_OK);
-        check_equal(gty_render_state_init(gty_heap_allocator(), &state, HEADLESS_ROWS, HEADLESS_COLS), GTY_OK);
-        check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
+        cleartty_recording_backend_init(&frame.recording); cleartty_recording_backend_init(&full_frame.recording);
+        check_equal(cleartty_terminal_init(cleartty_heap_allocator(), &terminal, HEADLESS_ROWS, HEADLESS_COLS), CLEARTTY_OK);
+        check_equal(cleartty_terminal_feed(&terminal, headless_scene, sizeof(headless_scene) - 1u), CLEARTTY_OK);
+        check_equal(cleartty_render_state_init(cleartty_heap_allocator(), &state, HEADLESS_ROWS, HEADLESS_COLS), CLEARTTY_OK);
+        check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
         check_equal(copied, (size_t)HEADLESS_ROWS);
-        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), GTY_OK);
+        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), CLEARTTY_OK);
         check_equal(rebuilt, (size_t)HEADLESS_ROWS);
         check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline,
-            actual, width, height, bytes), GTY_OK);
+            actual, width, height, bytes), CLEARTTY_OK);
     }
 
     after_each() {
-        gty_render_state_destroy(&state); gty_render_state_destroy(&full);
-        gty_terminal_destroy(&terminal);
+        cleartty_render_state_destroy(&state); cleartty_render_state_destroy(&full);
+        cleartty_terminal_destroy(&terminal);
         if (face != NULL) (void)FT_Done_Face(face); face = NULL;
         if (library != NULL) (void)FT_Done_FreeType(library); library = NULL;
         fs_buf_free(&source);
@@ -114,20 +114,20 @@ suite("GPU-free RenderState golden images") {
         check_equal(frame.recording.frames_presented, (size_t)1u);
         check_equal(frame.recording.passes[0].steps[2].count, (uint32_t)frame.count);
         for (i = 0u; i < frame.count; ++i) {
-            const gty_cell_text *record = &frame.flat[i];
+            const cleartty_cell_text *record = &frame.flat[i];
             if (record->grid_y == 1u && record->grid_x == 0u) {
-                check_not_equal(record->flags & GTY_ATTR_BOLD, 0);
+                check_not_equal(record->flags & CLEARTTY_ATTR_BOLD, 0);
                 check_equal(record->color[0], (uint8_t)255u); check_equal(record->color[1], (uint8_t)175u);
                 bold = true;
             }
             if (record->grid_y == 2u && record->grid_x == 4u) {
-                check_not_equal(record->flags & GTY_ATTR_INVERSE, 0);
+                check_not_equal(record->flags & CLEARTTY_ATTR_INVERSE, 0);
                 check_equal(record->color[0], (uint8_t)18u); check_equal(record->color[1], (uint8_t)180u);
                 inverse = true;
             }
             if (record->glyph_x == 0xff5bu) {
                 check_equal(record->grid_x, (uint16_t)6u);
-                check_equal(gty_render_state_cell(&state, 4u, 6u)->width, (uint8_t)2u); wide = true;
+                check_equal(cleartty_render_state_cell(&state, 4u, 6u)->width, (uint8_t)2u); wide = true;
             }
             if (record->grid_y == 4u && record->glyph_x == 'X') {
                 check_equal(record->grid_x, (uint16_t)8u); after_wide = true;
@@ -144,30 +144,30 @@ suite("GPU-free RenderState golden images") {
     it("matches two dirty rows to a full snapshot and erases stale glyphs without rebuilding clean rows") {
         static const uint8_t update[] = "\x1b[2;1H\x1b[38;2;70;210;240mDirty row: rebuilt once\x1b[0m\x1b[K"
             "\x1b[6;1HTail erased\x1b[K";
-        gty_cell_text untouched[HEADLESS_COLS];
+        cleartty_cell_text untouched[HEADLESS_COLS];
         size_t copied, rebuilt, differences = 0u, old_count = frame.counts[5];
         memcpy(untouched, frame.cells[0], sizeof(untouched));
-        check_equal(gty_terminal_feed(&terminal, update, sizeof(update) - 1u), GTY_OK);
-        check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
+        check_equal(cleartty_terminal_feed(&terminal, update, sizeof(update) - 1u), CLEARTTY_OK);
+        check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
         check_equal(copied, (size_t)2u);
-        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), GTY_OK);
+        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), CLEARTTY_OK);
         check_equal(rebuilt, (size_t)2u);
         check_equal(memcmp(untouched, frame.cells[0], sizeof(untouched)), 0);
         check_true(frame.counts[5] < old_count);
-        check_equal(gty_render_state_cell(&state, 5u, 39u)->codepoint, (uint32_t)' ');
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, actual, width, height, bytes), GTY_OK);
-        check_equal(gty_render_state_init(gty_heap_allocator(), &full, HEADLESS_ROWS, HEADLESS_COLS), GTY_OK);
-        check_equal(gty_render_state_sync(&full, &terminal.screen, &copied), GTY_OK);
+        check_equal(cleartty_render_state_cell(&state, 5u, 39u)->codepoint, (uint32_t)' ');
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, actual, width, height, bytes), CLEARTTY_OK);
+        check_equal(cleartty_render_state_init(cleartty_heap_allocator(), &full, HEADLESS_ROWS, HEADLESS_COLS), CLEARTTY_OK);
+        check_equal(cleartty_render_state_sync(&full, &terminal.screen, &copied), CLEARTTY_OK);
         check_equal(copied, (size_t)HEADLESS_ROWS);
-        check_equal(headless_record(&full_frame, &full, 0x101820ffu, &rebuilt), GTY_OK);
+        check_equal(headless_record(&full_frame, &full, 0x101820ffu, &rebuilt), CLEARTTY_OK);
         check_equal(rebuilt, (size_t)HEADLESS_ROWS);
-        check_equal(headless_paint(&full_frame, &full, face, cell_width, cell_height, baseline, expected, width, height, bytes), GTY_OK);
+        check_equal(headless_paint(&full_frame, &full, face, cell_width, cell_height, baseline, expected, width, height, bytes), CLEARTTY_OK);
         check_equal(memcmp(actual, expected, bytes), 0);
-        check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
+        check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
         check_equal(copied, (size_t)0u);
-        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), GTY_OK);
+        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), CLEARTTY_OK);
         check_equal(rebuilt, (size_t)0u);
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), GTY_OK);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), CLEARTTY_OK);
         check_equal(memcmp(actual, expected, bytes), 0);
         check_true(SUCCEEDED(headless_baseline(factory, "render-damage", width, height, actual, expected, &differences)));
         check_equal(differences, (size_t)0u);
@@ -179,20 +179,20 @@ suite("GPU-free RenderState golden images") {
             "\x1b[5;4H\x1b(0lqqqqqqqqqqqqqqqqqqqqk\x1b(B";
         static const uint8_t leave[] = "\x1b[?1049l";
         size_t copied, rebuilt, differences = 0u;
-        check_equal(gty_terminal_feed(&terminal, enter, sizeof(enter) - 1u), GTY_OK);
-        check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
+        check_equal(cleartty_terminal_feed(&terminal, enter, sizeof(enter) - 1u), CLEARTTY_OK);
+        check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
         check_equal(copied, (size_t)HEADLESS_ROWS);
-        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), GTY_OK);
+        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), CLEARTTY_OK);
         check_equal(rebuilt, (size_t)HEADLESS_ROWS);
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, actual, width, height, bytes), GTY_OK);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, actual, width, height, bytes), CLEARTTY_OK);
         check_true(SUCCEEDED(headless_baseline(factory, "render-alternate", width, height, actual, expected, &differences)));
         check_equal(differences, (size_t)0u);
-        check_equal(gty_terminal_feed(&terminal, leave, sizeof(leave) - 1u), GTY_OK);
-        check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
+        check_equal(cleartty_terminal_feed(&terminal, leave, sizeof(leave) - 1u), CLEARTTY_OK);
+        check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
         check_equal(copied, (size_t)HEADLESS_ROWS);
-        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), GTY_OK);
+        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), CLEARTTY_OK);
         check_equal(rebuilt, (size_t)HEADLESS_ROWS);
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, actual, width, height, bytes), GTY_OK);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, actual, width, height, bytes), CLEARTTY_OK);
         check_true(SUCCEEDED(headless_baseline(factory, "render-initial", width, height, actual, expected, &differences)));
         check_equal(differences, (size_t)0u);
     }
@@ -201,38 +201,38 @@ suite("GPU-free RenderState golden images") {
         const uint8_t composed[] = "\xc3\xa9X";
         const uint8_t decomposed[] = "e\xcc\x81X";
         size_t copied, rebuilt;
-        gty_screen_reset(&terminal.screen);
-        check_equal(gty_terminal_feed(&terminal, composed, sizeof(composed) - 1u), GTY_OK);
-        check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
-        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), GTY_OK);
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), GTY_OK);
-        gty_screen_reset(&terminal.screen);
-        check_equal(gty_terminal_feed(&terminal, decomposed, sizeof(decomposed) - 1u), GTY_OK);
-        check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
-        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), GTY_OK);
+        cleartty_screen_reset(&terminal.screen);
+        check_equal(cleartty_terminal_feed(&terminal, composed, sizeof(composed) - 1u), CLEARTTY_OK);
+        check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
+        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), CLEARTTY_OK);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), CLEARTTY_OK);
+        cleartty_screen_reset(&terminal.screen);
+        check_equal(cleartty_terminal_feed(&terminal, decomposed, sizeof(decomposed) - 1u), CLEARTTY_OK);
+        check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
+        check_equal(headless_record(&frame, &state, 0x101820ffu, &rebuilt), CLEARTTY_OK);
         check_equal(frame.count, (size_t)3u);
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, actual, width, height, bytes), GTY_OK);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, actual, width, height, bytes), CLEARTTY_OK);
         check_equal(memcmp(actual, expected, bytes), 0);
     }
 
     it("consumes recorded draw counts and rejects atlas records unsupported glyphs and undersized output") {
         uint32_t text_count = frame.recording.passes[0].steps[2].count;
-        gty_cell_text original = frame.flat[0];
+        cleartty_cell_text original = frame.flat[0];
         frame.recording.passes[0].steps[2].count = 0u;
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), GTY_OK);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), CLEARTTY_OK);
         check_not_equal(memcmp(actual, expected, bytes), 0);
         frame.recording.passes[0].steps[2].count = text_count;
         frame.flat[0].grid_x += 1u;
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), GTY_OK);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), CLEARTTY_OK);
         check_not_equal(memcmp(actual, expected, bytes), 0);
         frame.flat[0] = original;
         frame.flat[0].atlas = 1u;
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), GTY_INVALID_DATA);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), CLEARTTY_INVALID_DATA);
         frame.flat[0] = original; frame.flat[0].glyph_x = 0x10ffffu;
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), GTY_INVALID_DATA);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), CLEARTTY_INVALID_DATA);
         frame.flat[0] = original;
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes - 1u), GTY_INVALID_ARGUMENT);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes - 1u), CLEARTTY_INVALID_ARGUMENT);
         frame.recording.passes[0].steps[2].count = (uint32_t)frame.count + 1u;
-        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), GTY_INVALID_DATA);
+        check_equal(headless_paint(&frame, &state, face, cell_width, cell_height, baseline, expected, width, height, bytes), CLEARTTY_INVALID_DATA);
     }
 }

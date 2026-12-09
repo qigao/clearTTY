@@ -74,7 +74,7 @@ gcanvas::color rgba(uint32_t value) {
             static_cast<int>((value >> 8) & 255), static_cast<int>(value & 255)};
 }
 
-void preview(gcanvas::Context& context, const Layout& layout, int scroll, const gty_terminal_colors& colors) {
+void preview(gcanvas::Context& context, const Layout& layout, int scroll, const cleartty_terminal_colors& colors) {
     const float y = 239.f - scroll;
     const float width = layout.right - layout.body;
     text(context, layout.body, y - 24, "Theme preview", quiet, 13);
@@ -84,12 +84,12 @@ void preview(gcanvas::Context& context, const Layout& layout, int scroll, const 
     text(context, card.x + 12, y + 11, "~  $ ls", rgba(colors.foreground));
     fill(context, {card.x + 12, y + 33, 68, 20}, rgba(colors.selection_background));
     text(context, card.x + 15, y + 35, "src/", rgba(colors.selection_foreground), 13);
-    text(context, card.x + 86, y + 35, "README.md", rgba(gty_terminal_initial_color(&colors, 4)), 13);
+    text(context, card.x + 86, y + 35, "README.md", rgba(cleartty_terminal_initial_color(&colors, 4)), 13);
     fill(context, {card.x + 174, y + 35, 8, 15}, rgba(colors.cursor));
     for (unsigned i = 0; i < 16; ++i) {
         const float step = std::max(0.f, (width - 24) / 16);
         fill(context, {card.x + 12 + i * step, y + 65, std::max(0.f, step - 2), 22},
-             rgba(gty_terminal_initial_color(&colors, i)));
+             rgba(cleartty_terminal_initial_color(&colors, i)));
     }
 }
 

@@ -4,37 +4,37 @@
 #include <cmeta/interface.h>
 #include <stdbool.h>
 
-typedef enum gty_window_close_phase {
-    GTY_WINDOW_CLOSE_READY = 0, GTY_WINDOW_CLOSE_ACTIVE,
-    GTY_WINDOW_CLOSE_DONE, GTY_WINDOW_CLOSE_FAILED
-} gty_window_close_phase;
+typedef enum cleartty_window_close_phase {
+    CLEARTTY_WINDOW_CLOSE_READY = 0, CLEARTTY_WINDOW_CLOSE_ACTIVE,
+    CLEARTTY_WINDOW_CLOSE_DONE, CLEARTTY_WINDOW_CLOSE_FAILED
+} cleartty_window_close_phase;
 /* One GUI-owner value, initially {0}. No copy while a native callback borrows it.
  * opening is the native constructor's live-borrow fact, independent of fencing;
  * only its startup/completion adapters update that marker. Actual HWND/storage
  * ownership stays native through process callback return. No error/phase mirror. */
-typedef struct gty_window_state {
-    gty_status failure;
+typedef struct cleartty_window_state {
+    cleartty_status failure;
     int exit_code;
     bool stopping, opening;
-    gty_window_close_phase close_phase;
-} gty_window_state;
+    cleartty_window_close_phase close_phase;
+} cleartty_window_state;
 
-#define GTY_WINDOW_BACKEND_METHODS(X, I) \
-    X(I, V1, void, report_error, gty_status, status) \
-    X(I, R0, gty_status, request_close, _) \
-    X(I, R0, gty_status, quiesce_ui, _) \
-    X(I, R0, gty_status, join_render, _) \
-    X(I, R0, gty_status, release_sessions, _) \
-    X(I, R0, gty_status, release_graphics, _) \
-    X(I, R0, gty_status, destroy_surface, _)
-CMETA_INTERFACE(gty_window_backend, GTY_WINDOW_BACKEND_METHODS);
+#define CLEARTTY_WINDOW_BACKEND_METHODS(X, I) \
+    X(I, V1, void, report_error, cleartty_status, status) \
+    X(I, R0, cleartty_status, request_close, _) \
+    X(I, R0, cleartty_status, quiesce_ui, _) \
+    X(I, R0, cleartty_status, join_render, _) \
+    X(I, R0, cleartty_status, release_sessions, _) \
+    X(I, R0, cleartty_status, release_graphics, _) \
+    X(I, R0, cleartty_status, destroy_surface, _)
+CMETA_INTERFACE(cleartty_window_backend, CLEARTTY_WINDOW_BACKEND_METHODS);
 
 /* These pure state operations require a valid exclusive state pointer.
  * Exit status gives the first failure priority; note_exit never clears failure. */
-void gty_window_fence(gty_window_state *state);
-void gty_window_note_exit(gty_window_state *state, int code);
-int gty_window_exit_status(const gty_window_state *state);
-bool gty_window_accept_work(const gty_window_state *state);
+void cleartty_window_fence(cleartty_window_state *state);
+void cleartty_window_note_exit(cleartty_window_state *state, int code);
+int cleartty_window_exit_status(const cleartty_window_state *state);
+bool cleartty_window_accept_work(const cleartty_window_state *state);
 
 /* Original provider/self/vtable outlive the entire call and every callback.
  * All methods admit before mutation/callbacks. Invalid arguments reject unchanged.
@@ -45,7 +45,7 @@ bool gty_window_accept_work(const gty_window_state *state);
  * error propagates unchanged but cannot replace the original latched failure.
  * No close request during/after cleanup. Example: fail(&s,port,io_status), then
  * consume its non-OK result at the process error boundary, preserving first error. */
-gty_status gty_window_fail(gty_window_state *state, gty_window_backend backend, gty_status status);
+cleartty_status cleartty_window_fail(cleartty_window_state *state, cleartty_window_backend backend, cleartty_status status);
 /* Fence, then quiesce/join/Sessions/graphics/surface on the GUI owner. Opening,
  * nested or previously failed drives => INVALID_STATE; completed close => OK/no callbacks.
  * Cleanup error stops later stages, latches/reports first error and marks FAILED;
@@ -54,6 +54,6 @@ gty_status gty_window_fail(gty_window_state *state, gty_window_backend backend, 
  * release the outer owner. Native void-close boundaries must terminate on failure
  * rather than free still-borrowed storage. Example: close(&s,port); release only
  * after OK AND the enclosing native/process callback has returned. */
-gty_status gty_window_close(gty_window_state *state, gty_window_backend backend);
+cleartty_status cleartty_window_close(cleartty_window_state *state, cleartty_window_backend backend);
 
 #endif

@@ -42,8 +42,8 @@ void SettingsMenu::draw(gcanvas::Context& context, bool highlighted) const {
 
 namespace {
 
-void check(gty_status status) {
-    if (status != GTY_OK) throw std::logic_error(gty_status_string(status));
+void check(cleartty_status status) {
+    if (status != CLEARTTY_OK) throw std::logic_error(cleartty_status_string(status));
 }
 
 }
@@ -90,35 +90,35 @@ void TabBarPointer::cancel() {
 }
 
 const char* Tabs::open(uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height) {
-    gty_window_tabs candidate = order_;
+    cleartty_window_tabs candidate = order_;
     uint32_t id = 0;
-    const auto status = gty_window_tabs_append(&candidate, settings_.tab_limit, &id);
-    if (status == GTY_CAPACITY_EXCEEDED) return "Tab limit reached";
+    const auto status = cleartty_window_tabs_append(&candidate, settings_.tab_limit, &id);
+    if (status == CLEARTTY_CAPACITY_EXCEEDED) return "Tab limit reached";
     check(status);
     canvas_terminal* terminal = nullptr;
     if (const char* error = canvas_terminal_open(&terminal, &settings_.launch,
             cols, rows, cell_width, cell_height)) return error;
     Tab tab{id, {}, {}, {}};
     tab.panes[0].reset(terminal);
-    check(gty_tab_topology_init(&tab.layout, 0));
+    check(cleartty_tab_topology_init(&tab.layout, 0));
     try {
         tabs_.push_back(std::move(tab));
     } catch (const std::bad_alloc&) {
-        return gty_status_string(GTY_OUT_OF_MEMORY);
+        return cleartty_status_string(CLEARTTY_OUT_OF_MEMORY);
     }
     order_ = candidate;
     return nullptr;
 }
 
 void Tabs::close(size_t index) {
-    check(gty_window_tabs_remove(&order_, index));
+    check(cleartty_window_tabs_remove(&order_, index));
     tabs_.erase(tabs_.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
-gty_tab_projection Tabs::project(size_t index, uint16_t cols, uint16_t rows) const {
+cleartty_tab_projection Tabs::project(size_t index, uint16_t cols, uint16_t rows) const {
     const auto& layout = tabs_[index].layout;
-    gty_tab_projection projection{};
-    check(gty_tab_topology_project(&layout, cols, rows, false, &projection));
+    cleartty_tab_projection projection{};
+    check(cleartty_tab_topology_project(&layout, cols, rows, false, &projection));
     // Keep the selected pane usable if the window is shrunk below the
     // layout's minimum. The tree and the other PTYs stay intact.
     if (projection.cols != cols || projection.rows != rows) {
@@ -135,9 +135,9 @@ const char* Tabs::split(bool vertical, uint16_t cols, uint16_t rows, uint32_t ce
     if (free == tab.panes.end()) return "Pane limit reached";
     auto candidate = tab.layout;
     const auto slot = static_cast<uint32_t>(free - tab.panes.begin());
-    check(gty_tab_topology_split(&candidate, slot, vertical));
-    gty_tab_projection projection{};
-    check(gty_tab_topology_project(&candidate, cols, rows, false, &projection));
+    check(cleartty_tab_topology_split(&candidate, slot, vertical));
+    cleartty_tab_projection projection{};
+    check(cleartty_tab_topology_project(&candidate, cols, rows, false, &projection));
     if (projection.cols != cols || projection.rows != rows) return "Window is too small to split";
     const auto& target = projection.panes[projection.focused];
     canvas_terminal* terminal = nullptr;
@@ -150,8 +150,8 @@ const char* Tabs::split(bool vertical, uint16_t cols, uint16_t rows, uint32_t ce
 
 void Tabs::close_pane(size_t index, uint32_t slot) {
     auto& tab = tabs_[index];
-    const auto status = gty_tab_topology_remove(&tab.layout, slot);
-    if (status == GTY_INVALID_STATE) close(index);
+    const auto status = cleartty_tab_topology_remove(&tab.layout, slot);
+    if (status == CLEARTTY_INVALID_STATE) close(index);
     else {
         check(status);
         tab.panes[slot].reset();
@@ -159,18 +159,18 @@ void Tabs::close_pane(size_t index, uint32_t slot) {
 }
 
 void Tabs::focus_pane(uint32_t slot) {
-    check(gty_tab_topology_focus(&tabs_[selected()].layout, slot));
+    check(cleartty_tab_topology_focus(&tabs_[selected()].layout, slot));
 }
 
 void Tabs::cycle_pane(bool backwards) {
     uint32_t slot = 0;
-    check(gty_tab_topology_neighbor(&tabs_[selected()].layout, backwards, &slot));
+    check(cleartty_tab_topology_neighbor(&tabs_[selected()].layout, backwards, &slot));
     focus_pane(slot);
 }
 
 void Tabs::direct_pane(uint16_t cols, uint16_t rows, bool vertical, bool positive) {
     uint32_t slot = 0;
-    check(gty_tab_topology_direction(&tabs_[selected()].layout, cols, rows, vertical, positive, &slot));
+    check(cleartty_tab_topology_direction(&tabs_[selected()].layout, cols, rows, vertical, positive, &slot));
     focus_pane(slot);
 }
 
@@ -179,11 +179,11 @@ void Tabs::resize_pane(uint16_t cols, uint16_t rows, bool vertical, bool positiv
     const auto projection = project(selected(), cols, rows);
     if (projection.count == 1) return;
     bool changed = false;
-    const auto status = gty_tab_topology_resize(&layout, cols, rows, vertical, positive, &changed);
-    if (status != GTY_INVALID_STATE) check(status); // A pane may have no divider on this axis.
+    const auto status = cleartty_tab_topology_resize(&layout, cols, rows, vertical, positive, &changed);
+    if (status != CLEARTTY_INVALID_STATE) check(status); // A pane may have no divider on this axis.
 }
 
-std::optional<gty_split_divider> Dividers::hit(double col, double row) const {
+std::optional<cleartty_split_divider> Dividers::hit(double col, double row) const {
     for (uint32_t i = 0; i < count; ++i) {
         const auto& divider = items[i];
         const double along = divider.vertical ? col : row;
@@ -207,39 +207,39 @@ Dividers Tabs::dividers(uint16_t cols, uint16_t rows) const {
     Dividers result;
     const auto& layout = tabs_[selected()].layout;
     if (layout.zoomed) return result;
-    const auto status = gty_split_dividers(&layout.split, cols, rows, result.items.data(), &result.count);
-    if (status != GTY_CAPACITY_EXCEEDED) check(status); // A shrunken window presents only the focused pane.
+    const auto status = cleartty_split_dividers(&layout.split, cols, rows, result.items.data(), &result.count);
+    if (status != CLEARTTY_CAPACITY_EXCEEDED) check(status); // A shrunken window presents only the focused pane.
     return result;
 }
 
 void Tabs::move_divider(uint16_t cols, uint16_t rows, uint8_t node, int32_t position) {
     bool changed = false;
     auto& layout = tabs_[selected()].layout;
-    check(gty_split_resize(&layout.split, cols, rows, node, position, &changed));
+    check(cleartty_split_resize(&layout.split, cols, rows, node, position, &changed));
 }
 
 void Tabs::equalize_panes() {
     auto& layout = tabs_[selected()].layout;
-    if (!layout.zoomed) check(gty_tab_topology_equalize(&layout));
+    if (!layout.zoomed) check(cleartty_tab_topology_equalize(&layout));
 }
 
 void Tabs::zoom_pane() {
-    const auto status = gty_tab_topology_toggle_zoom(&tabs_[selected()].layout);
-    if (status != GTY_INVALID_STATE) check(status); // A sole pane already fills the tab.
+    const auto status = cleartty_tab_topology_toggle_zoom(&tabs_[selected()].layout);
+    if (status != CLEARTTY_INVALID_STATE) check(status); // A sole pane already fills the tab.
 }
 
 void Tabs::select(size_t index) {
-    check(gty_window_tabs_select(&order_, index));
+    check(cleartty_window_tabs_select(&order_, index));
 }
 
 void Tabs::cycle(bool backwards) {
     size_t index = 0;
-    check(gty_window_tabs_neighbor(&order_, backwards, &index));
+    check(cleartty_window_tabs_neighbor(&order_, backwards, &index));
     select(index);
 }
 
 void Tabs::reorder(size_t from, size_t to) {
-    check(gty_window_tabs_reorder(&order_, from, to));
+    check(cleartty_window_tabs_reorder(&order_, from, to));
     const auto source = tabs_.begin() + static_cast<std::ptrdiff_t>(from);
     const auto target = tabs_.begin() + static_cast<std::ptrdiff_t>(to);
     if (from < to) std::rotate(source, source + 1, target + 1);
@@ -261,7 +261,7 @@ const char* Tabs::rename(size_t index, vstr name) {
     if (const char* error = tab_name_error(name)) return error;
     name = vstr_trim(name, " ");
     TabName candidate(name.len ? tstr_from_v(name) : nullptr);
-    if (name.len && !candidate) return gty_status_string(GTY_OUT_OF_MEMORY);
+    if (name.len && !candidate) return cleartty_status_string(CLEARTTY_OUT_OF_MEMORY);
     tabs_[index].name = std::move(candidate);
     return nullptr;
 }

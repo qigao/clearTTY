@@ -37,14 +37,14 @@ suite("selected BDF backend and property storage") {
     static allocation_probe memory;
     static hb_blob_t *blob;
     static tstr text;
-    static gty_font_decoded backend,previous,moved;
+    static font_decoded backend,previous,moved;
     static FT_Library library;
     static FT_Face face;
     before_each() { memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY}; }
     after_each() {
         if (face!=NULL) (void)FT_Done_Face(face); face=NULL;
         if (library!=NULL) (void)FT_Done_FreeType(library); library=NULL;
-        gty_font_source_close(&backend); gty_font_source_close(&previous); gty_font_source_close(&moved);
+        font_source_close(&backend); font_source_close(&previous); font_source_close(&moved);
         tstr_free(text); text=NULL; hb_blob_destroy(blob); blob=NULL;
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
@@ -52,7 +52,7 @@ suite("selected BDF backend and property storage") {
     it("retains exact normalized bytes through input retirement and FreeType borrowing kind=%u",kind) {
         blob=bdf_owner_fixture(kind); check_not_null(blob);
         stl_allocator allocator=allocation_probe_allocator(&memory);
-        check_equal(gty_font_prepare_bdf(allocator,bdf_owner_input(blob),&backend),GTY_OK);
+        check_equal(font_prepare_bdf(allocator,bdf_owner_input(blob),&backend),CLEARTTY_OK);
         allocator=(stl_allocator){0}; check_null(allocator.allocate);
         hb_blob_destroy(blob); blob=NULL;
         check_equal(memory.used,backend.bytes.len+1u); check_equal(memory.live,(size_t)1u);
@@ -62,7 +62,7 @@ suite("selected BDF backend and property storage") {
         check_true(vstr_contains(backend.bytes,vstr_from_cstr("SWIDTH ")));
         check_false(vstr_contains(backend.bytes,vstr_from_cstr("METRICSSET")));
         check_false(vstr_contains(backend.bytes,vstr_from_cstr("DWIDTH1")));
-        moved=backend; backend=(gty_font_decoded){0}; gty_font_source_close(&backend);
+        moved=backend; backend=(font_decoded){0}; font_source_close(&backend);
         check_equal(FT_Init_FreeType(&library),0);
         check_equal(FT_New_Memory_Face(library,(const FT_Byte *)moved.bytes.data,(FT_Long)moved.bytes.len,0,&face),0);
         check_equal(FT_Set_Pixel_Sizes(face,0u,16u),0);
@@ -74,13 +74,13 @@ suite("selected BDF backend and property storage") {
     it("preserves previous owner across every backend and property allocation refusal kind=%u capacity=%u",kind,capacity) {
         blob=bdf_owner_fixture(kind); check_not_null(blob); vstr input=bdf_owner_input(blob);
         stl_allocator allocator=allocation_probe_allocator(&memory);
-        check_equal(gty_font_prepare_bdf(gty_heap_allocator(),input,&previous),GTY_OK);
-        check_equal(gty_font_prepare_bdf(allocator,input,&backend),GTY_OK);
-        size_t calls=memory.calls; check_true(calls>2u); gty_font_source_close(&backend);
+        check_equal(font_prepare_bdf(cleartty_heap_allocator(),input,&previous),CLEARTTY_OK);
+        check_equal(font_prepare_bdf(allocator,input,&backend),CLEARTTY_OK);
+        size_t calls=memory.calls; check_true(calls>2u); font_source_close(&backend);
         for (size_t point=1u;point<=calls;++point) {
             memory=(allocation_probe){.limit=SIZE_MAX,.fail_at=point,.failure=capacity!=0u?STL_CAPACITY_EXCEEDED:STL_OUT_OF_MEMORY};
-            gty_font_decoded result=previous;
-            check_equal(gty_font_prepare_bdf(allocator,input,&result),capacity!=0u?GTY_CAPACITY_EXCEEDED:GTY_OUT_OF_MEMORY);
+            font_decoded result=previous;
+            check_equal(font_prepare_bdf(allocator,input,&result),capacity!=0u?CLEARTTY_CAPACITY_EXCEEDED:CLEARTTY_OUT_OF_MEMORY);
             check_true(result.bytes.data==previous.bytes.data); check_equal(result.bytes.len,previous.bytes.len);
             check_true(result.allocator.context==previous.allocator.context);
             check_true(result.allocator.allocate==previous.allocator.allocate);
@@ -92,13 +92,13 @@ suite("selected BDF backend and property storage") {
     it("admits exact backend peak and rejects one byte less kind=%u",kind) {
         blob=bdf_owner_fixture(kind); check_not_null(blob); vstr input=bdf_owner_input(blob);
         stl_allocator allocator=allocation_probe_allocator(&memory);
-        check_equal(gty_font_prepare_bdf(allocator,input,&backend),GTY_OK);
-        size_t peak=memory.peak; gty_font_source_close(&backend);
+        check_equal(font_prepare_bdf(allocator,input,&backend),CLEARTTY_OK);
+        size_t peak=memory.peak; font_source_close(&backend);
         memory=(allocation_probe){.limit=peak,.failure=STL_OUT_OF_MEMORY};
-        check_equal(gty_font_prepare_bdf(allocator,input,&backend),GTY_OK); check_equal(memory.peak,peak);
-        gty_font_source_close(&backend);
+        check_equal(font_prepare_bdf(allocator,input,&backend),CLEARTTY_OK); check_equal(memory.peak,peak);
+        font_source_close(&backend);
         memory=(allocation_probe){.limit=peak-1u,.failure=STL_OUT_OF_MEMORY};
-        check_equal(gty_font_prepare_bdf(allocator,input,&backend),GTY_CAPACITY_EXCEEDED);
+        check_equal(font_prepare_bdf(allocator,input,&backend),CLEARTTY_CAPACITY_EXCEEDED);
         check_null(backend.bytes.data); check_equal(memory.used,(size_t)0u);
     }
     }
@@ -106,7 +106,7 @@ suite("selected BDF backend and property storage") {
     it("bounds the complete property set and rejects duplicate keys fault=%u",fault) {
         blob=test_bdf_font(TEST_BDF_REGULAR); check_not_null(blob);
         text=bdf_owner_properties(blob,fault==1u?257u:256u,fault==2u); check_not_null(text);
-        check_equal(gty_font_prepare_bdf(allocation_probe_allocator(&memory),tstr_to_v(text),&backend),fault==0u?GTY_OK:GTY_INVALID_DATA);
+        check_equal(font_prepare_bdf(allocation_probe_allocator(&memory),tstr_to_v(text),&backend),fault==0u?CLEARTTY_OK:CLEARTTY_INVALID_DATA);
         if (fault!=0u) { check_null(backend.bytes.data); check_equal(memory.used,(size_t)0u); }
         else {
             check_equal(memory.used,backend.bytes.len+1u); check_equal(memory.live,(size_t)1u);
@@ -119,24 +119,24 @@ suite("selected BDF backend and property storage") {
         stl_allocator allocator=allocation_probe_allocator(&memory);
         if (missing!=1u) allocator.allocate=NULL;
         if (missing!=2u) allocator.deallocate=NULL;
-        gty_font_decoded result={.bytes={(const char *)(uintptr_t)1u,91u}};
-        check_equal(gty_font_prepare_bdf(allocator,vstr_from_cstr("opaque font"),&result),GTY_INVALID_ARGUMENT);
+        font_decoded result={.bytes={(const char *)(uintptr_t)1u,91u}};
+        check_equal(font_prepare_bdf(allocator,vstr_from_cstr("opaque font"),&result),CLEARTTY_INVALID_ARGUMENT);
         check_true(result.bytes.data==(const char *)(uintptr_t)1u); check_equal(result.bytes.len,(size_t)91u);
         check_equal(memory.calls,(size_t)0u);
     }
     }
     it("rejects missing outputs invalid views and oversized input before allocation") {
         stl_allocator allocator=allocation_probe_allocator(&memory); vstr empty={0},invalid={NULL,1u};
-        check_equal(gty_font_prepare_bdf(allocator,empty,NULL),GTY_INVALID_ARGUMENT);
-        check_equal(gty_font_prepare_bdf(allocator,invalid,&backend),GTY_INVALID_ARGUMENT);
-        vstr oversized=vstr_from_buf("STARTFONT",(size_t)GTY_FONT_SOURCE_BYTES+1u);
-        check_equal(gty_font_prepare_bdf(allocator,oversized,&backend),GTY_CAPACITY_EXCEEDED);
+        check_equal(font_prepare_bdf(allocator,empty,NULL),CLEARTTY_INVALID_ARGUMENT);
+        check_equal(font_prepare_bdf(allocator,invalid,&backend),CLEARTTY_INVALID_ARGUMENT);
+        vstr oversized=vstr_from_buf("STARTFONT",(size_t)FONT_SOURCE_BYTES+1u);
+        check_equal(font_prepare_bdf(allocator,oversized,&backend),CLEARTTY_CAPACITY_EXCEEDED);
         check_equal(memory.calls,(size_t)0u); check_null(backend.bytes.data);
     }
     it("commits empty non-BDF owners without retaining allocator or source bytes") {
         memory.limit=0u; stl_allocator allocator=allocation_probe_allocator(&memory); vstr empty={0};
-        check_equal(gty_font_prepare_bdf(allocator,vstr_from_cstr("COMMENT text\nopaque font"),&backend),GTY_OK);
+        check_equal(font_prepare_bdf(allocator,vstr_from_cstr("COMMENT text\nopaque font"),&backend),CLEARTTY_OK);
         check_null(backend.bytes.data); check_equal(backend.bytes.len,(size_t)0u); check_null(backend.allocator.allocate);
-        check_equal(gty_font_prepare_bdf(allocator,empty,&backend),GTY_OK); check_equal(memory.calls,(size_t)0u);
+        check_equal(font_prepare_bdf(allocator,empty,&backend),CLEARTTY_OK); check_equal(memory.calls,(size_t)0u);
     }
 }

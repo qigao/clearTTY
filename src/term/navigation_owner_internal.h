@@ -6,19 +6,19 @@
 
 /* Decode the bounded query before entering the native owner. The decoded
  * array is borrowed synchronously by find, never retained. */
-gty_status gty_navigation_decode(vstr query, uint32_t scalars[GTY_SEARCH_MAX_CODEPOINTS],
+cleartty_status navigation_decode(vstr query, uint32_t scalars[CLEARTTY_SEARCH_MAX_CODEPOINTS],
     size_t *out_length);
 /* Exclusive access to initialized Screen and its single selection owner.
  * Native code supplies lifecycle, locking, ACK and wake publication. */
-gty_status gty_navigation_find(gty_selection_owner *owner, gty_screen *screen,
+cleartty_status navigation_find(selection_owner *owner, cleartty_screen *screen,
     const uint32_t *scalars, size_t length, bool regex, bool backwards, bool restart,
-    gty_search_match *out_match);
-gty_status gty_navigation_shell_action(gty_selection_owner *owner, gty_screen *screen,
+    cleartty_search_match *out_match);
+cleartty_status navigation_shell_action(selection_owner *owner, cleartty_screen *screen,
     bool output, bool backwards, bool *out_changed);
-gty_status gty_navigation_browse(gty_selection_owner *owner, gty_screen *screen,
-    const gty_browse_request *request, gty_browse_state *out);
-gty_status gty_navigation_regex_capture(stl_allocator allocator, const gty_screen *screen,
-    uint64_t namespace_id, gty_regex_capture_request *request);
-gty_status gty_navigation_regex_current(const gty_screen *screen, uint64_t namespace_id,
-    gty_regex_current_request *request);
+cleartty_status navigation_browse(selection_owner *owner, cleartty_screen *screen,
+    const cleartty_browse_request *request, cleartty_browse_state *out);
+cleartty_status navigation_regex_capture(stl_allocator allocator, const cleartty_screen *screen,
+    uint64_t namespace_id, cleartty_regex_capture_request *request);
+cleartty_status navigation_regex_current(const cleartty_screen *screen, uint64_t namespace_id,
+    cleartty_regex_current_request *request);
 #endif

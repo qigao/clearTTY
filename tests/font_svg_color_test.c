@@ -49,7 +49,7 @@ suite("SVG CSS sRGB color values") {
     it("maps the complete named-color catalog with ASCII case independence color=%s mixed=%u",css_names[i].name,mixed_case) {
         text = tstr_dup(css_names[i].name); check_not_null(text);
         if (mixed_case) for (size_t j = 0; j < tstr_len(text); j += 2u) text[j] = (char)(text[j]-('a'-'A'));
-        gty_svg_paint color; check_equal(gty_svg_parse_color(tstr_to_v(text),&color),GTY_OK); check_equal(color.kind,(unsigned)GTY_SVG_FIXED); check_equal(color.alpha,1.);
+        svg_paint color; check_equal(svg_parse_color(tstr_to_v(text),&color),CLEARTTY_OK); check_equal(color.kind,(unsigned)SVG_FIXED); check_equal(color.alpha,1.);
         for (unsigned c = 0; c < 3u; ++c) check_within(color.rgb[c],((css_names[i].value>>(16u-c*8u))&255u)/255.,1e-15);
     }
     }
@@ -72,7 +72,7 @@ suite("SVG CSS sRGB color values") {
     };
     for (unsigned i = 0; i < sizeof(colors)/sizeof(*colors); ++i) {
     it("retains precise CSS functional/hex/alpha values and specified range normalization case=%u",i) {
-        gty_svg_paint color; check_equal(gty_svg_parse_color(vstr_from_cstr(colors[i].source),&color),GTY_OK); check_equal(color.kind,(unsigned)GTY_SVG_FIXED); check_within(color.alpha,colors[i].alpha,1e-14);
+        svg_paint color; check_equal(svg_parse_color(vstr_from_cstr(colors[i].source),&color),CLEARTTY_OK); check_equal(color.kind,(unsigned)SVG_FIXED); check_within(color.alpha,colors[i].alpha,1e-14);
         for (unsigned c = 0; c < 3u; ++c) check_within(color.rgb[c],colors[i].rgb[c],1e-13);
     }
     }
@@ -92,8 +92,8 @@ suite("SVG CSS sRGB color values") {
     };
     for (unsigned i = 0; i < sizeof(bad)/sizeof(*bad); ++i) {
     it("rejects malformed or unimplemented color syntax without changing output case=%u",i) {
-        const gty_svg_paint sentinel = {.kind = UINT_MAX,.reference = 37u,.rgb = {.1,.2,.3},.alpha = .4}; gty_svg_paint color = sentinel;
-        check_equal(gty_svg_parse_color(vstr_from_cstr(bad[i]),&color),GTY_INVALID_DATA); check_equal(&color,&sentinel,sizeof(color));
+        const svg_paint sentinel = {.kind = UINT_MAX,.reference = 37u,.rgb = {.1,.2,.3},.alpha = .4}; svg_paint color = sentinel;
+        check_equal(svg_parse_color(vstr_from_cstr(bad[i]),&color),CLEARTTY_INVALID_DATA); check_equal(&color,&sentinel,sizeof(color));
     }
     }
     static const struct { const char *source; unsigned index; } variables[] = {
@@ -101,17 +101,17 @@ suite("SVG CSS sRGB color values") {
     };
     for (unsigned i = 0; i < sizeof(variables)/sizeof(*variables); ++i) {
     it("recognizes only canonical OpenType host palette names case=%u",i) {
-        gty_svg_paint color; check_equal(gty_svg_parse_color(vstr_from_cstr(variables[i].source),&color),GTY_OK); check_equal(color.kind,(unsigned)GTY_SVG_PALETTE); check_equal(color.reference,variables[i].index);
+        svg_paint color; check_equal(svg_parse_color(vstr_from_cstr(variables[i].source),&color),CLEARTTY_OK); check_equal(color.kind,(unsigned)SVG_PALETTE); check_equal(color.reference,variables[i].index);
     }
     }
     static const char *large[] = {"rgb(1e8 0 0)","rgba(0 0 0 / 1e8)","hsl(1e8 100% 50%)","rgb(1e-301 0 0)","var(--color65536)","var(--color100000)"};
     for (unsigned i = 0; i < sizeof(large)/sizeof(*large); ++i) {
     it("propagates the shared numeric resource admission case=%u",i) {
-        gty_svg_paint color; check_equal(gty_svg_parse_color(vstr_from_cstr(large[i]),&color),GTY_CAPACITY_EXCEEDED);
+        svg_paint color; check_equal(svg_parse_color(vstr_from_cstr(large[i]),&color),CLEARTTY_CAPACITY_EXCEEDED);
     }
     }
     it("bounds color numeric tokens rather than truncating significant input") {
         text = tstr_dup("rgb("); check_not_null(text); for (unsigned i = 0; i < 129u; ++i) { text = tstr_cat(text,"0"); check_not_null(text); } text = tstr_cat(text," 0 0)"); check_not_null(text);
-        gty_svg_paint color; check_equal(gty_svg_parse_color(tstr_to_v(text),&color),GTY_CAPACITY_EXCEEDED);
+        svg_paint color; check_equal(svg_parse_color(tstr_to_v(text),&color),CLEARTTY_CAPACITY_EXCEEDED);
     }
 }

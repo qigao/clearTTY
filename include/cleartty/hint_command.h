@@ -7,7 +7,7 @@
  * Missing/inaccessible=>IO_ERROR, unsupported path=>INVALID_DATA, allocation
  * errors propagate. File replacement/removal after this call is still checked
  * authoritatively by CreateProcess during execution. */
-gty_status gty_hint_command_admit(stl_allocator allocator,vstr executable);
+cleartty_status cleartty_hint_command_admit(stl_allocator allocator,vstr executable);
 /* Windows native adapter, synchronous plan borrow. Explicit absolute .exe and
  * absolute cwd; arguments are separately quoted using Windows argv rules, never
  * evaluated by a shell. No handle inheritance or captured output. The explicitly
@@ -19,5 +19,5 @@ gty_status gty_hint_command_admit(stl_allocator allocator,vstr executable);
  * command_launch(allocator,&plan) after picker/config borrows have ended.
  * The explicit allocator owns temporary aligned UTF16 arrays only through
  * return; its errors propagate and it is never substituted. */
-gty_status gty_hint_command_launch(stl_allocator allocator,const gty_hint_plan *plan);
+cleartty_status cleartty_hint_command_launch(stl_allocator allocator,const cleartty_hint_plan *plan);
 #endif

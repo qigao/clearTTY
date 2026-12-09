@@ -90,7 +90,7 @@ static bool wait_console_dimensions(HANDLE output, SHORT cols, SHORT rows) {
 }
 
 static bool kitty_media_packet(HANDLE output, const char *header, const char *payload) {
-    static const char prefix[] = "\x1b]" GTY_KITTY_OSC_PREFIX;
+    static const char prefix[] = "\x1b]" KITTY_OSC_PREFIX;
     enum { PREFIX_BYTES = sizeof(prefix)-1u, HEADER_BYTES = 256u, PAYLOAD_BYTES = 4096u };
     char packet[PREFIX_BYTES+HEADER_BYTES+PAYLOAD_BYTES+1u];
     DWORD written;

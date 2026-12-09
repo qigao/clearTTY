@@ -16,6 +16,7 @@
         "files": [
           "clipboard.cpp",
           "main.cpp",
+          "pointer.cpp",
           "../font_config.c",
           "settings_menu_win32.cpp",
           "settings_config.cpp",
@@ -52,7 +53,7 @@
                 "to": "."
               },
               {
-                "from": "$root/build/gcanvas-0.0.9/windows-llvm-mingw-x64/share/licenses",
+                "from": "${envPath:GCANVAS_ROOT}/windows-llvm-mingw-x64/share/licenses",
                 "to": "share/cleartty/licenses/gCanvas-sdk"
               }
             ]
@@ -72,7 +73,7 @@
           "install": {
             "assets": [
               {
-                "from": "$root/build/gcanvas-0.0.9/linux-clang-x64/share/licenses",
+                "from": "${envPath:GCANVAS_ROOT}/linux-clang-x64/share/licenses",
                 "to": "share/cleartty/licenses/gCanvas-sdk"
               }
             ]
@@ -92,7 +93,7 @@
           "install": {
             "assets": [
               {
-                "from": "$root/build/gcanvas-0.0.9/linux-clang-arm64/share/licenses",
+                "from": "${envPath:GCANVAS_ROOT}/linux-clang-arm64/share/licenses",
                 "to": "share/cleartty/licenses/gCanvas-sdk"
               }
             ]
@@ -112,7 +113,7 @@
           "install": {
             "assets": [
               {
-                "from": "$root/build/gcanvas-0.0.9/macos-clang-arm64/share/licenses",
+                "from": "${envPath:GCANVAS_ROOT}/macos-clang-arm64/share/licenses",
                 "to": "share/cleartty/licenses/gCanvas-sdk"
               }
             ]

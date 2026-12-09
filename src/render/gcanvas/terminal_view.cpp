@@ -113,11 +113,11 @@ bool has_visible_pixels(gcanvas::Context& context, bool require_chroma) {
 }
 
 TerminalView::TerminalView(gcanvas::Context& context, const char* font_file, int font_size, bool shaped,
-                           bool ligatures, gty_font* configured_font)
+                           bool ligatures, cleartty_font* configured_font)
     : context_(context), font_size_(font_size) {
     shaped_font_ = configured_font;
     if (shaped && !shaped_font_) {
-        gty_font* font = nullptr;
+        cleartty_font* font = nullptr;
         if (const char* error = canvas_font_open(font_file, static_cast<uint32_t>(font_size), ligatures, &font))
             throw std::runtime_error(error);
         positional_font_.reset(font);
@@ -142,7 +142,7 @@ TerminalView::TerminalView(gcanvas::Context& context, const char* font_file, int
     cell_height_ = static_cast<int>(std::ceil(metrics.get_y()));
 }
 
-uint32_t TerminalView::caption_row(std::string_view text, const gty_render_state** snapshot) {
+uint32_t TerminalView::caption_row(std::string_view text, const cleartty_render_state** snapshot) {
     if (!caption_) {
         canvas_caption* owner = nullptr;
         if (const char* error = canvas_caption_open(&owner)) throw std::runtime_error(error);
@@ -167,7 +167,7 @@ void TerminalView::draw_caption(float x, float y, std::string_view text, const g
         context_.draw_text(x, y, std::string(text));
         return;
     }
-    const gty_render_state* snapshot = nullptr;
+    const cleartty_render_state* snapshot = nullptr;
     caption_row(text, &snapshot);
     Frame frame{context_, static_cast<float>(cell_width_), static_cast<float>(cell_height_),
         x, y, atlas_images_.data(), {}};
@@ -178,7 +178,7 @@ void TerminalView::draw_caption(float x, float y, std::string_view text, const g
     if (error) throw std::runtime_error(error);
 }
 
-bool TerminalView::draw(const gty_render_state& snapshot, bool show_cursor, SmokeCheck check,
+bool TerminalView::draw(const cleartty_render_state& snapshot, bool show_cursor, SmokeCheck check,
                         TerminalViewport viewport, size_t ordinal) {
     Frame frame{context_, static_cast<float>(cell_width_), static_cast<float>(cell_height_),
         static_cast<float>(viewport.left), static_cast<float>(viewport.top), atlas_images_.data(), {}};
@@ -198,11 +198,11 @@ bool TerminalView::draw(const gty_render_state& snapshot, bool show_cursor, Smok
     };
     bool drew_image = false;
     if (images.has(ImageLayer::BelowBackground)) {
-        cells(GTY_CANVAS_DEFAULT_BACKGROUNDS);
+        cells(CANVAS_DEFAULT_BACKGROUNDS);
         drew_image = image_layer(ImageLayer::BelowBackground);
-        cells(GTY_CANVAS_EXPLICIT_BACKGROUNDS);
+        cells(CANVAS_EXPLICIT_BACKGROUNDS);
     } else {
-        cells(GTY_CANVAS_ALL_BACKGROUNDS);
+        cells(CANVAS_ALL_BACKGROUNDS);
     }
     drew_image |= image_layer(ImageLayer::BehindText);
     if (shaped_font_) {
@@ -212,7 +212,7 @@ bool TerminalView::draw(const gty_render_state& snapshot, bool show_cursor, Smok
     } else {
         context_.set_font(*canvas_font_);
         context_.set_font_size(font_size_);
-        cells(GTY_CANVAS_TEXT);
+        cells(CANVAS_TEXT);
     }
     if (show_cursor && cursor.visible) {
         context_.set_fill_color(color(snapshot.cursor_color));

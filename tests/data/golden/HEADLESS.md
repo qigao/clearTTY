@@ -12,7 +12,7 @@ then rasterizes and clips the resulting bitmap. It does not reinterpret codepoin
 as atlas offsets, add a production fallback, or change the generic builder ABI.
 Unsupported codepoints/record formats fail instead of substituting a glyph.
 
-The adapter consumes the actual pass saved by `gty_recording_backend`: clear,
+The adapter consumes the actual pass saved by `cleartty_recording_backend`: clear,
 cell backgrounds, text instances. It uses integer coverage blending in encoded
 8-bit RGB with opaque authored colors. Inverse consumes the emitted style flag;
 representative Unicode/style/color/position records are checked numerically. Bold face selection,

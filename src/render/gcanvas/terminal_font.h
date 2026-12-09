@@ -9,11 +9,11 @@
 extern "C" {
 #endif
 
-struct gty_font;
-struct gty_render_state;
+struct cleartty_font;
+struct cleartty_render_state;
 struct canvas_caption;
 
-enum { GTY_CANVAS_MAX_COLS = 240 };
+enum { CANVAS_MAX_COLS = 240 };
 
 typedef struct canvas_atlas {
     const uint8_t *pixels;
@@ -23,7 +23,7 @@ typedef struct canvas_atlas {
 } canvas_atlas;
 
 typedef struct canvas_atlas_set {
-    canvas_atlas slots[GTY_FONT_ATLAS_MAX];
+    canvas_atlas slots[CLEARTTY_FONT_ATLAS_MAX];
     size_t count;
     uint32_t cell_width, cell_height, rgba_mask;
 } canvas_atlas_set;
@@ -42,22 +42,22 @@ typedef int (*canvas_glyph_fn)(void *context, const canvas_glyph *glyph);
 /* Open an explicit positional font. The atlas set borrows one-channel
  * coverage or premultiplied RGBA pixels until the font closes. */
 const char *canvas_font_open(const char *path, uint32_t pixel_height, int ligatures,
-    struct gty_font **out_font);
-const char *canvas_font_atlases(const struct gty_font *font, canvas_atlas_set *out);
+    struct cleartty_font **out_font);
+const char *canvas_font_atlases(const struct cleartty_font *font, canvas_atlas_set *out);
 
 /* One reusable row for short validated UI captions. The snapshot borrows the
  * owner until the next prepare or close. */
 const char *canvas_caption_open(struct canvas_caption **out);
 void canvas_caption_close(struct canvas_caption *caption);
 const char *canvas_caption_prepare(struct canvas_caption *caption, vstr text,
-    uint32_t *columns, const struct gty_render_state **snapshot);
-void canvas_font_close(struct gty_font *font);
+    uint32_t *columns, const struct cleartty_render_state **snapshot);
+void canvas_font_close(struct cleartty_font *font);
 
 /* Shape with one exclusive font owner. Glyphs borrow through each synchronous
  * callback. A callback returns zero on failure to stop drawing. The row
  * workspace is bounded by the desktop column limit. */
-const char *canvas_font_draw(struct gty_font *font, const canvas_atlas_set *atlas,
-    const struct gty_render_state *snapshot, canvas_glyph_fn draw, void *context);
+const char *canvas_font_draw(struct cleartty_font *font, const canvas_atlas_set *atlas,
+    const struct cleartty_render_state *snapshot, canvas_glyph_fn draw, void *context);
 
 #ifdef __cplusplus
 }

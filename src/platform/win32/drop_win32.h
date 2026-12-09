@@ -8,5 +8,5 @@
  * owner must finish exactly once, including when this fails. Unicode DROPFILES
  * only, at most128 paths/64KiB UTF8. Scratch uses the selected allocator and
  * expires before return. On success owns selected output bytes; requires zero owner, unchanged on failure. */
-gty_status gty_win32_drop_text(stl_allocator allocator, HDROP drop, gty_drop_mode mode, gty_owned_bytes *out);
+cleartty_status win32_drop_text(stl_allocator allocator, HDROP drop, cleartty_drop_mode mode, cleartty_owned_bytes *out);
 #endif

@@ -10,17 +10,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-static gty_status media_feed(gty_terminal *terminal, const char *header, const char *name) {
+static cleartty_status media_feed(cleartty_terminal *terminal, const char *header, const char *name) {
     char encoded[4097], packet[4608];
     if (tn_base64_encode_buf_ex((const uint8_t *)name, strlen(name), encoded, sizeof(encoded)) != TN_BASE64_OK)
-        return GTY_CAPACITY_EXCEEDED;
+        return CLEARTTY_CAPACITY_EXCEEDED;
     int length = fmt(packet, sizeof(packet), "\x1b_G{};{}\x1b\\", header, encoded);
-    if (length <= 0 || (size_t)length >= sizeof(packet)) return GTY_CAPACITY_EXCEEDED;
+    if (length <= 0 || (size_t)length >= sizeof(packet)) return CLEARTTY_CAPACITY_EXCEEDED;
     for (int i = 0; i < length; ++i) {
-        gty_status status = gty_terminal_feed(terminal, (const uint8_t *)packet + i, 1u);
-        if (status != GTY_OK) return status;
+        cleartty_status status = cleartty_terminal_feed(terminal, (const uint8_t *)packet + i, 1u);
+        if (status != CLEARTTY_OK) return status;
     }
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 static bool media_wide(const char *path, wchar_t *wide, int capacity) {
     return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, capacity) > 0;
@@ -33,31 +33,31 @@ static bool media_write(const wchar_t *path, const void *data, DWORD length) {
     if (!CloseHandle(file)) ok = false;
     return ok;
 }
-static gty_status media_reply(void *context, const uint8_t *data, size_t length) {
+static cleartty_status media_reply(void *context, const uint8_t *data, size_t length) {
     tstr *out = context;
     tstr next = tstr_cat_v(*out, vstr_from_buf((const char *)data, length));
-    if (next == NULL) return GTY_OUT_OF_MEMORY;
-    *out = next; return GTY_OK;
+    if (next == NULL) return CLEARTTY_OUT_OF_MEMORY;
+    *out = next; return CLEARTTY_OK;
 }
-static gty_status media_wait(gty_termio *termio, gty_render_state *state) {
+static cleartty_status media_wait(cleartty_termio *termio, cleartty_render_state *state) {
     ULONGLONG deadline = GetTickCount64() + 5000u;
     do {
-        char title[GTY_VT_MAX_TITLE_BYTES + 1u]; size_t length, copied; uint64_t generation;
-        gty_status status = gty_termio_copy_title(termio, title, sizeof(title), &length, &generation);
-        if (status != GTY_OK) return status;
-        if (strcmp(title, "kitty-media-ready") == 0) return gty_termio_sync_render_state(termio, state, &copied);
-        status = gty_termio_last_status(termio);
-        if (status != GTY_OK) return status;
-        status = gty_termio_wait_damage(termio, 50u);
-        if (status != GTY_OK && status != GTY_TIMEOUT) return status;
+        char title[CLEARTTY_VT_MAX_TITLE_BYTES + 1u]; size_t length, copied; uint64_t generation;
+        cleartty_status status = cleartty_termio_copy_title(termio, title, sizeof(title), &length, &generation);
+        if (status != CLEARTTY_OK) return status;
+        if (strcmp(title, "kitty-media-ready") == 0) return cleartty_termio_sync_render_state(termio, state, &copied);
+        status = cleartty_termio_last_status(termio);
+        if (status != CLEARTTY_OK) return status;
+        status = cleartty_termio_wait_damage(termio, 50u);
+        if (status != CLEARTTY_OK && status != CLEARTTY_TIMEOUT) return status;
     } while (GetTickCount64() < deadline);
-    return GTY_TIMEOUT;
+    return CLEARTTY_TIMEOUT;
 }
 
 typedef struct media_allocator_edit {
     allocation_probe *memory;
     stl_allocator *descriptor;
-    gty_owned_bytes *pending;
+    cleartty_owned_bytes *pending;
     bool published_early;
 } media_allocator_edit;
 static stl_status media_edit_allocate(void *context, size_t bytes, void **out) {
@@ -73,16 +73,16 @@ static void media_edit_deallocate(void *context, void *storage, size_t bytes) {
 }
 
 suite("Kitty Win32 local image media") {
-    static gty_terminal terminal;
-    static gty_render_state state;
-    static gty_termio *termio;
+    static cleartty_terminal terminal;
+    static cleartty_render_state state;
+    static cleartty_termio *termio;
     static char path[4096], auxiliary[4096], mapping_name[256];
     static wchar_t wide[4096], other[4096], mapping_wide[256];
     static bool file_exists, other_exists;
     static HANDLE mapping;
     static uint8_t *view;
     static tstr reply, fixture;
-    static gty_owned_bytes bytes;
+    static cleartty_owned_bytes bytes;
     static allocation_probe memory;
     static media_allocator_edit edit;
     before_each() {
@@ -104,19 +104,19 @@ suite("Kitty Win32 local image media") {
         check_not_null(mapping); check_not_equal(GetLastError(), (DWORD)ERROR_ALREADY_EXISTS);
         view = MapViewOfFile(mapping, FILE_MAP_WRITE, 0u, 0u, 131072u); check_not_null(view);
         view[65539u] = 0u; view[65540u] = 255u; view[65541u] = 0u;
-        check_equal(gty_terminal_init(gty_heap_allocator(), &terminal, 4u, 8u), GTY_OK);
+        check_equal(cleartty_terminal_init(cleartty_heap_allocator(), &terminal, 4u, 8u), CLEARTTY_OK);
         terminal.screen.cell_width = 8u; terminal.screen.cell_height = 16u;
-        check_equal(gty_render_state_init(gty_heap_allocator(), &state, 4u, 8u), GTY_OK);
+        check_equal(cleartty_render_state_init(cleartty_heap_allocator(), &state, 4u, 8u), CLEARTTY_OK);
         reply = tstr_new_len("", 0u); check_not_null(reply);
-        check_equal(gty_vt_parser_set_reply(&terminal.parser, &reply, media_reply), GTY_OK);
-        check_equal(gty_vt_parser_set_image_source(&terminal.parser, NULL, gty_win32_read_image_source), GTY_OK);
+        check_equal(cleartty_vt_parser_set_reply(&terminal.parser, &reply, media_reply), CLEARTTY_OK);
+        check_equal(cleartty_vt_parser_set_image_source(&terminal.parser, NULL, win32_read_image_source), CLEARTTY_OK);
     }
     after_each() {
-        gty_termio_destroy(termio); termio = NULL;
-        gty_render_state_destroy(&state); gty_terminal_destroy(&terminal);
+        cleartty_termio_destroy(termio); termio = NULL;
+        cleartty_render_state_destroy(&state); cleartty_terminal_destroy(&terminal);
         if (view != NULL) { check_true(UnmapViewOfFile(view) != 0); view = NULL; }
         if (mapping != NULL) { check_true(CloseHandle(mapping) != 0); mapping = NULL; }
-        tstr_free(reply); reply = NULL; tstr_free(fixture); fixture = NULL; gty_owned_bytes_destroy(&bytes);
+        tstr_free(reply); reply = NULL; tstr_free(fixture); fixture = NULL; cleartty_owned_bytes_destroy(&bytes);
         if (other_exists) { check_true(DeleteFileW(other) != 0); other_exists = false; }
         if (file_exists) { check_true(DeleteFileW(wide) != 0); file_exists = false; }
         check_equal(memory.used, (size_t)0u); check_equal(memory.live, (size_t)0u);
@@ -128,10 +128,10 @@ suite("Kitty Win32 local image media") {
     it("rejects every native scratch or payload allocation without publishing or deleting its source medium=%u capacity=%u fault=%zu", medium, capacity, fault) {
         stl_allocator selected = allocation_probe_allocator(&memory);
         memory.fail_at = fault; memory.failure = capacity ? STL_CAPACITY_EXCEEDED : STL_OUT_OF_MEMORY;
-        gty_image_source source = {vstr_from_cstr(medium == 2u ? mapping_name : path),
+        cleartty_image_source source = {vstr_from_cstr(medium == 2u ? mapping_name : path),
             medium == 0u ? 'f' : medium == 1u ? 't' : 's', medium == 2u ? 65539u : 4u, 3u, 0u};
-        check_equal(gty_win32_read_image_source(selected, NULL, &source, &bytes),
-            capacity ? GTY_CAPACITY_EXCEEDED : GTY_OUT_OF_MEMORY);
+        check_equal(win32_read_image_source(selected, NULL, &source, &bytes),
+            capacity ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OUT_OF_MEMORY);
         check_null(bytes.bytes.data); check_equal(memory.calls, fault); check_equal(memory.used, (size_t)0u);
         check_equal(memory.live, (size_t)0u); check_true(GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES);
         /* Allocation rejection must leave both the requested bytes and file
@@ -144,9 +144,9 @@ suite("Kitty Win32 local image media") {
     }
     it("charges overlapping scratch and retains the selected payload until release medium=%u", medium) {
         stl_allocator selected = allocation_probe_allocator(&memory);
-        gty_image_source source = {vstr_from_cstr(medium == 2u ? mapping_name : path),
+        cleartty_image_source source = {vstr_from_cstr(medium == 2u ? mapping_name : path),
             medium == 0u ? 'f' : medium == 1u ? 't' : 's', medium == 2u ? 65539u : 4u, 3u, 0u};
-        check_equal(gty_win32_read_image_source(selected, NULL, &source, &bytes), GTY_OK);
+        check_equal(win32_read_image_source(selected, NULL, &source, &bytes), CLEARTTY_OK);
         if (medium == 1u) file_exists = false;
         check_equal(memory.calls, points); check_greater(memory.peak, (size_t)0u);
         check_equal(memory.used, (size_t)4u); check_equal(memory.live, (size_t)1u);
@@ -154,22 +154,22 @@ suite("Kitty Win32 local image media") {
         check_equal(bytes.bytes.len, (size_t)3u);
         check_equal(bytes.bytes.data, medium == 2u ? expected_mapping : expected_file, 3u);
         size_t peak = memory.peak;
-        gty_owned_bytes_destroy(&bytes);
+        cleartty_owned_bytes_destroy(&bytes);
         if (medium == 1u) {
             const uint8_t original[] = {1u, 2u, 3u, 4u, 255u, 0u, 0u, 9u, 10u};
             check_true(media_write(wide, original, sizeof(original))); file_exists = true;
         }
         memory = (allocation_probe){.limit = peak, .failure = STL_OUT_OF_MEMORY};
-        check_equal(gty_win32_read_image_source(selected, NULL, &source, &bytes), GTY_OK);
+        check_equal(win32_read_image_source(selected, NULL, &source, &bytes), CLEARTTY_OK);
         if (medium == 1u) file_exists = false;
         check_equal(memory.peak, peak); check_equal(memory.used, (size_t)4u);
-        gty_owned_bytes_destroy(&bytes);
+        cleartty_owned_bytes_destroy(&bytes);
         if (medium == 1u) {
             const uint8_t original[] = {1u, 2u, 3u, 4u, 255u, 0u, 0u, 9u, 10u};
             check_true(media_write(wide, original, sizeof(original))); file_exists = true;
         }
         memory = (allocation_probe){.limit = peak-1u, .failure = STL_OUT_OF_MEMORY};
-        check_equal(gty_win32_read_image_source(selected, NULL, &source, &bytes), GTY_CAPACITY_EXCEEDED);
+        check_equal(win32_read_image_source(selected, NULL, &source, &bytes), CLEARTTY_CAPACITY_EXCEEDED);
         check_null(bytes.bytes.data); check_equal(memory.used, (size_t)0u); check_true(GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES);
     }
     it("uses the copied descriptor through retirement and publishes only after releasing scratch medium=%u", medium) {
@@ -178,21 +178,21 @@ suite("Kitty Win32 local image media") {
          * allocator context must outlive this case's local block. */
         edit = (media_allocator_edit){&memory, &selected, &bytes, false};
         selected = (stl_allocator){&edit, media_edit_allocate, media_edit_deallocate};
-        gty_image_source source = {vstr_from_cstr(medium == 2u ? mapping_name : path),
+        cleartty_image_source source = {vstr_from_cstr(medium == 2u ? mapping_name : path),
             medium == 0u ? 'f' : medium == 1u ? 't' : 's', medium == 2u ? 65539u : 4u, 3u, 0u};
-        check_equal(gty_win32_read_image_source(selected, NULL, &source, &bytes), GTY_OK);
+        check_equal(win32_read_image_source(selected, NULL, &source, &bytes), CLEARTTY_OK);
         if (medium == 1u) file_exists = false;
         check_true(selected.allocate == NULL); check_false(edit.published_early);
         check_equal(memory.calls, points); check_equal(memory.used, (size_t)4u);
         check_equal(bytes.bytes.len, (size_t)3u);
-        edit.pending = NULL; gty_owned_bytes_destroy(&bytes);
+        edit.pending = NULL; cleartty_owned_bytes_destroy(&bytes);
         check_equal(memory.used,(size_t)0u);
     }
     it("releases admitted scratch after a native range error and preserves temporary ownership medium=%u", medium) {
         stl_allocator selected = allocation_probe_allocator(&memory);
-        gty_image_source source = {vstr_from_cstr(medium == 2u ? mapping_name : path),
+        cleartty_image_source source = {vstr_from_cstr(medium == 2u ? mapping_name : path),
             medium == 0u ? 'f' : medium == 1u ? 't' : 's', medium == 2u ? UINT32_MAX : 8u, 3u, 0u};
-        check_equal(gty_win32_read_image_source(selected, NULL, &source, &bytes), medium == 2u ? GTY_IO_ERROR : GTY_INVALID_DATA);
+        check_equal(win32_read_image_source(selected, NULL, &source, &bytes), medium == 2u ? CLEARTTY_IO_ERROR : CLEARTTY_INVALID_DATA);
         check_null(bytes.bytes.data); check_equal(memory.calls, points-1u); check_equal(memory.used, (size_t)0u);
         check_true(GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES);
     }
@@ -200,34 +200,34 @@ suite("Kitty Win32 local image media") {
     for (unsigned temporary=0u;temporary<2u;++temporary) {
     it("owns exactly one selected NUL for an empty file temporary=%u",temporary) {
         check_true(media_write(wide,"",0u));
-        gty_image_source source={.name=vstr_from_cstr(path),.medium=temporary?'t':'f'};
-        check_equal(gty_win32_read_image_source(allocation_probe_allocator(&memory),NULL,&source,&bytes),GTY_OK);
+        cleartty_image_source source={.name=vstr_from_cstr(path),.medium=temporary?'t':'f'};
+        check_equal(win32_read_image_source(allocation_probe_allocator(&memory),NULL,&source,&bytes),CLEARTTY_OK);
         if (temporary) file_exists=false;
         check_not_null(bytes.bytes.data); check_equal(bytes.bytes.len,(size_t)0u);
         check_equal(bytes.bytes.data[0],'\0'); check_equal(memory.used,(size_t)1u);
         check_equal(memory.live,(size_t)1u);
-        gty_owned_bytes_destroy(&bytes); check_equal(memory.used,(size_t)0u);
+        cleartty_owned_bytes_destroy(&bytes); check_equal(memory.used,(size_t)0u);
     }
     }
     it("retains selected binary bytes after the mapping and its producer view close") {
-        gty_image_source source={vstr_from_cstr(mapping_name),'s',65539u,3u,0u};
-        check_equal(gty_win32_read_image_source(allocation_probe_allocator(&memory),NULL,&source,&bytes),GTY_OK);
+        cleartty_image_source source={vstr_from_cstr(mapping_name),'s',65539u,3u,0u};
+        check_equal(win32_read_image_source(allocation_probe_allocator(&memory),NULL,&source,&bytes),CLEARTTY_OK);
         check_true(UnmapViewOfFile(view)!=0); view=NULL;
         check_true(CloseHandle(mapping)!=0); mapping=NULL;
         const uint8_t expected[]={0u,255u,0u};
         check_equal(bytes.bytes.data,expected,sizeof(expected));
         check_equal(bytes.bytes.data[3],'\0'); check_equal(memory.used,(size_t)4u);
-        gty_owned_bytes_destroy(&bytes); check_equal(memory.used,(size_t)0u);
+        cleartty_owned_bytes_destroy(&bytes); check_equal(memory.used,(size_t)0u);
     }
     it("requires a complete explicit allocator and preserves an occupied output without allocation") {
-        gty_image_source source = {vstr_from_cstr(path), 't', 4u, 3u, 0u};
+        cleartty_image_source source = {vstr_from_cstr(path), 't', 4u, 3u, 0u};
         stl_allocator invalid[] = {{0}, {&memory, allocation_probe_allocate, NULL}, {&memory, NULL, allocation_probe_deallocate}};
         for (size_t i = 0u; i < sizeof(invalid)/sizeof(*invalid); ++i)
-            check_equal(gty_win32_read_image_source(invalid[i], NULL, &source, &bytes), GTY_INVALID_ARGUMENT);
+            check_equal(win32_read_image_source(invalid[i], NULL, &source, &bytes), CLEARTTY_INVALID_ARGUMENT);
         check_null(bytes.bytes.data); check_equal(memory.calls, (size_t)0u);
-        check_equal(gty_owned_bytes_copy(gty_heap_allocator(),vstr_from_cstr("retained"),GTY_IMAGE_MAX_SOURCE_BYTES,&bytes),GTY_OK);
+        check_equal(cleartty_owned_bytes_copy(cleartty_heap_allocator(),vstr_from_cstr("retained"),CLEARTTY_IMAGE_MAX_SOURCE_BYTES,&bytes),CLEARTTY_OK);
         stl_allocator selected = allocation_probe_allocator(&memory);
-        check_equal(gty_win32_read_image_source(selected, NULL, &source, &bytes), GTY_INVALID_STATE);
+        check_equal(win32_read_image_source(selected, NULL, &source, &bytes), CLEARTTY_INVALID_STATE);
         check_equal(bytes.bytes.data, "retained"); check_equal(memory.calls, (size_t)0u);
         check_true(GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES);
     }
@@ -237,20 +237,20 @@ suite("Kitty Win32 local image media") {
         check_true(media_write(wide, test_raster_png, sizeof(test_raster_png)));
         fixture = tstr_format("\"{}\" {} --columns 2 --rows 2 \"{}\"", CLEARTTY_ICAT_PATH,
             reserve != 0u ? "" : "--no-reserve", path); check_not_null(fixture);
-        check_equal(gty_termio_create_with_metrics(gty_heap_allocator(),8u,4u,tstr_to_v(fixture),4u,8u,16u,&termio), GTY_OK);
+        check_equal(cleartty_termio_create_with_metrics(cleartty_heap_allocator(),8u,4u,tstr_to_v(fixture),4u,8u,16u,&termio), CLEARTTY_OK);
         ULONGLONG deadline = GetTickCount64()+5000u;
         uint32_t code = UINT32_MAX;
         while (GetTickCount64() < deadline) {
             size_t copied;
-            check_equal(gty_termio_sync_render_state(termio,&state,&copied),GTY_OK);
-            gty_status exited = gty_termio_poll_exit(termio,&code);
-            if (exited == GTY_OK && state.images.count != 0u) break;
-            check_true(exited == GTY_OK || exited == GTY_TIMEOUT);
+            check_equal(cleartty_termio_sync_render_state(termio,&state,&copied),CLEARTTY_OK);
+            cleartty_status exited = cleartty_termio_poll_exit(termio,&code);
+            if (exited == CLEARTTY_OK && state.images.count != 0u) break;
+            check_true(exited == CLEARTTY_OK || exited == CLEARTTY_TIMEOUT);
             Sleep(1u);
         }
         check_equal(code,0u); check_equal(state.images.count,(size_t)1u);
         uint32_t width,height;
-        const uint8_t *pixels = gty_image_pixels_data(state.images.draws[0].pixels,&width,&height);
+        const uint8_t *pixels = cleartty_image_pixels_data(state.images.draws[0].pixels,&width,&height);
         check_equal(width,2u); check_equal(height,2u);
         const uint8_t expected[] = {255,0,0,255,0,255,0,128,0,0,255,255,255,0,0,0};
         check_equal(pixels,expected,sizeof(expected));
@@ -259,12 +259,12 @@ suite("Kitty Win32 local image media") {
 #endif
     it("reads an exact Unicode file range and infers raw sizes without consuming trailing bytes") {
         size_t copied; uint32_t width, height;
-        check_equal(media_feed(&terminal, "a=T,i=1,t=f,C=1,f=24,s=1,v=1,O=4,S=3,N=1", path), GTY_OK);
+        check_equal(media_feed(&terminal, "a=T,i=1,t=f,C=1,f=24,s=1,v=1,O=4,S=3,N=1", path), CLEARTTY_OK);
         check_equal(reply, "\x1b_Gi=1;OK\x1b\\");
-        check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
-        const uint8_t *pixels = gty_image_pixels_data(state.images.draws[0].pixels, &width, &height);
+        check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
+        const uint8_t *pixels = cleartty_image_pixels_data(state.images.draws[0].pixels, &width, &height);
         check_equal(pixels[0], (uint8_t)255u); check_equal(pixels[3], (uint8_t)255u);
-        check_equal(media_feed(&terminal, "a=q,i=2,t=f,f=24,s=1,v=1,O=4", path), GTY_OK);
+        check_equal(media_feed(&terminal, "a=q,i=2,t=f,f=24,s=1,v=1,O=4", path), CLEARTTY_OK);
         check_true(GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES);
     }
     it("decodes local compressed PNG using S as source length rather than inflated PNG length") {
@@ -274,28 +274,28 @@ suite("Kitty Win32 local image media") {
         fixture = tstr_new_len((const char *)compressed.value.data, compressed.value.len); free(compressed.value.data);
         check_not_null(fixture); check_equal(tstr_len(fixture), (size_t)69u);
         check_true(media_write(wide, fixture, (DWORD)tstr_len(fixture)));
-        check_equal(media_feed(&terminal, "a=T,i=1,t=f,C=1,f=100,o=z,S=69", path), GTY_OK);
-        check_equal(media_feed(&terminal, "a=q,i=2,t=f,f=100,o=z", path), GTY_OK);
+        check_equal(media_feed(&terminal, "a=T,i=1,t=f,C=1,f=100,o=z,S=69", path), CLEARTTY_OK);
+        check_equal(media_feed(&terminal, "a=q,i=2,t=f,f=100,o=z", path), CLEARTTY_OK);
         memcpy(view + 65539u, fixture, tstr_len(fixture));
-        check_equal(media_feed(&terminal, "a=f,i=1,t=s,f=100,o=z,O=65539,S=69", mapping_name), GTY_OK);
+        check_equal(media_feed(&terminal, "a=f,i=1,t=s,f=100,o=z,O=65539,S=69", mapping_name), CLEARTTY_OK);
         size_t copied; uint32_t width, height;
-        check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
-        const uint8_t *pixels = gty_image_pixels_data(state.images.draws[0].pixels, &width, &height);
+        check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
+        const uint8_t *pixels = cleartty_image_pixels_data(state.images.draws[0].pixels, &width, &height);
         check_equal(width, 1u); check_equal(height, 1u);
         check_equal(pixels[0], (uint8_t)255u); check_equal(pixels[3], (uint8_t)255u);
     }
     it("deletes a safe temporary file by handle after reading, including query-only transfers") {
-        check_equal(media_feed(&terminal, "a=q,i=1,t=t,f=24,s=1,v=1,O=4,S=3", path), GTY_OK);
+        check_equal(media_feed(&terminal, "a=q,i=1,t=t,f=24,s=1,v=1,O=4,S=3", path), CLEARTTY_OK);
         check_equal(GetFileAttributesW(wide), (DWORD)INVALID_FILE_ATTRIBUTES); file_exists = false;
         check_equal(reply, "\x1b_Gi=1;OK\x1b\\");
     }
     it("does not delete a temporary file when its requested range cannot be read") {
-        check_equal(media_feed(&terminal, "a=q,i=1,t=t,f=24,s=1,v=1,O=8,S=3", path), GTY_INVALID_DATA);
+        check_equal(media_feed(&terminal, "a=q,i=1,t=t,f=24,s=1,v=1,O=8,S=3", path), CLEARTTY_INVALID_DATA);
         check_equal(reply, "\x1b_Gi=1;EBADF:Failed to read image file\x1b\\");
         check_true(GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES);
     }
     it("consumes an admitted temporary source even when its decoded pixels are invalid") {
-        check_equal(media_feed(&terminal, "a=q,i=1,t=t,f=100,O=4,S=3", path), GTY_INVALID_DATA);
+        check_equal(media_feed(&terminal, "a=q,i=1,t=t,f=100,O=4,S=3", path), CLEARTTY_INVALID_DATA);
         check_equal(GetFileAttributesW(wide), (DWORD)INVALID_FILE_ATTRIBUTES); file_exists = false;
     }
     it("rejects temporary deletion outside the actual OS temp directory") {
@@ -303,7 +303,7 @@ suite("Kitty Win32 local image media") {
             GetCurrentProcessId(), GetTickCount64());
         check_true(n > 0 && (size_t)n < sizeof(auxiliary)); check_true(media_wide(auxiliary, other, 4096));
         check_true(media_write(other, "abc", 3u)); other_exists = true;
-        check_equal(media_feed(&terminal, "a=q,i=1,t=t,f=24,s=1,v=1", auxiliary), GTY_INVALID_DATA);
+        check_equal(media_feed(&terminal, "a=q,i=1,t=t,f=24,s=1,v=1", auxiliary), CLEARTTY_INVALID_DATA);
         check_equal(reply, "\x1b_Gi=1;EBADF:Failed to read image file\x1b\\");
         check_true(GetFileAttributesW(other) != INVALID_FILE_ATTRIBUTES);
     }
@@ -311,7 +311,7 @@ suite("Kitty Win32 local image media") {
         char *marker = strstr(path, "tty-graphics-protocol"); check_not_null(marker);
         *marker = 'x'; check_true(media_wide(path, other, 4096));
         check_true(media_write(other, "abc", 3u)); other_exists = true;
-        check_equal(media_feed(&terminal, "a=q,i=1,t=t,f=24,s=1,v=1", path), GTY_INVALID_DATA);
+        check_equal(media_feed(&terminal, "a=q,i=1,t=t,f=24,s=1,v=1", path), CLEARTTY_INVALID_DATA);
         check_true(GetFileAttributesW(other) != INVALID_FILE_ATTRIBUTES);
     }
     it("denies device namespaces, reserved device names, relative paths, invalid UTF-8 and directories") {
@@ -319,25 +319,25 @@ suite("Kitty Win32 local image media") {
             "\\\\.\\pipe\\cleartty", "\\\\?\\C:\\file", "relative.bin", "C:\\file:stream", "\xc0\xaf", "C:\\"};
         for (size_t i = 0u; i < sizeof(bad) / sizeof(bad[0]); ++i) {
             tstr_free(reply); reply = tstr_new_len("", 0u); check_not_null(reply);
-            check_not_equal(media_feed(&terminal, "a=q,i=1,t=f,f=24,s=1,v=1", bad[i]), GTY_OK);
+            check_not_equal(media_feed(&terminal, "a=q,i=1,t=f,f=24,s=1,v=1", bad[i]), CLEARTTY_OK);
             check_equal(reply, "\x1b_Gi=1;EBADF:Failed to read image file\x1b\\");
         }
     }
     it("copies an unaligned named shared-memory range and retains pixels after client closure") {
         size_t copied; uint32_t width, height;
-        check_equal(media_feed(&terminal, "a=T,i=1,t=s,C=1,f=24,s=1,v=1,O=65539,S=3", mapping_name), GTY_OK);
-        check_equal(media_feed(&terminal, "a=q,i=2,t=s,f=24,s=1,v=1,O=65539", mapping_name), GTY_OK);
+        check_equal(media_feed(&terminal, "a=T,i=1,t=s,C=1,f=24,s=1,v=1,O=65539,S=3", mapping_name), CLEARTTY_OK);
+        check_equal(media_feed(&terminal, "a=q,i=2,t=s,f=24,s=1,v=1,O=65539", mapping_name), CLEARTTY_OK);
         check_true(UnmapViewOfFile(view) != 0); view = NULL;
         check_true(CloseHandle(mapping) != 0); mapping = NULL;
-        check_equal(gty_render_state_sync(&state, &terminal.screen, &copied), GTY_OK);
-        const uint8_t *pixels = gty_image_pixels_data(state.images.draws[0].pixels, &width, &height);
+        check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
+        const uint8_t *pixels = cleartty_image_pixels_data(state.images.draws[0].pixels, &width, &height);
         check_equal(pixels[1], (uint8_t)255u);
-        check_equal(media_feed(&terminal, "a=q,i=3,t=s,f=24,s=1,v=1,O=65539", mapping_name), GTY_IO_ERROR);
+        check_equal(media_feed(&terminal, "a=q,i=3,t=s,f=24,s=1,v=1,O=65539", mapping_name), CLEARTTY_IO_ERROR);
     }
     it("fails oversized, missing-size and out-of-object mappings without publishing pixels") {
-        check_equal(media_feed(&terminal, "a=q,i=1,t=s,f=24,s=1,v=1,O=4294967295,S=3", mapping_name), GTY_IO_ERROR);
-        check_equal(media_feed(&terminal, "a=q,i=1,t=s,f=100", mapping_name), GTY_INVALID_DATA);
-        check_equal(media_feed(&terminal, "a=q,i=1,t=s,f=24,s=1,v=1,S=18874369", mapping_name), GTY_CAPACITY_EXCEEDED);
+        check_equal(media_feed(&terminal, "a=q,i=1,t=s,f=24,s=1,v=1,O=4294967295,S=3", mapping_name), CLEARTTY_IO_ERROR);
+        check_equal(media_feed(&terminal, "a=q,i=1,t=s,f=100", mapping_name), CLEARTTY_INVALID_DATA);
+        check_equal(media_feed(&terminal, "a=q,i=1,t=s,f=24,s=1,v=1,S=18874369", mapping_name), CLEARTTY_CAPACITY_EXCEEDED);
     }
     it("receives local media, safe deletion and a shared-memory frame over OSC on system ConPTY") {
         char encoded_file[4097], encoded_mapping[513], command[8192];
@@ -345,13 +345,13 @@ suite("Kitty Win32 local image media") {
         check_equal(tn_base64_encode_buf_ex((const uint8_t *)mapping_name, strlen(mapping_name), encoded_mapping, sizeof(encoded_mapping)), TN_BASE64_OK);
         int n = fmt(command, sizeof(command), "\"" CLEARTTY_PTY_CHILD_PATH "\" --kitty-media {} {}", encoded_file, encoded_mapping);
         check_true(n > 0 && (size_t)n < sizeof(command));
-        check_equal(gty_termio_create_with_metrics(gty_heap_allocator(), 8u, 4u, vstr_from_cstr(command), 4u, 8u, 16u, &termio), GTY_OK);
-        check_equal(media_wait(termio, &state), GTY_OK);
+        check_equal(cleartty_termio_create_with_metrics(cleartty_heap_allocator(), 8u, 4u, vstr_from_cstr(command), 4u, 8u, 16u, &termio), CLEARTTY_OK);
+        check_equal(media_wait(termio, &state), CLEARTTY_OK);
         check_equal(state.images.count, (size_t)1u); uint32_t width, height;
-        const uint8_t *pixels = gty_image_pixels_data(state.images.draws[0].pixels, &width, &height);
+        const uint8_t *pixels = cleartty_image_pixels_data(state.images.draws[0].pixels, &width, &height);
         check_equal(pixels[1], (uint8_t)255u);
         check_equal(GetFileAttributesW(wide), (DWORD)INVALID_FILE_ATTRIBUTES); file_exists = false;
-        check_equal(gty_termio_enqueue_input(termio, (const uint8_t *)"q", 1u), GTY_OK);
-        check_equal(gty_termio_last_status(termio), GTY_OK);
+        check_equal(cleartty_termio_enqueue_input(termio, (const uint8_t *)"q", 1u), CLEARTTY_OK);
+        check_equal(cleartty_termio_last_status(termio), CLEARTTY_OK);
     }
 }

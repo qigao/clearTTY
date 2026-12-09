@@ -2,18 +2,18 @@
 #define CLEARTTY_TEXT_NAVIGATION_H
 #include <cleartty/screen.h>
 
-typedef enum gty_text_motion {
-    GTY_TEXT_LEFT, GTY_TEXT_RIGHT, GTY_TEXT_UP, GTY_TEXT_DOWN,
-    GTY_TEXT_LINE_FIRST, GTY_TEXT_LINE_LAST, GTY_TEXT_FIRST_NONBLANK,
-    GTY_TEXT_WORD_NEXT, GTY_TEXT_WORD_PREVIOUS, GTY_TEXT_WORD_END,
-    GTY_TEXT_BIG_WORD_NEXT, GTY_TEXT_BIG_WORD_PREVIOUS, GTY_TEXT_BIG_WORD_END,
-    GTY_TEXT_VIEW_HIGH, GTY_TEXT_VIEW_MIDDLE, GTY_TEXT_VIEW_LOW,
-    GTY_TEXT_PAGE_UP, GTY_TEXT_PAGE_DOWN, GTY_TEXT_HALF_PAGE_UP, GTY_TEXT_HALF_PAGE_DOWN,
-    GTY_TEXT_HISTORY_FIRST, GTY_TEXT_HISTORY_LAST,
-    GTY_TEXT_MOTION_COUNT
-} gty_text_motion;
+typedef enum cleartty_text_motion {
+    CLEARTTY_TEXT_LEFT, CLEARTTY_TEXT_RIGHT, CLEARTTY_TEXT_UP, CLEARTTY_TEXT_DOWN,
+    CLEARTTY_TEXT_LINE_FIRST, CLEARTTY_TEXT_LINE_LAST, CLEARTTY_TEXT_FIRST_NONBLANK,
+    CLEARTTY_TEXT_WORD_NEXT, CLEARTTY_TEXT_WORD_PREVIOUS, CLEARTTY_TEXT_WORD_END,
+    CLEARTTY_TEXT_BIG_WORD_NEXT, CLEARTTY_TEXT_BIG_WORD_PREVIOUS, CLEARTTY_TEXT_BIG_WORD_END,
+    CLEARTTY_TEXT_VIEW_HIGH, CLEARTTY_TEXT_VIEW_MIDDLE, CLEARTTY_TEXT_VIEW_LOW,
+    CLEARTTY_TEXT_PAGE_UP, CLEARTTY_TEXT_PAGE_DOWN, CLEARTTY_TEXT_HALF_PAGE_UP, CLEARTTY_TEXT_HALF_PAGE_DOWN,
+    CLEARTTY_TEXT_HISTORY_FIRST, CLEARTTY_TEXT_HISTORY_LAST,
+    CLEARTTY_TEXT_MOTION_COUNT
+} cleartty_text_motion;
 
-enum { GTY_TEXT_MAX_COUNT = 65535 };
+enum { CLEARTTY_TEXT_MAX_COUNT = 65535 };
 /* Exclusive stable Screen/lock, no allocation/mutation/borrow after return.
  * Origin addresses a logical retained history+live cell, or alternate grid only.
  * Count1..65535; preferred_col<cols applies to vertical/page movement. Relative
@@ -26,18 +26,18 @@ enum { GTY_TEXT_MAX_COUNT = 65535 };
  * rows. INVALID_ARGUMENT for bad pointers/point/motion/count/preferred column;
  * INVALID_STATE for broken Screen geometry; INVALID_DATA for malformed visited
  * rows/glyphs. Error leaves output intact. Coordinates expire on mutation.
- * Example: text_move(&s,p,GTY_TEXT_WORD_NEXT,1,p.col,&next). */
-gty_status gty_screen_text_move(const gty_screen *screen, gty_text_point origin,
-    gty_text_motion motion, uint32_t count, uint32_t preferred_col, gty_text_point *out);
+ * Example: text_move(&s,p,CLEARTTY_TEXT_WORD_NEXT,1,p.col,&next). */
+cleartty_status cleartty_screen_text_move(const cleartty_screen *screen, cleartty_text_point origin,
+    cleartty_text_motion motion, uint32_t count, uint32_t preferred_col, cleartty_text_point *out);
 
 /* Same ownership/error/output contract. CHARACTER/RECTANGLE reuse existing
  * logical selection; WORD expands endpoints across soft rows using the shared
  * word policy; LINE expands soft-linked logical lines. Inclusive whole-glyph
  * range, suitable for copy_logical_lines. Empty hard-row padding remains grid
  * padding (copy can be empty); no text is invented. Example: text_select(&s,a,p,
- * GTY_SELECT_WORD,&range). Requires a valid selection unit, no active-mode flag. */
-gty_status gty_screen_text_select(const gty_screen *screen, gty_text_point anchor,
-    gty_text_point extent, gty_selection_unit unit, gty_selection *out);
+ * CLEARTTY_SELECT_WORD,&range). Requires a valid selection unit, no active-mode flag. */
+cleartty_status cleartty_screen_text_select(const cleartty_screen *screen, cleartty_text_point anchor,
+    cleartty_text_point extent, cleartty_selection_unit unit, cleartty_selection *out);
 
 /* Exclusive stable Screen/terminal lock; no allocation or retained borrow.
  * get returns a copied whole-owner point; inactive state is all zero. Invalid
@@ -54,10 +54,10 @@ gty_status gty_screen_text_select(const gty_screen *screen, gty_text_point ancho
  * Native VT cursor/DSR remain unchanged. Reset, bank switch and normal history
  * eviction retain active mode; Screen alone maps coordinates. Resize copies an
  * independent value; there is no source lifetime obligation after return.
- * Example: browse_set(&s,true); browse_move(&s,GTY_TEXT_UP,1); browse_get(&s,&c).
+ * Example: browse_set(&s,true); browse_move(&s,CLEARTTY_TEXT_UP,1); browse_get(&s,&c).
  * This model does not itself intercept shell input or enable a GUI shortcut. */
-gty_status gty_screen_browse_get(const gty_screen *screen, gty_browse_cursor *out);
-gty_status gty_screen_browse_set(gty_screen *screen, bool active);
-gty_status gty_screen_browse_move(gty_screen *screen, gty_text_motion motion, uint32_t count);
-gty_status gty_screen_browse_seek(gty_screen *screen, gty_text_point point);
+cleartty_status cleartty_screen_browse_get(const cleartty_screen *screen, cleartty_browse_cursor *out);
+cleartty_status cleartty_screen_browse_set(cleartty_screen *screen, bool active);
+cleartty_status cleartty_screen_browse_move(cleartty_screen *screen, cleartty_text_motion motion, uint32_t count);
+cleartty_status cleartty_screen_browse_seek(cleartty_screen *screen, cleartty_text_point point);
 #endif

@@ -35,7 +35,7 @@ public:
     explicit SettingsConfig(const char* path);
 
     const SettingChoice& choice(Setting field) const;
-    const gty_terminal_colors& preview() const { return preview_; }
+    const cleartty_terminal_colors& preview() const { return preview_; }
     void discover_fonts();
     void select(Setting field, size_t index);
     bool dirty() const;
@@ -44,10 +44,10 @@ public:
 private:
     using Text = std::unique_ptr<char, decltype(&tstr_free)>;
     Text candidate() const;
-    const gty_config_file* root_ = nullptr;
-    std::unique_ptr<gty_config_source, decltype(&gty_config_source_destroy)> source_{nullptr, gty_config_source_destroy};
+    const cleartty_config_file* root_ = nullptr;
+    std::unique_ptr<cleartty_config_source, decltype(&cleartty_config_source_destroy)> source_{nullptr, cleartty_config_source_destroy};
     std::array<SettingChoice, static_cast<size_t>(Setting::Count)> choices_;
-    gty_terminal_colors preview_{};
+    cleartty_terminal_colors preview_{};
     uint32_t font_weight_ = 400;
     bool fonts_discovered_ = false;
 };

@@ -30,28 +30,28 @@ PROFILES = {
 PACKAGES = {
     "salts-base": {
         "repository": "qigao/salts-base",
-        "version": "0.1.8",
+        "version": "0.1.17",
         "environment": "SALTS_BASE_ROOT",
         "sha256": {
-            "linux-clang-x64": "0414ecf3e6dfcefc61073c09b6ad5a41423eb1654572d8d6cfb9792d2212a585",
-            "linux-clang-arm64": "0f8139280ca73b6e4e9837f8682d1c393f3b975c242e05017f543c802fc662f7",
-            "macos-clang-arm64": "9c189b94732cfec35231d1ba262efdbb7414013b181a531fa1bae2caf2959dbe",
-            "windows-llvm-mingw-x64": "2e787586e418ed1943d680b56a90cd725e545e77bdd3203fcc5f81a6799c7a28",
-            "android-x64": "5ed83fe01f1add4b585d17a0b9b089a656131086bdaf8121483ee73d1df1e68f",
-            "android-arm64": "e754e5999543a3fd3080574777925414137add6499bd5c92155b4346aa87fe47"
+            "linux-clang-x64": "423f31875b71daa7285ac18de85d9543dee1aa23961436bc96cafe31208fe437",
+            "linux-clang-arm64": "515d51d53cf9379e0b630a5e2889c881bf70c73b894a3dbd6793cbb7b20589ed",
+            "macos-clang-arm64": "dc1f0b11091c665907f1c92fe00f04473e5fce5f2e1b9196c289c2d777839cae",
+            "windows-llvm-mingw-x64": "3ae8f64c08afc8367fc4da9b3da2d688796857264fe688387b5bf6ffcffc1d37",
+            "android-x64": "bd360cafcb972518cd38554a1886298f48ea4030969d78c89d4c9f217553b4bf",
+            "android-arm64": "2722d53e30c536b02fb4519481e584120423e4db19602442752729134401a658"
         }
     },
     "cmeta": {
         "repository": "qigao/cmeta",
-        "version": "0.1.7",
+        "version": "0.1.15",
         "environment": "CMETA_ROOT",
         "sha256": {
-            "linux-clang-x64": "87c8cafc020b38f674f56055a22684a1446af9f943cfaefab7f865f78088f92a",
-            "linux-clang-arm64": "3d2e52d3dd9dea2cfe7d2543f8cc22d3b3e0721930325279887f7a32a60cc870",
-            "macos-clang-arm64": "9368f32607b4fe085db0229693c004dd6debcf22108f9038be914c8a8e6d28ae",
-            "windows-llvm-mingw-x64": "9a6432e909e0f8e305bf1e7870a2448794285ff216d7a78a0ef69d8b7434d274",
-            "android-x64": "e1d1e6b6d908f69e3e7d9bb141c04c0b5746e582256f7b17f92b5871e805c908",
-            "android-arm64": "3ea18285ab7f6959fd12692bfa22a030100807fdda6a2ab3bede46fbee49e15b"
+            "linux-clang-x64": "44bd9a82d5fe4b06ff7d2bc03585641ae9c40c24f29889653ad4eb6219a2dc36",
+            "linux-clang-arm64": "0141bed5c861aaa8bf0a7d4f0a89851fe8505b3463bba244544dbd2d5381a014",
+            "macos-clang-arm64": "4d9215b696d8d020bc45e5ff4bc1a30759001de0a8347212707716f99f1096df",
+            "windows-llvm-mingw-x64": "8f69a6c676e1baaf7cc1aece17f0b377bb0f1a0e90a505905613f1b2da47fb3c",
+            "android-x64": "f8bbbb8a43126ad7995b6883ed058611cf82c298d441e083f16224fe86307197",
+            "android-arm64": "603d5eff2acc2352053115ca2be544798eac93e0ae22fb2df966e84dc26d8abf"
         }
     },
 }

@@ -3,21 +3,21 @@
 #include <core/fmt.h>
 #include <string.h>
 
-static cmeta_status input_target(void *context, const gty_action_request *request,
-                                    gty_action_response *response) {
-    gty_input *input = context;
+static cmeta_status input_target(void *context, const cleartty_action_request *request,
+                                    cleartty_action_response *response) {
+    cleartty_input *input = context;
     response->handled = true;
     switch (request->action) {
-    case GTY_ACTION_KEY_PREFIX:
-        if (request->mods != GTY_MOD_CONTROL || request->key < 'A' || request->key > 'Z')
-            input->host_status = GTY_INVALID_ARGUMENT;
+    case CLEARTTY_ACTION_KEY_PREFIX:
+        if (request->mods != CLEARTTY_MOD_CONTROL || request->key < 'A' || request->key > 'Z')
+            input->host_status = CLEARTTY_INVALID_ARGUMENT;
         else {
             input->prefix_byte = (uint8_t)(request->key - 'A' + 1u);
             input->prefix_pending = true;
         }
         break;
-    case GTY_ACTION_SEND_PREFIX:
-        if (!input->prefix_pending) input->host_status = GTY_INVALID_STATE;
+    case CLEARTTY_ACTION_SEND_PREFIX:
+        if (!input->prefix_pending) input->host_status = CLEARTTY_INVALID_STATE;
         else {
             /* Context cancellation is allowed inside the host. Its synchronous
              * text borrow must not alias the ephemeral field it can clear. */
@@ -25,198 +25,198 @@ static cmeta_status input_target(void *context, const gty_action_request *reques
             input->host_status = input->host.text(input->host.context,vstr_from_buf(&prefix,1u));
         }
         break;
-    case GTY_ACTION_TEXT:
+    case CLEARTTY_ACTION_TEXT:
         input->host_status = input->host.text(input->host.context, request->text); break;
-    case GTY_ACTION_TOGGLE_VI:
-        input->host_status = input->host.toggle_vi != NULL ? input->host.toggle_vi(input->host.context) : GTY_INVALID_STATE;
+    case CLEARTTY_ACTION_TOGGLE_VI:
+        input->host_status = input->host.toggle_vi != NULL ? input->host.toggle_vi(input->host.context) : CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_COPY:
+    case CLEARTTY_ACTION_COPY:
         input->host_status = input->host.copy(input->host.context); break;
-    case GTY_ACTION_PASTE:
+    case CLEARTTY_ACTION_PASTE:
         input->host_status = request->text.len==0u ? input->host.paste(input->host.context) :
-            input->host.paste_text!=NULL ? input->host.paste_text(input->host.context,request->text) : GTY_INVALID_STATE;
+            input->host.paste_text!=NULL ? input->host.paste_text(input->host.context,request->text) : CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_RELOAD_CONFIG:
+    case CLEARTTY_ACTION_RELOAD_CONFIG:
         if (input->host.reload_config != NULL)
             input->host_status = input->host.reload_config(input->host.context);
         else response->handled = false;
         break;
-    case GTY_ACTION_SEARCH:
+    case CLEARTTY_ACTION_SEARCH:
         if (input->host.search != NULL)
             input->host_status = input->host.search(input->host.context);
         else response->handled = false;
         break;
-    case GTY_ACTION_COMMAND_PALETTE:
+    case CLEARTTY_ACTION_COMMAND_PALETTE:
         if (input->host.command_palette != NULL)
             input->host_status = input->host.command_palette(input->host.context);
         else response->handled = false;
         break;
-    case GTY_ACTION_NEW_TAB:
+    case CLEARTTY_ACTION_NEW_TAB:
         if (input->host.new_tab != NULL) input->host_status = input->host.new_tab(input->host.context);
         else response->handled = false;
         break;
-    case GTY_ACTION_NEW_TAB_PROFILE:
-        input->host_status = input->host.new_tab_profile != NULL ? input->host.new_tab_profile(input->host.context) : GTY_INVALID_STATE;
+    case CLEARTTY_ACTION_NEW_TAB_PROFILE:
+        input->host_status = input->host.new_tab_profile != NULL ? input->host.new_tab_profile(input->host.context) : CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_SAVE_SESSION:
-    case GTY_ACTION_SAVE_SESSION_AS:
+    case CLEARTTY_ACTION_SAVE_SESSION:
+    case CLEARTTY_ACTION_SAVE_SESSION_AS:
         input->host_status = input->host.save_session != NULL ?
-            input->host.save_session(input->host.context, request->action == GTY_ACTION_SAVE_SESSION_AS) : GTY_INVALID_STATE;
+            input->host.save_session(input->host.context, request->action == CLEARTTY_ACTION_SAVE_SESSION_AS) : CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_CLOSE_TAB:
+    case CLEARTTY_ACTION_CLOSE_TAB:
         if (input->host.close_tab != NULL) input->host_status = input->host.close_tab(input->host.context);
         else response->handled = false;
         break;
-    case GTY_ACTION_NEXT_TAB:
-    case GTY_ACTION_PREVIOUS_TAB:
+    case CLEARTTY_ACTION_NEXT_TAB:
+    case CLEARTTY_ACTION_PREVIOUS_TAB:
         if (input->host.cycle_tab != NULL) input->host_status = input->host.cycle_tab(input->host.context,
-            request->action == GTY_ACTION_PREVIOUS_TAB);
+            request->action == CLEARTTY_ACTION_PREVIOUS_TAB);
         else response->handled = false;
         break;
-    case GTY_ACTION_SPLIT_HORIZONTAL:
-    case GTY_ACTION_SPLIT_VERTICAL:
+    case CLEARTTY_ACTION_SPLIT_HORIZONTAL:
+    case CLEARTTY_ACTION_SPLIT_VERTICAL:
         if (input->host.split != NULL) input->host_status = input->host.split(input->host.context,
-            request->action == GTY_ACTION_SPLIT_VERTICAL);
+            request->action == CLEARTTY_ACTION_SPLIT_VERTICAL);
         else response->handled = false;
         break;
-    case GTY_ACTION_MOVE_TAB_LEFT:
-    case GTY_ACTION_MOVE_TAB_RIGHT:
+    case CLEARTTY_ACTION_MOVE_TAB_LEFT:
+    case CLEARTTY_ACTION_MOVE_TAB_RIGHT:
         if (input->host.move_tab != NULL)
-            input->host_status = input->host.move_tab(input->host.context, request->action == GTY_ACTION_MOVE_TAB_LEFT);
-        else input->host_status = GTY_INVALID_STATE;
+            input->host_status = input->host.move_tab(input->host.context, request->action == CLEARTTY_ACTION_MOVE_TAB_LEFT);
+        else input->host_status = CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_DETACH_TAB:
-    case GTY_ACTION_DETACH_PANE:
-        input->host_status = input->host.detach != NULL ? input->host.detach(input->host.context,request->action == GTY_ACTION_DETACH_PANE) : GTY_INVALID_STATE;
+    case CLEARTTY_ACTION_DETACH_TAB:
+    case CLEARTTY_ACTION_DETACH_PANE:
+        input->host_status = input->host.detach != NULL ? input->host.detach(input->host.context,request->action == CLEARTTY_ACTION_DETACH_PANE) : CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_RENAME_TAB:
+    case CLEARTTY_ACTION_RENAME_TAB:
         if (input->host.rename_tab != NULL) input->host_status = input->host.rename_tab(input->host.context);
-        else input->host_status = GTY_INVALID_STATE;
+        else input->host_status = CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_CLOSE_PANE:
+    case CLEARTTY_ACTION_CLOSE_PANE:
         if (input->host.close_pane != NULL) input->host_status = input->host.close_pane(input->host.context);
         else response->handled = false;
         break;
-    case GTY_ACTION_NEXT_PANE:
-    case GTY_ACTION_PREVIOUS_PANE:
+    case CLEARTTY_ACTION_NEXT_PANE:
+    case CLEARTTY_ACTION_PREVIOUS_PANE:
         if (input->host.cycle_pane != NULL) input->host_status = input->host.cycle_pane(input->host.context,
-            request->action == GTY_ACTION_PREVIOUS_PANE);
+            request->action == CLEARTTY_ACTION_PREVIOUS_PANE);
         else response->handled = false;
         break;
-    case GTY_ACTION_FOCUS_PANE_LEFT:
-    case GTY_ACTION_FOCUS_PANE_RIGHT:
-    case GTY_ACTION_FOCUS_PANE_UP:
-    case GTY_ACTION_FOCUS_PANE_DOWN:
+    case CLEARTTY_ACTION_FOCUS_PANE_LEFT:
+    case CLEARTTY_ACTION_FOCUS_PANE_RIGHT:
+    case CLEARTTY_ACTION_FOCUS_PANE_UP:
+    case CLEARTTY_ACTION_FOCUS_PANE_DOWN:
         input->host_status = input->host.focus_pane != NULL ?
             input->host.focus_pane(input->host.context,
-                request->action == GTY_ACTION_FOCUS_PANE_LEFT || request->action == GTY_ACTION_FOCUS_PANE_RIGHT,
-                request->action == GTY_ACTION_FOCUS_PANE_RIGHT || request->action == GTY_ACTION_FOCUS_PANE_DOWN) : GTY_INVALID_STATE;
+                request->action == CLEARTTY_ACTION_FOCUS_PANE_LEFT || request->action == CLEARTTY_ACTION_FOCUS_PANE_RIGHT,
+                request->action == CLEARTTY_ACTION_FOCUS_PANE_RIGHT || request->action == CLEARTTY_ACTION_FOCUS_PANE_DOWN) : CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_PREVIOUS_PROMPT:
-    case GTY_ACTION_NEXT_PROMPT:
-    case GTY_ACTION_SELECT_PREVIOUS_OUTPUT:
-    case GTY_ACTION_SELECT_NEXT_OUTPUT:
+    case CLEARTTY_ACTION_PREVIOUS_PROMPT:
+    case CLEARTTY_ACTION_NEXT_PROMPT:
+    case CLEARTTY_ACTION_SELECT_PREVIOUS_OUTPUT:
+    case CLEARTTY_ACTION_SELECT_NEXT_OUTPUT:
         input->host_status = input->host.shell != NULL ? input->host.shell(input->host.context,
-            request->action == GTY_ACTION_SELECT_PREVIOUS_OUTPUT || request->action == GTY_ACTION_SELECT_NEXT_OUTPUT,
-            request->action == GTY_ACTION_PREVIOUS_PROMPT || request->action == GTY_ACTION_SELECT_PREVIOUS_OUTPUT) : GTY_INVALID_STATE;
+            request->action == CLEARTTY_ACTION_SELECT_PREVIOUS_OUTPUT || request->action == CLEARTTY_ACTION_SELECT_NEXT_OUTPUT,
+            request->action == CLEARTTY_ACTION_PREVIOUS_PROMPT || request->action == CLEARTTY_ACTION_SELECT_PREVIOUS_OUTPUT) : CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_RESIZE_PANE_LEFT:
-    case GTY_ACTION_RESIZE_PANE_RIGHT:
-    case GTY_ACTION_RESIZE_PANE_UP:
-    case GTY_ACTION_RESIZE_PANE_DOWN:
+    case CLEARTTY_ACTION_RESIZE_PANE_LEFT:
+    case CLEARTTY_ACTION_RESIZE_PANE_RIGHT:
+    case CLEARTTY_ACTION_RESIZE_PANE_UP:
+    case CLEARTTY_ACTION_RESIZE_PANE_DOWN:
         if (input->host.resize_pane != NULL) input->host_status = input->host.resize_pane(input->host.context,
-            request->action == GTY_ACTION_RESIZE_PANE_LEFT || request->action == GTY_ACTION_RESIZE_PANE_RIGHT,
-            request->action == GTY_ACTION_RESIZE_PANE_RIGHT || request->action == GTY_ACTION_RESIZE_PANE_DOWN);
+            request->action == CLEARTTY_ACTION_RESIZE_PANE_LEFT || request->action == CLEARTTY_ACTION_RESIZE_PANE_RIGHT,
+            request->action == CLEARTTY_ACTION_RESIZE_PANE_RIGHT || request->action == CLEARTTY_ACTION_RESIZE_PANE_DOWN);
         else response->handled = false;
         break;
-    case GTY_ACTION_EQUALIZE_PANES:
+    case CLEARTTY_ACTION_EQUALIZE_PANES:
         if (input->host.equalize_panes != NULL) input->host_status = input->host.equalize_panes(input->host.context);
         else response->handled = false;
         break;
-    case GTY_ACTION_LINKS:
+    case CLEARTTY_ACTION_LINKS:
         if (input->host.links != NULL) input->host_status = input->host.links(input->host.context);
-        else input->host_status = GTY_INVALID_STATE;
+        else input->host_status = CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_TOGGLE_PANE_ZOOM:
+    case CLEARTTY_ACTION_TOGGLE_PANE_ZOOM:
         if (input->host.toggle_pane_zoom != NULL)
             input->host_status = input->host.toggle_pane_zoom(input->host.context);
-        else input->host_status = GTY_INVALID_STATE;
+        else input->host_status = CLEARTTY_INVALID_STATE;
         break;
-    case GTY_ACTION_SCROLL_LINE_UP:
-    case GTY_ACTION_SCROLL_LINE_DOWN:
+    case CLEARTTY_ACTION_SCROLL_LINE_UP:
+    case CLEARTTY_ACTION_SCROLL_LINE_DOWN:
         if (input->host.scroll != NULL)
             input->host_status = input->host.scroll(input->host.context,
-                request->action == GTY_ACTION_SCROLL_LINE_UP ? 1 : -1);
+                request->action == CLEARTTY_ACTION_SCROLL_LINE_UP ? 1 : -1);
         else response->handled = false;
         break;
-    case GTY_ACTION_NONE: break; /* Explicitly disabled chord. */
+    case CLEARTTY_ACTION_NONE: break; /* Explicitly disabled chord. */
     default: response->handled = false; break;
     }
-    return input->host_status == GTY_OK ? CMETA_OK : CMETA_CALLBACK_ERROR;
+    return input->host_status == CLEARTTY_OK ? CMETA_OK : CMETA_CALLBACK_ERROR;
 }
 
-gty_status gty_input_init(gty_input *input, gty_input_host host,
-                          const gty_keybind *keys, size_t count) {
-    gty_status status;
+cleartty_status cleartty_input_init(cleartty_input *input, cleartty_input_host host,
+                          const cleartty_keybind *keys, size_t count) {
+    cleartty_status status;
     if (input == NULL || host.text == NULL || host.copy == NULL || host.paste == NULL)
-        return GTY_INVALID_ARGUMENT;
-    *input = (gty_input){0};
-    status = gty_keybind_table_init(&input->keys, keys, count);
-    if (status != GTY_OK) return status;
+        return CLEARTTY_INVALID_ARGUMENT;
+    *input = (cleartty_input){0};
+    status = cleartty_keybind_table_init(&input->keys, keys, count);
+    if (status != CLEARTTY_OK) return status;
     input->host = host;
-    return gty_action_chain_init(&input->actions, input, input_target);
+    return cleartty_action_chain_init(&input->actions, input, input_target);
 }
 
-static gty_status input_dispatch(gty_input *input,
-                                    const gty_action_request *request, bool *handled) {
-    gty_action_response response = {false};
-    gty_status status;
-    if (input == NULL || handled == NULL) return GTY_INVALID_ARGUMENT;
-    if (input->actions.invoking) return GTY_INVALID_STATE;
-    input->host_status = GTY_OK;
-    status = gty_action_chain_dispatch(&input->actions, request, &response);
-    if (status != GTY_OK)
-        return input->host_status != GTY_OK ? input->host_status : status;
+static cleartty_status input_dispatch(cleartty_input *input,
+                                    const cleartty_action_request *request, bool *handled) {
+    cleartty_action_response response = {false};
+    cleartty_status status;
+    if (input == NULL || handled == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (input->actions.invoking) return CLEARTTY_INVALID_STATE;
+    input->host_status = CLEARTTY_OK;
+    status = cleartty_action_chain_dispatch(&input->actions, request, &response);
+    if (status != CLEARTTY_OK)
+        return input->host_status != CLEARTTY_OK ? input->host_status : status;
     *handled = response.handled;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-gty_status gty_input_action(gty_input *input, gty_action action, vstr text,
+cleartty_status cleartty_input_action(cleartty_input *input, cleartty_action action, vstr text,
                             bool *handled) {
-    if (action==GTY_ACTION_PASTE) {
-        if (!vstr_is_valid(text)) return GTY_INVALID_ARGUMENT;
-        if (text.len>GTY_INPUT_MAX_TEXT_BYTES) return GTY_CAPACITY_EXCEEDED;
-        if (text.len!=0u && (!vstr_utf8_valid(text) || memchr(text.data,0,text.len)!=NULL)) return GTY_INVALID_DATA;
-        if (input!=NULL && input->composing) return GTY_INVALID_STATE;
+    if (action==CLEARTTY_ACTION_PASTE) {
+        if (!vstr_is_valid(text)) return CLEARTTY_INVALID_ARGUMENT;
+        if (text.len>CLEARTTY_INPUT_MAX_TEXT_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
+        if (text.len!=0u && (!vstr_utf8_valid(text) || memchr(text.data,0,text.len)!=NULL)) return CLEARTTY_INVALID_DATA;
+        if (input!=NULL && input->composing) return CLEARTTY_INVALID_STATE;
     }
-    const gty_action_request request = {action, 0u, 0u, text};
+    const cleartty_action_request request = {action, 0u, 0u, text};
     return input_dispatch(input, &request, handled);
 }
 
-gty_status gty_input_key(gty_input *input, uint32_t key, uint32_t mods, bool *handled) {
-    gty_action action;
-    gty_action_request request;
-    if (input == NULL || handled == NULL) return GTY_INVALID_ARGUMENT;
-    if (input->actions.invoking) return GTY_INVALID_STATE;
-    if ((mods & ~UINT32_C(15)) != 0u) return GTY_INVALID_ARGUMENT;
+cleartty_status cleartty_input_key(cleartty_input *input, uint32_t key, uint32_t mods, bool *handled) {
+    cleartty_action action;
+    cleartty_action_request request;
+    if (input == NULL || handled == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (input->actions.invoking) return CLEARTTY_INVALID_STATE;
+    if ((mods & ~UINT32_C(15)) != 0u) return CLEARTTY_INVALID_ARGUMENT;
     if (input->composing) {
         input->prefix_pending = false;
-        *handled = false; return GTY_OK;
+        *handled = false; return CLEARTTY_OK;
     }
     const bool secondary = input->prefix_pending;
     if (secondary) {
         /* Modifier transitions must not consume the second chord. */
         if ((key >= 0x10u && key <= 0x12u) || (key >= 0xa0u && key <= 0xa5u) ||
-            key == 0x5bu || key == 0x5cu) { *handled = true; return GTY_OK; }
-        if (key == 27u || !gty_keybind_table_lookup(&input->keys, key, mods | GTY_MOD_PREFIX, &action)) {
-            input->prefix_pending = false; *handled = true; return GTY_OK;
+            key == 0x5bu || key == 0x5cu) { *handled = true; return CLEARTTY_OK; }
+        if (key == 27u || !cleartty_keybind_table_lookup(&input->keys, key, mods | CLEARTTY_MOD_PREFIX, &action)) {
+            input->prefix_pending = false; *handled = true; return CLEARTTY_OK;
         }
-    } else if (!gty_keybind_table_lookup(&input->keys, key, mods, &action)) {
-        *handled = false; return GTY_OK;
+    } else if (!cleartty_keybind_table_lookup(&input->keys, key, mods, &action)) {
+        *handled = false; return CLEARTTY_OK;
     }
-    request = (gty_action_request){action, key, mods, {NULL, 0u}};
-    gty_status status = input_dispatch(input, &request, handled);
-    if (status == GTY_OK && secondary) input->prefix_pending = false;
+    request = (cleartty_action_request){action, key, mods, {NULL, 0u}};
+    cleartty_status status = input_dispatch(input, &request, handled);
+    if (status == CLEARTTY_OK && secondary) input->prefix_pending = false;
     return status;
 }
 
@@ -237,38 +237,38 @@ static size_t input_encode(uint32_t value, char *bytes) {
     bytes[3] = (char)(0x80u | (value & 0x3fu)); return 4u;
 }
 
-bool gty_input_mouse(const gty_vt_input_modes *modes, const gty_mouse_event *event,
-                      gty_mouse_sequence *out_sequence) {
-    gty_mouse_sequence candidate = {{0}, 0u};
+bool cleartty_input_mouse(const cleartty_vt_input_modes *modes, const cleartty_mouse_event *event,
+                      cleartty_mouse_sequence *out_sequence) {
+    cleartty_mouse_sequence candidate = {{0}, 0u};
     unsigned code;
     uint32_t limit;
     int length;
     if (modes == NULL || event == NULL || out_sequence == NULL ||
-        (event->mods & ~(uint32_t)(GTY_MOD_SHIFT | GTY_MOD_CONTROL | GTY_MOD_ALT)) != 0u ||
-        event->kind < GTY_MOUSE_PRESS || event->kind > GTY_MOUSE_WHEEL ||
+        (event->mods & ~(uint32_t)(CLEARTTY_MOD_SHIFT | CLEARTTY_MOD_CONTROL | CLEARTTY_MOD_ALT)) != 0u ||
+        event->kind < CLEARTTY_MOUSE_PRESS || event->kind > CLEARTTY_MOUSE_WHEEL ||
         event->button > 3u ||
-        ((event->kind == GTY_MOUSE_PRESS || event->kind == GTY_MOUSE_RELEASE) && event->button == 3u))
+        ((event->kind == CLEARTTY_MOUSE_PRESS || event->kind == CLEARTTY_MOUSE_RELEASE) && event->button == 3u))
         return false;
-    if (modes->mouse_tracking != GTY_MOUSE_X10 && modes->mouse_tracking != GTY_MOUSE_NORMAL &&
-        modes->mouse_tracking != GTY_MOUSE_BUTTON && modes->mouse_tracking != GTY_MOUSE_ANY) return false;
-    if (modes->mouse_tracking == GTY_MOUSE_X10 && event->kind != GTY_MOUSE_PRESS) return false;
-    if (event->kind == GTY_MOUSE_MOVE &&
-        (modes->mouse_tracking == GTY_MOUSE_NORMAL ||
-         (modes->mouse_tracking == GTY_MOUSE_BUTTON && event->button == 3u))) return false;
+    if (modes->mouse_tracking != CLEARTTY_MOUSE_X10 && modes->mouse_tracking != CLEARTTY_MOUSE_NORMAL &&
+        modes->mouse_tracking != CLEARTTY_MOUSE_BUTTON && modes->mouse_tracking != CLEARTTY_MOUSE_ANY) return false;
+    if (modes->mouse_tracking == CLEARTTY_MOUSE_X10 && event->kind != CLEARTTY_MOUSE_PRESS) return false;
+    if (event->kind == CLEARTTY_MOUSE_MOVE &&
+        (modes->mouse_tracking == CLEARTTY_MOUSE_NORMAL ||
+         (modes->mouse_tracking == CLEARTTY_MOUSE_BUTTON && event->button == 3u))) return false;
     limit = modes->mouse_sgr ? 4096u : (modes->mouse_utf8 ? 2015u : 223u);
     if (event->row >= limit || event->col >= limit) return false;
     code = event->button;
-    if (event->kind == GTY_MOUSE_WHEEL) code += 64u;
-    else if (event->kind == GTY_MOUSE_MOVE) code += 32u;
-    else if (event->kind == GTY_MOUSE_RELEASE && !modes->mouse_sgr) code = 3u;
-    if (modes->mouse_tracking != GTY_MOUSE_X10) {
-        if ((event->mods & GTY_MOD_SHIFT) != 0u) code |= 4u;
-        if ((event->mods & GTY_MOD_ALT) != 0u) code |= 8u;
-        if ((event->mods & GTY_MOD_CONTROL) != 0u) code |= 16u;
+    if (event->kind == CLEARTTY_MOUSE_WHEEL) code += 64u;
+    else if (event->kind == CLEARTTY_MOUSE_MOVE) code += 32u;
+    else if (event->kind == CLEARTTY_MOUSE_RELEASE && !modes->mouse_sgr) code = 3u;
+    if (modes->mouse_tracking != CLEARTTY_MOUSE_X10) {
+        if ((event->mods & CLEARTTY_MOD_SHIFT) != 0u) code |= 4u;
+        if ((event->mods & CLEARTTY_MOD_ALT) != 0u) code |= 8u;
+        if ((event->mods & CLEARTTY_MOD_CONTROL) != 0u) code |= 16u;
     }
     if (modes->mouse_sgr) {
         length = fmt(candidate.bytes, sizeof(candidate.bytes), "\x1b[<{};{};{}{}", code,
-            event->col + 1u, event->row + 1u, event->kind == GTY_MOUSE_RELEASE ? "m" : "M");
+            event->col + 1u, event->row + 1u, event->kind == CLEARTTY_MOUSE_RELEASE ? "m" : "M");
         if (length <= 0 || (size_t)length >= sizeof(candidate.bytes)) return false;
         candidate.length = (size_t)length;
     } else {
@@ -288,15 +288,15 @@ bool gty_input_mouse(const gty_vt_input_modes *modes, const gty_mouse_event *eve
     return true;
 }
 
-gty_status gty_input_utf16(gty_input *input, uint16_t unit) {
+cleartty_status cleartty_input_utf16(cleartty_input *input, uint16_t unit) {
     char bytes[7];
     size_t length = 0u;
     uint16_t pending = 0u;
     bool handled;
-    gty_status status;
-    if (input == NULL) return GTY_INVALID_ARGUMENT;
-    if (input->actions.interceptor.target == NULL) return GTY_INVALID_STATE;
-    if (input->actions.invoking) return GTY_INVALID_STATE;
+    cleartty_status status;
+    if (input == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (input->actions.interceptor.target == NULL) return CLEARTTY_INVALID_STATE;
+    if (input->actions.invoking) return CLEARTTY_INVALID_STATE;
     if (input->high_surrogate != 0u) {
         if (unit >= 0xdc00u && unit <= 0xdfffu) {
             length = input_encode(0x10000u +
@@ -304,21 +304,21 @@ gty_status gty_input_utf16(gty_input *input, uint16_t unit) {
             goto dispatch;
         }
         input->high_surrogate = 0u;
-        return GTY_INVALID_DATA;
+        return CLEARTTY_INVALID_DATA;
     }
     if (unit >= 0xd800u && unit <= 0xdbffu) pending = unit;
     else {
-        if (unit >= 0xdc00u && unit <= 0xdfffu) return GTY_INVALID_DATA;
+        if (unit >= 0xdc00u && unit <= 0xdfffu) return CLEARTTY_INVALID_DATA;
         length += input_encode(unit, bytes + length);
     }
 dispatch:
-    status = length == 0u ? GTY_OK : gty_input_action(input, GTY_ACTION_TEXT,
+    status = length == 0u ? CLEARTTY_OK : cleartty_input_action(input, CLEARTTY_ACTION_TEXT,
         vstr_from_buf(bytes, length), &handled);
-    if (status == GTY_OK) input->high_surrogate = pending;
+    if (status == CLEARTTY_OK) input->high_surrogate = pending;
     return status;
 }
 
-void gty_input_cancel(gty_input *input) {
+void cleartty_input_cancel(cleartty_input *input) {
     if (input == NULL) return;
     input->high_surrogate = 0u;
     input->composing = false;
@@ -326,7 +326,7 @@ void gty_input_cancel(gty_input *input) {
     input->prefix_byte = 0u;
 }
 
-bool gty_input_navigation(uint32_t key, bool application_cursor, vstr *out_sequence) {
+bool cleartty_input_navigation(uint32_t key, bool application_cursor, vstr *out_sequence) {
     const char *normal, *application;
     if (out_sequence == NULL) return false;
     switch (key) {
@@ -346,31 +346,31 @@ bool gty_input_navigation(uint32_t key, bool application_cursor, vstr *out_seque
     return true;
 }
 
-bool gty_input_special(uint32_t key, uint32_t mods, bool application_cursor,
-                        gty_key_sequence *out_sequence) {
+bool cleartty_input_special(uint32_t key, uint32_t mods, bool application_cursor,
+                        cleartty_key_sequence *out_sequence) {
     static const char *const function_keys[] = {
         "\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~",
         "\x1b[18~", "\x1b[19~", "\x1b[20~", "\x1b[21~", "\x1b[23~", "\x1b[24~"
     };
-    gty_key_sequence candidate = {0};
+    cleartty_key_sequence candidate = {0};
     vstr base;
     unsigned modifier;
     int length;
-    if (out_sequence == NULL || (mods & ~(uint32_t)(GTY_MOD_SHIFT | GTY_MOD_ALT | GTY_MOD_CONTROL)) != 0u)
+    if (out_sequence == NULL || (mods & ~(uint32_t)(CLEARTTY_MOD_SHIFT | CLEARTTY_MOD_ALT | CLEARTTY_MOD_CONTROL)) != 0u)
         return false;
     if (key == 9u) {
-        if (mods != GTY_MOD_SHIFT) return false;
+        if (mods != CLEARTTY_MOD_SHIFT) return false;
         base = vstr_from_cstr("\x1b[Z");
         mods = 0u;
     } else if (key >= 0x70u && key <= 0x7bu) base = vstr_from_cstr(function_keys[key - 0x70u]);
-    else if (!gty_input_navigation(key, application_cursor, &base)) return false;
+    else if (!cleartty_input_navigation(key, application_cursor, &base)) return false;
     if (mods == 0u) {
         if (base.len >= sizeof(candidate.bytes)) return false;
         memcpy(candidate.bytes, base.data, base.len);
         candidate.length = base.len;
     } else {
-        modifier = 1u + ((mods & GTY_MOD_SHIFT) != 0u ? 1u : 0u) +
-            ((mods & GTY_MOD_ALT) != 0u ? 2u : 0u) + ((mods & GTY_MOD_CONTROL) != 0u ? 4u : 0u);
+        modifier = 1u + ((mods & CLEARTTY_MOD_SHIFT) != 0u ? 1u : 0u) +
+            ((mods & CLEARTTY_MOD_ALT) != 0u ? 2u : 0u) + ((mods & CLEARTTY_MOD_CONTROL) != 0u ? 4u : 0u);
         if (base.data[base.len - 1u] == '~') {
             vstr number = vstr_from_buf(base.data + 2u, base.len - 3u);
             length = fmt(candidate.bytes, sizeof(candidate.bytes), "\x1b[{};{}~", number, modifier);
@@ -385,8 +385,8 @@ bool gty_input_special(uint32_t key, uint32_t mods, bool application_cursor,
     return true;
 }
 
-bool gty_input_keypad(uint32_t key, uint32_t scan, bool extended,
-                       bool application_keypad, bool num_lock, gty_key_sequence *out_sequence) {
+bool cleartty_input_keypad(uint32_t key, uint32_t scan, bool extended,
+                       bool application_keypad, bool num_lock, cleartty_key_sequence *out_sequence) {
     static const struct { uint32_t key, scan; char final; } aliases[] = {
         {0x2du, 0x52u, 'p'}, {0x23u, 0x4fu, 'q'}, {0x28u, 0x50u, 'r'},
         {0x22u, 0x51u, 's'}, {0x25u, 0x4bu, 't'}, {0x0cu, 0x4cu, 'u'},
@@ -395,7 +395,7 @@ bool gty_input_keypad(uint32_t key, uint32_t scan, bool extended,
     };
     size_t index;
     char final = '\0';
-    gty_key_sequence candidate = {0};
+    cleartty_key_sequence candidate = {0};
     if (out_sequence == NULL || !application_keypad || scan > 255u) return false;
     /* Windows' translated VK already reflects NumLock/Shift for digit keys.
      * Only physical non-extended aliases belong to this application keypad. */
@@ -423,7 +423,7 @@ bool gty_input_keypad(uint32_t key, uint32_t scan, bool extended,
     return true;
 }
 
-static gty_status input_convert16(const uint16_t *units, size_t count, bool paste,
+static cleartty_status input_convert16(const uint16_t *units, size_t count, bool paste,
                                      char *destination, size_t *out_length) {
     size_t index, length = 0u;
     bool previous_cr = false;
@@ -433,39 +433,39 @@ static gty_status input_convert16(const uint16_t *units, size_t count, bool past
         size_t encoded;
         if (scalar >= 0xd800u && scalar <= 0xdbffu) {
             if (index + 1u == count || units[index + 1u] < 0xdc00u ||
-                units[index + 1u] > 0xdfffu) return GTY_INVALID_DATA;
+                units[index + 1u] > 0xdfffu) return CLEARTTY_INVALID_DATA;
             scalar = 0x10000u + ((scalar - 0xd800u) << 10u) + units[++index] - 0xdc00u;
-        } else if (scalar >= 0xdc00u && scalar <= 0xdfffu) return GTY_INVALID_DATA;
+        } else if (scalar >= 0xdc00u && scalar <= 0xdfffu) return CLEARTTY_INVALID_DATA;
         if (paste && scalar == '\n') {
             if (previous_cr) { previous_cr = false; continue; }
             scalar = '\r';
             previous_cr = false;
         } else previous_cr = scalar == '\r';
         encoded = input_encode(scalar, bytes);
-        if (length > GTY_INPUT_MAX_TEXT_BYTES - encoded) return GTY_CAPACITY_EXCEEDED;
+        if (length > CLEARTTY_INPUT_MAX_TEXT_BYTES - encoded) return CLEARTTY_CAPACITY_EXCEEDED;
         if (destination != NULL) memcpy(destination + length, bytes, encoded);
         length += encoded;
     }
     *out_length = length;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
-gty_status gty_input_text16(stl_allocator allocator,const uint16_t *units, size_t count, bool paste, gty_owned_bytes *out_text) {
+cleartty_status cleartty_input_text16(stl_allocator allocator,const uint16_t *units, size_t count, bool paste, cleartty_owned_bytes *out_text) {
     size_t length;
-    gty_status status;
-    gty_owned_bytes text={0};
-    if (!gty_allocator_valid(allocator) || out_text == NULL) return GTY_INVALID_ARGUMENT;
-    if (!gty_owned_bytes_empty(out_text)) return GTY_INVALID_STATE;
-    if (count != 0u && units == NULL) return GTY_INVALID_ARGUMENT;
-    if (count > GTY_INPUT_MAX_TEXT_BYTES) return GTY_CAPACITY_EXCEEDED;
+    cleartty_status status;
+    cleartty_owned_bytes text={0};
+    if (!allocator_valid(allocator) || out_text == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (!owned_bytes_empty(out_text)) return CLEARTTY_INVALID_STATE;
+    if (count != 0u && units == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (count > CLEARTTY_INPUT_MAX_TEXT_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
     status = input_convert16(units, count, paste, NULL, &length);
-    if (status != GTY_OK) return status;
-    status=gty_owned_bytes_allocate(allocator,length,GTY_INPUT_MAX_TEXT_BYTES,&text);
-    if (status!=GTY_OK) return status;
+    if (status != CLEARTTY_OK) return status;
+    status=owned_bytes_allocate(allocator,length,CLEARTTY_INPUT_MAX_TEXT_BYTES,&text);
+    if (status!=CLEARTTY_OK) return status;
     status = input_convert16(units, count, paste, (char *)text.bytes.data, &length);
-    if (status != GTY_OK) { gty_owned_bytes_destroy(&text); return status; }
+    if (status != CLEARTTY_OK) { cleartty_owned_bytes_destroy(&text); return status; }
     *out_text = text;
-    return GTY_OK;
+    return CLEARTTY_OK;
 }
 
 static vstr key_trim(vstr value) {
@@ -508,97 +508,97 @@ static uint32_t key_code(vstr name) {
     return 0u;
 }
 
-gty_status gty_input_parse_chord(vstr source, gty_key_chord *out) {
-    if (!vstr_is_valid(source) || out == NULL) return GTY_INVALID_ARGUMENT;
-    gty_key_chord candidate = {0}; size_t part = 0u;
+cleartty_status cleartty_input_parse_chord(vstr source, cleartty_key_chord *out) {
+    if (!vstr_is_valid(source) || out == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    cleartty_key_chord candidate = {0}; size_t part = 0u;
     while (part < source.len) {
         size_t end = part; uint32_t mod = 0u;
         while (end < source.len && source.data[end] != '+') ++end;
         vstr token = key_trim(vstr_from_buf(source.data+part,end-part));
         if (end == source.len) { candidate.key = key_code(token); break; }
-        if (key_equal(token,"Ctrl")) mod = GTY_MOD_CONTROL;
-        else if (key_equal(token,"Shift")) mod = GTY_MOD_SHIFT;
-        else if (key_equal(token,"Alt")) mod = GTY_MOD_ALT;
-        else if (key_equal(token,"Super")) mod = GTY_MOD_SUPER;
-        else if (key_equal(token,"Prefix")) mod = GTY_MOD_PREFIX;
-        if (mod == 0u || (candidate.mods & mod) != 0u) return GTY_INVALID_DATA;
+        if (key_equal(token,"Ctrl")) mod = CLEARTTY_MOD_CONTROL;
+        else if (key_equal(token,"Shift")) mod = CLEARTTY_MOD_SHIFT;
+        else if (key_equal(token,"Alt")) mod = CLEARTTY_MOD_ALT;
+        else if (key_equal(token,"Super")) mod = CLEARTTY_MOD_SUPER;
+        else if (key_equal(token,"Prefix")) mod = CLEARTTY_MOD_PREFIX;
+        if (mod == 0u || (candidate.mods & mod) != 0u) return CLEARTTY_INVALID_DATA;
         candidate.mods |= mod; part = end+1u;
     }
-    if (candidate.key == 0u) return GTY_INVALID_DATA;
-    *out = candidate; return GTY_OK;
+    if (candidate.key == 0u) return CLEARTTY_INVALID_DATA;
+    *out = candidate; return CLEARTTY_OK;
 }
 
-gty_status gty_input_parse_keys(vstr source, gty_keybind_table *out_table) {
-    gty_keybind entries[GTY_KEYBIND_MAX_ENTRIES];
-    gty_keybind_table candidate;
+cleartty_status cleartty_input_parse_keys(vstr source, cleartty_keybind_table *out_table) {
+    cleartty_keybind entries[CLEARTTY_KEYBIND_MAX_ENTRIES];
+    cleartty_keybind_table candidate;
     size_t offset = 0u, count = 0u;
-    gty_status status;
-    if (!vstr_is_valid(source) || out_table == NULL) return GTY_INVALID_ARGUMENT;
-    if (source.len > GTY_INPUT_MAX_KEY_SOURCE_BYTES) return GTY_CAPACITY_EXCEEDED;
+    cleartty_status status;
+    if (!vstr_is_valid(source) || out_table == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (source.len > CLEARTTY_INPUT_MAX_KEY_SOURCE_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
     if (source.len >= 3u && memcmp(source.data, "\xef\xbb\xbf", 3u) == 0) offset = 3u;
     while (offset < source.len) {
         size_t start = offset, equal = 0u;
         vstr line, chord, action;
-        gty_keybind entry = {0};
+        cleartty_keybind entry = {0};
         while (offset < source.len && source.data[offset] != '\n') ++offset;
         line = key_trim(vstr_from_buf(source.data + start, offset - start));
         if (offset < source.len) ++offset;
         if (line.len == 0u || line.data[0] == '#') continue;
-        if (count == GTY_KEYBIND_MAX_ENTRIES) return GTY_CAPACITY_EXCEEDED;
+        if (count == CLEARTTY_KEYBIND_MAX_ENTRIES) return CLEARTTY_CAPACITY_EXCEEDED;
         while (equal < line.len && line.data[equal] != '=') ++equal;
-        if (equal == line.len) return GTY_INVALID_DATA;
+        if (equal == line.len) return CLEARTTY_INVALID_DATA;
         chord = key_trim(vstr_from_buf(line.data, equal));
         action = key_trim(vstr_from_buf(line.data + equal + 1u, line.len - equal - 1u));
-        if (key_equal(action, "copy")) entry.action = GTY_ACTION_COPY;
-        else if (key_equal(action, "paste")) entry.action = GTY_ACTION_PASTE;
-        else if (key_equal(action, "reload_config")) entry.action = GTY_ACTION_RELOAD_CONFIG;
-        else if (key_equal(action, "search")) entry.action = GTY_ACTION_SEARCH;
-        else if (key_equal(action, "command_palette")) entry.action = GTY_ACTION_COMMAND_PALETTE;
-        else if (key_equal(action, "new_tab")) entry.action = GTY_ACTION_NEW_TAB;
-        else if (key_equal(action, "close_tab")) entry.action = GTY_ACTION_CLOSE_TAB;
-        else if (key_equal(action, "next_tab")) entry.action = GTY_ACTION_NEXT_TAB;
-        else if (key_equal(action, "previous_tab")) entry.action = GTY_ACTION_PREVIOUS_TAB;
-        else if (key_equal(action, "split_horizontal")) entry.action = GTY_ACTION_SPLIT_HORIZONTAL;
-        else if (key_equal(action, "split_vertical")) entry.action = GTY_ACTION_SPLIT_VERTICAL;
-        else if (key_equal(action, "close_pane")) entry.action = GTY_ACTION_CLOSE_PANE;
-        else if (key_equal(action, "next_pane")) entry.action = GTY_ACTION_NEXT_PANE;
-        else if (key_equal(action, "previous_pane")) entry.action = GTY_ACTION_PREVIOUS_PANE;
-        else if (key_equal(action, "focus_pane_left")) entry.action = GTY_ACTION_FOCUS_PANE_LEFT;
-        else if (key_equal(action, "focus_pane_right")) entry.action = GTY_ACTION_FOCUS_PANE_RIGHT;
-        else if (key_equal(action, "focus_pane_up")) entry.action = GTY_ACTION_FOCUS_PANE_UP;
-        else if (key_equal(action, "focus_pane_down")) entry.action = GTY_ACTION_FOCUS_PANE_DOWN;
-        else if (key_equal(action, "previous_prompt")) entry.action = GTY_ACTION_PREVIOUS_PROMPT;
-        else if (key_equal(action, "next_prompt")) entry.action = GTY_ACTION_NEXT_PROMPT;
-        else if (key_equal(action, "select_previous_output")) entry.action = GTY_ACTION_SELECT_PREVIOUS_OUTPUT;
-        else if (key_equal(action, "select_next_output")) entry.action = GTY_ACTION_SELECT_NEXT_OUTPUT;
-        else if (key_equal(action, "toggle_vi")) entry.action = GTY_ACTION_TOGGLE_VI;
-        else if (key_equal(action, "prefix")) entry.action = GTY_ACTION_KEY_PREFIX;
-        else if (key_equal(action, "send_prefix")) entry.action = GTY_ACTION_SEND_PREFIX;
-        else if (key_equal(action, "resize_pane_left")) entry.action = GTY_ACTION_RESIZE_PANE_LEFT;
-        else if (key_equal(action, "resize_pane_right")) entry.action = GTY_ACTION_RESIZE_PANE_RIGHT;
-        else if (key_equal(action, "resize_pane_up")) entry.action = GTY_ACTION_RESIZE_PANE_UP;
-        else if (key_equal(action, "resize_pane_down")) entry.action = GTY_ACTION_RESIZE_PANE_DOWN;
-        else if (key_equal(action, "equalize_panes")) entry.action = GTY_ACTION_EQUALIZE_PANES;
-        else if (key_equal(action, "links")) entry.action = GTY_ACTION_LINKS;
-        else if (key_equal(action, "toggle_pane_zoom")) entry.action = GTY_ACTION_TOGGLE_PANE_ZOOM;
-        else if (key_equal(action, "move_tab_left")) entry.action = GTY_ACTION_MOVE_TAB_LEFT;
-        else if (key_equal(action, "move_tab_right")) entry.action = GTY_ACTION_MOVE_TAB_RIGHT;
-        else if (key_equal(action, "rename_tab")) entry.action = GTY_ACTION_RENAME_TAB;
-        else if (key_equal(action, "detach_tab")) entry.action = GTY_ACTION_DETACH_TAB;
-        else if (key_equal(action, "detach_pane")) entry.action = GTY_ACTION_DETACH_PANE;
-        else if (key_equal(action, "new_tab_profile")) entry.action = GTY_ACTION_NEW_TAB_PROFILE;
-        else if (key_equal(action, "save_session")) entry.action = GTY_ACTION_SAVE_SESSION;
-        else if (key_equal(action, "save_session_as")) entry.action = GTY_ACTION_SAVE_SESSION_AS;
-        else if (key_equal(action, "none")) entry.action = GTY_ACTION_NONE;
-        else if (key_equal(action, "scroll_line_up")) entry.action = GTY_ACTION_SCROLL_LINE_UP;
-        else if (key_equal(action, "scroll_line_down")) entry.action = GTY_ACTION_SCROLL_LINE_DOWN;
-        else return GTY_INVALID_DATA;
-        gty_key_chord parsed;
-        status = gty_input_parse_chord(chord,&parsed); if (status != GTY_OK) return status;
+        if (key_equal(action, "copy")) entry.action = CLEARTTY_ACTION_COPY;
+        else if (key_equal(action, "paste")) entry.action = CLEARTTY_ACTION_PASTE;
+        else if (key_equal(action, "reload_config")) entry.action = CLEARTTY_ACTION_RELOAD_CONFIG;
+        else if (key_equal(action, "search")) entry.action = CLEARTTY_ACTION_SEARCH;
+        else if (key_equal(action, "command_palette")) entry.action = CLEARTTY_ACTION_COMMAND_PALETTE;
+        else if (key_equal(action, "new_tab")) entry.action = CLEARTTY_ACTION_NEW_TAB;
+        else if (key_equal(action, "close_tab")) entry.action = CLEARTTY_ACTION_CLOSE_TAB;
+        else if (key_equal(action, "next_tab")) entry.action = CLEARTTY_ACTION_NEXT_TAB;
+        else if (key_equal(action, "previous_tab")) entry.action = CLEARTTY_ACTION_PREVIOUS_TAB;
+        else if (key_equal(action, "split_horizontal")) entry.action = CLEARTTY_ACTION_SPLIT_HORIZONTAL;
+        else if (key_equal(action, "split_vertical")) entry.action = CLEARTTY_ACTION_SPLIT_VERTICAL;
+        else if (key_equal(action, "close_pane")) entry.action = CLEARTTY_ACTION_CLOSE_PANE;
+        else if (key_equal(action, "next_pane")) entry.action = CLEARTTY_ACTION_NEXT_PANE;
+        else if (key_equal(action, "previous_pane")) entry.action = CLEARTTY_ACTION_PREVIOUS_PANE;
+        else if (key_equal(action, "focus_pane_left")) entry.action = CLEARTTY_ACTION_FOCUS_PANE_LEFT;
+        else if (key_equal(action, "focus_pane_right")) entry.action = CLEARTTY_ACTION_FOCUS_PANE_RIGHT;
+        else if (key_equal(action, "focus_pane_up")) entry.action = CLEARTTY_ACTION_FOCUS_PANE_UP;
+        else if (key_equal(action, "focus_pane_down")) entry.action = CLEARTTY_ACTION_FOCUS_PANE_DOWN;
+        else if (key_equal(action, "previous_prompt")) entry.action = CLEARTTY_ACTION_PREVIOUS_PROMPT;
+        else if (key_equal(action, "next_prompt")) entry.action = CLEARTTY_ACTION_NEXT_PROMPT;
+        else if (key_equal(action, "select_previous_output")) entry.action = CLEARTTY_ACTION_SELECT_PREVIOUS_OUTPUT;
+        else if (key_equal(action, "select_next_output")) entry.action = CLEARTTY_ACTION_SELECT_NEXT_OUTPUT;
+        else if (key_equal(action, "toggle_vi")) entry.action = CLEARTTY_ACTION_TOGGLE_VI;
+        else if (key_equal(action, "prefix")) entry.action = CLEARTTY_ACTION_KEY_PREFIX;
+        else if (key_equal(action, "send_prefix")) entry.action = CLEARTTY_ACTION_SEND_PREFIX;
+        else if (key_equal(action, "resize_pane_left")) entry.action = CLEARTTY_ACTION_RESIZE_PANE_LEFT;
+        else if (key_equal(action, "resize_pane_right")) entry.action = CLEARTTY_ACTION_RESIZE_PANE_RIGHT;
+        else if (key_equal(action, "resize_pane_up")) entry.action = CLEARTTY_ACTION_RESIZE_PANE_UP;
+        else if (key_equal(action, "resize_pane_down")) entry.action = CLEARTTY_ACTION_RESIZE_PANE_DOWN;
+        else if (key_equal(action, "equalize_panes")) entry.action = CLEARTTY_ACTION_EQUALIZE_PANES;
+        else if (key_equal(action, "links")) entry.action = CLEARTTY_ACTION_LINKS;
+        else if (key_equal(action, "toggle_pane_zoom")) entry.action = CLEARTTY_ACTION_TOGGLE_PANE_ZOOM;
+        else if (key_equal(action, "move_tab_left")) entry.action = CLEARTTY_ACTION_MOVE_TAB_LEFT;
+        else if (key_equal(action, "move_tab_right")) entry.action = CLEARTTY_ACTION_MOVE_TAB_RIGHT;
+        else if (key_equal(action, "rename_tab")) entry.action = CLEARTTY_ACTION_RENAME_TAB;
+        else if (key_equal(action, "detach_tab")) entry.action = CLEARTTY_ACTION_DETACH_TAB;
+        else if (key_equal(action, "detach_pane")) entry.action = CLEARTTY_ACTION_DETACH_PANE;
+        else if (key_equal(action, "new_tab_profile")) entry.action = CLEARTTY_ACTION_NEW_TAB_PROFILE;
+        else if (key_equal(action, "save_session")) entry.action = CLEARTTY_ACTION_SAVE_SESSION;
+        else if (key_equal(action, "save_session_as")) entry.action = CLEARTTY_ACTION_SAVE_SESSION_AS;
+        else if (key_equal(action, "none")) entry.action = CLEARTTY_ACTION_NONE;
+        else if (key_equal(action, "scroll_line_up")) entry.action = CLEARTTY_ACTION_SCROLL_LINE_UP;
+        else if (key_equal(action, "scroll_line_down")) entry.action = CLEARTTY_ACTION_SCROLL_LINE_DOWN;
+        else return CLEARTTY_INVALID_DATA;
+        cleartty_key_chord parsed;
+        status = cleartty_input_parse_chord(chord,&parsed); if (status != CLEARTTY_OK) return status;
         entry.key = parsed.key; entry.mods = parsed.mods;
         entries[count++] = entry;
     }
-    status = gty_keybind_table_init(&candidate, entries, count);
-    if (status == GTY_OK) *out_table = candidate;
+    status = cleartty_keybind_table_init(&candidate, entries, count);
+    if (status == CLEARTTY_OK) *out_table = candidate;
     return status;
 }

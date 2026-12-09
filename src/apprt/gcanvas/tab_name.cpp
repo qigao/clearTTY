@@ -28,14 +28,14 @@ std::string_view canvas_text(vstr text) {
 }
 
 const char* tab_name_error(vstr text) {
-    if (text.len > GTY_WORKSPACE_MAX_NAME_BYTES) return name_limit;
+    if (text.len > CLEARTTY_WORKSPACE_MAX_NAME_BYTES) return name_limit;
     size_t offset = 0, units = 0;
     while (offset < text.len) {
         unicode_scalar scalar;
         if (unicode_utf8_next(text, &offset, &scalar) != SALTS_UNICODE_OK || scalar.value < 0x20 ||
             (scalar.value >= 0x7f && scalar.value <= 0x9f)) return "Use printable text for the tab name";
         units += scalar.value >= 0x10000 ? 2 : 1;
-        if (units > GTY_WORKSPACE_MAX_NAME_UNITS) return name_limit;
+        if (units > CLEARTTY_WORKSPACE_MAX_NAME_UNITS) return name_limit;
     }
     return nullptr;
 }
@@ -71,7 +71,7 @@ void TabNameEditor::move(bool right, bool edge) {
 
 void TabNameEditor::replace(size_t start, size_t end, vstr text) {
     const vstr old = value();
-    if (text.len > GTY_WORKSPACE_MAX_NAME_BYTES - (old.len - (end - start))) {
+    if (text.len > CLEARTTY_WORKSPACE_MAX_NAME_BYTES - (old.len - (end - start))) {
         error_ = name_limit;
         return;
     }
