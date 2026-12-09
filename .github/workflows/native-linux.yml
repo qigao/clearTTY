@@ -26,6 +26,7 @@ jobs:
             triplet: x64-linux
             sdk: linux-clang-x64
             artifact: linux-x64-clang-evidence
+            package_platform: Linux-AMD64
             slate_platform: linux-x64
             slate_sha256: 74e4c441c6104326c2f494ec550beb4b17129304015d5bd6b40802e9648fbc63
             cache_prefix: native-linux-ubuntu24-x64-clang
@@ -34,6 +35,7 @@ jobs:
             triplet: arm64-linux
             sdk: linux-clang-arm64
             artifact: linux-arm64-clang-evidence
+            package_platform: Linux-ARM64
             slate_platform: linux-arm64
             slate_sha256: d4d7d429bdbf5b3b34e4ed26f6605d6964ff8b6c31e219e03cc322de6aafdeed
             cache_prefix: native-linux-ubuntu24-arm64-clang
@@ -42,6 +44,7 @@ jobs:
             triplet: arm64-osx
             sdk: macos-clang-arm64
             artifact: macos-arm64-clang-evidence
+            package_platform: macOS-ARM64
             slate_platform: macos-arm64
             slate_sha256: 411cfde04f67ff7bc71a77d4b4b071eb9227ec20c12ac3c296474d33c54bedd9
             cache_prefix: native-macos-15-arm64-clang
@@ -142,31 +145,70 @@ jobs:
           slate exec restore-gcanvas-sdk-${{ matrix.sdk }}
           slate build --preset gcanvas-${{ matrix.slate_platform }} --build-dir build/SlateDesktop
 
-      - name: Run the gCanvas terminal with a native Linux PTY
-        if: runner.os == 'Linux'
+      - name: Stage the portable desktop runtime
+        id: desktop
         run: |
           set -euo pipefail
+          version="$(python -c 'import json; print(json.load(open("slate.json", encoding="utf-8"))["version"])')"
+          package="ClearTTY-$version-${{ matrix.package_platform }}"
+          prefix="build/packages/$package"
           slate install --preset gcanvas-${{ matrix.slate_platform }} --build-dir build/SlateDesktop \
-            --components runtime --prefix build/SlateDesktopInstall
+            --target cleartty --components runtime --prefix "$prefix"
+          printf 'package=%s\nprefix=%s\n' "$package" "$prefix" >> "$GITHUB_OUTPUT"
+
+      - name: Run the gCanvas terminal with a native Linux PTY
+        if: runner.os == 'Linux'
+        env:
+          DESKTOP_ROOT: ${{ steps.desktop.outputs.prefix }}
+        run: |
+          set -euo pipefail
           for text_mode in codepoint shaped; do
             options=(--smoke)
             if [ "$text_mode" = shaped ]; then options+=(--shaped); fi
             status=0
-            LD_LIBRARY_PATH="$PWD/build/SlateDesktopInstall/lib:$SALTS_BASE_ROOT/lib" \
-              timeout 30s xvfb-run -a build/SlateDesktopInstall/bin/cleartty "${options[@]}" \
+            env -u LD_LIBRARY_PATH timeout 30s xvfb-run -a "$DESKTOP_ROOT/bin/cleartty" "${options[@]}" \
               /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf \
               /bin/sh -c 'printf "ClearTTY gCanvas ffi\n"; sleep 2; exit 23' || status=$?
             test "$status" -eq 23
           done
           status=0
-          LD_LIBRARY_PATH="$PWD/build/SlateDesktopInstall/lib:$SALTS_BASE_ROOT/lib" \
-            timeout 30s xvfb-run -a build/SlateDesktopInstall/bin/cleartty --smoke-image \
+          env -u LD_LIBRARY_PATH timeout 30s xvfb-run -a "$DESKTOP_ROOT/bin/cleartty" --smoke-image \
             /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf \
             "$(command -v python)" "$PWD/tests/gcanvas_image_child.py" || status=$?
           test "$status" -eq 23
-          LD_LIBRARY_PATH="$PWD/build/SlateDesktopInstall/lib:$SALTS_BASE_ROOT/lib" \
+          LD_LIBRARY_PATH="$PWD/$DESKTOP_ROOT/lib:$SALTS_BASE_ROOT/lib" \
             xvfb-run -a slate test --preset gcanvas-${{ matrix.slate_platform }} \
             --build-dir build/SlateDesktop --label gpu
+
+      - name: Verify the staged macOS executable loads
+        if: runner.os == 'macOS'
+        env:
+          DESKTOP_ROOT: ${{ steps.desktop.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          status=0
+          usage="$(env -u DYLD_LIBRARY_PATH "$DESKTOP_ROOT/bin/cleartty" --help 2>&1)" || status=$?
+          printf '%s\n' "$usage"
+          test "$status" -eq 2
+          grep -q '^Usage: cleartty' <<< "$usage"
+
+      - name: Package the portable desktop
+        working-directory: build/packages
+        env:
+          PACKAGE: ${{ steps.desktop.outputs.package }}
+        run: |
+          set -euo pipefail
+          tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+          shasum -a 256 "$PACKAGE.tar.gz" > "$PACKAGE.tar.gz.sha256"
+
+      - name: Upload the desktop package
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.sdk }}
+          if-no-files-found: error
+          path: |
+            build/packages/*.tar.gz
+            build/packages/*.tar.gz.sha256
 
       - name: Save the dependency files cache
         if: always() && steps.dependencies.outcome == 'success' && steps.dependencies.outputs.cache-hit != 'true'

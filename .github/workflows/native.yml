@@ -115,6 +115,18 @@ jobs:
           slate build --preset gcanvas-mingw --build-dir build/SlateDesktop
           if ($LASTEXITCODE -ne 0) { throw 'gCanvas desktop build failed' }
 
+      - name: Package the portable Windows desktop
+        run: |
+          slate exec package-windows -- --build-dir build/SlateDesktop
+          if ($LASTEXITCODE -ne 0) { throw 'ClearTTY package failed' }
+
+      - name: Upload the Windows desktop package
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-llvm-mingw-x64
+          if-no-files-found: error
+          path: build/SlateDesktop/packages/
+
       - name: Save the dependency files cache
         if: always() && steps.dependencies.outcome == 'success' && steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
