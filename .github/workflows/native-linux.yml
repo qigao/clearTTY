@@ -69,9 +69,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkgconf libfontconfig-dev fonts-dejavu-mono libx11-dev libxkbcommon-dev xvfb xauth libgl1-mesa-dri
 
-      - name: Make pkgconf available on macOS
+      - name: Make pkgconf and llvm-ar available on macOS
         if: runner.os == 'macOS'
-        run: command -v pkgconf || brew install pkgconf
+        run: |
+          set -euo pipefail
+          command -v pkgconf || brew install pkgconf
+          llvm_ar="$(brew --prefix llvm@18)/bin/llvm-ar"
+          "$llvm_ar" --version
+          tools="$RUNNER_TEMP/cleartty-slate-tools"
+          mkdir -p "$tools"
+          ln -s "$llvm_ar" "$tools/llvm-ar"
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
 
       - name: Set up vcpkg with the curl and files cache
         id: vcpkg

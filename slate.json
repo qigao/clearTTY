@@ -86,7 +86,7 @@
     "release-macos-arm64": {
       "inherits": "release",
       "targetPlatform": "macos-arm64",
-      "toolchain": "desktop-clang"
+      "toolchain": "macos-clang"
     },
     "gcanvas-mingw": {
       "inherits": "gcanvas",

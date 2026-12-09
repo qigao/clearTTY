@@ -27,7 +27,7 @@
       "arch": "arm64",
       "toolchains": [
         {
-          "id": "desktop-clang",
+          "id": "macos-clang",
           "vcpkgTriplet": "arm64-osx",
           "vcpkgRoot": "vcpkg_installed/slate-desktop"
         }
@@ -40,6 +40,13 @@
       "cc": "clang",
       "cxx": "clang++",
       "ar": "ar",
+      "ld": "clang++"
+    },
+    "macos-clang": {
+      "driver": "clang",
+      "cc": "clang",
+      "cxx": "clang++",
+      "ar": "llvm-ar",
       "ld": "clang++"
     }
   }
