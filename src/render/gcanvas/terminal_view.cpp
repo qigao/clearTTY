@@ -3,6 +3,7 @@
 
 #include <cleartty/render_state.h>
 #include <gcanvas/context.hpp>
+#include <glad/glad.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <cmath>
@@ -178,9 +179,14 @@ TerminalView::TerminalView(gcanvas::Context& context, const char* font_file, int
     cell_height_ = static_cast<int>(std::ceil(metrics.get_y()));
 }
 
-void TerminalView::make_context_current() const {
+void TerminalView::prepare_frame() const {
+    if (!window_) return;
     // gCanvas uploads lazily generated glyphs while queuing draws, before draw_frame().
-    if (window_ && glfwGetCurrentContext() != window_) glfwMakeContextCurrent(window_);
+    if (glfwGetCurrentContext() != window_) glfwMakeContextCurrent(window_);
+    // The SDK's resize callback may have updated the previously current window's viewport.
+    int width = 0, height = 0;
+    glfwGetFramebufferSize(window_, &width, &height);
+    glViewport(0, 0, width, height);
 }
 
 uint32_t TerminalView::caption_row(std::string_view text, const cleartty_render_state** snapshot) {

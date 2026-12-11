@@ -249,7 +249,7 @@ suite("gCanvas tabs and panes") {
         check_true(pointer.release(first, 20, 16).target.control == cleartty::TabControl::None);
     }
 
-    it("inserts a live split tab between destination tabs and leaves it in place when full") {
+    it("detaches a live split tab, inserts it into another window and leaves it in place when full") {
         auto destination_settings = settings;
         destination_settings.tab_limit = 2;
         cleartty::Tabs destination(destination_settings);
@@ -267,9 +267,18 @@ suite("gCanvas tabs and panes") {
         check_null(tabs->split(true, 21, 9, 8, 16));
         const auto* second = tabs->at(source);
         check_null(tabs->rename(source, vstr_from_cstr("Moving")));
+        cleartty::Tabs detached(settings);
+        check_null(tabs->transfer(source, detached, 0));
+        check_equal(tabs->count(), size_t{1});
+        check_equal(detached.count(), size_t{1});
+        check_equal(detached.label(0), std::string("Moving"));
+        check_true(detached.pane(0, 0) == first);
+        check_true(detached.at(0) == second);
+        check_equal(detached.project(0, 21, 9).count, uint32_t{2});
         check_equal(destination.insertion_at(20, 560), size_t{0});
         check_equal(destination.insertion_at(90, 560), size_t{1});
-        check_null(tabs->transfer(source, destination, 0));
+        check_null(detached.transfer(0, destination, 0));
+        check_equal(detached.count(), size_t{0});
         check_equal(destination.selected(), size_t{0});
         check_equal(destination.label(0), std::string("Moving"));
         check_true(destination.pane(0, 0) == first);
@@ -278,7 +287,6 @@ suite("gCanvas tabs and panes") {
         check_equal(destination.project(0, 21, 9).count, uint32_t{2});
         check_null(canvas_terminal_input(destination.at(0), "next\r", 5));
         check_true(wait_for_text(destination.at(0), U"moved-ok"));
-        check_equal(tabs->count(), size_t{1});
         const auto* remaining = tabs->at(0);
         check_not_null(tabs->transfer(0, destination, 1));
         check_true(tabs->at(0) == remaining);
@@ -394,6 +402,36 @@ suite("gCanvas tabs and panes") {
             check_equal(pixels[content], uint8_t{0});
             context.present_frame();
         }
+    }
+
+    it("keeps the tab strip at its own size when a second window resizes") {
+        constexpr int width = 320, height = 120;
+        gcanvas::WindowConfig config{"ClearTTY viewport test", width, height};
+        config.visible = false;
+        config.native_pixel_size = true;
+        window = gcanvas::Window::create(config);
+        auto& context = window->create_context();
+        auto* native = glfwGetCurrentContext();
+        cleartty::TerminalView view(context, "tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, false, false,
+            nullptr, false, native);
+        config.width = width * 2;
+        config.height = height * 2;
+        auto other = gcanvas::Window::create(config);
+        auto& other_context = other->create_context();
+
+        // A resize for the second window can arrive while the first window's OpenGL context is current.
+        glfwMakeContextCurrent(native);
+        other_context.resize_context(config.width, config.height);
+        view.prepare_frame();
+        context.set_clear_color({0, 0, 0});
+        const auto region = cleartty::tab_bar_region(height, true, true);
+        tabs->draw_bar(context, width, region.top, region.height, {}, {});
+        context.draw_frame();
+        const auto pixels = context.read_pixels();
+        const auto red = [&](int x, int y) { return pixels[((height - 1 - y) * width + x) * 4]; };
+        check_equal(red(260, region.top - 4), uint8_t{0});
+        check_equal(red(260, region.top + 4), uint8_t{27});
+        context.present_frame();
     }
 
     it("draws a renamed Unicode tab using the configured shaped font") {
@@ -1176,7 +1214,7 @@ suite("gCanvas tabs and panes") {
                 other->create_context().present_frame();
             }
             const int cell_width = view.cell_width(), cell_height = view.cell_height();
-            view.make_context_current();
+            view.prepare_frame();
             view.draw(snapshot, false, cleartty::SmokeCheck::None, {0, 0, cell_width * 6, cell_height}, 0);
             context.draw_frame();
             const auto pixels = context.read_pixels();

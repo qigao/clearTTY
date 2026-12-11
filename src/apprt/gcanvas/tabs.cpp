@@ -340,6 +340,8 @@ void Tabs::draw_bar(gcanvas::Context& context, int width, int top, int height,
 
     context.use_default_font();
     context.set_font_size(14);
+    static const std::string close_icon = "\xc3\x97";
+    const float close_icon_offset = (layout.close_width - context.measure_text(close_icon).get_x()) / 2;
     for (size_t i = 0; i < layout.visible; ++i) {
         const size_t index = layout.first + i;
         const float left = static_cast<float>(i) * layout.tab_width;
@@ -370,10 +372,10 @@ void Tabs::draw_bar(gcanvas::Context& context, int width, int top, int height,
             const bool over_close = !drop && hover == TabHit{TabControl::Close, index};
             if (over_close) {
                 context.set_fill_color({112, 50, 58});
-                context.fill_rounded_rect(close_x, bar_top + 4, layout.close_width - 3, bar_height - 8, 3);
+                context.fill_rounded_rect(close_x + 2, bar_top + 4, layout.close_width - 4, bar_height - 8, 3);
             }
             context.set_fill_color(over_close ? gcanvas::color(255, 237, 240) : ink);
-            context.draw_text(close_x + 5, text_top, u8"\u00d7");
+            context.draw_text(close_x + close_icon_offset, text_top, close_icon);
         }
     }
     if (drop && *drop >= layout.first && *drop - layout.first <= layout.visible) {

@@ -26,7 +26,7 @@ public:
     TerminalView(gcanvas::Context& context, const char* font_file, int font_size, bool shaped,
         bool ligatures, cleartty_font* configured_font = nullptr, bool mtsdf = false, GLFWwindow* window = nullptr);
 
-    void make_context_current() const;
+    void prepare_frame() const;
     int cell_width() const { return cell_width_; }
     int cell_height() const { return cell_height_; }
     float measure_caption(std::string_view text);

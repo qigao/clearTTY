@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #ifdef _WIN32
@@ -137,6 +138,8 @@ struct PaneTarget {
     cleartty::TerminalViewport bounds;
 };
 
+struct ScreenPoint { int x, y; };
+
 using Startup = std::unique_ptr<canvas_startup, decltype(&canvas_startup_close)>;
 using Shortcuts = std::unique_ptr<canvas_shortcuts, decltype(&canvas_shortcuts_close)>;
 
@@ -190,10 +193,10 @@ class Desktop;
 class TerminalWindow {
 public:
     TerminalWindow(Desktop& desktop, std::shared_ptr<LaunchSettings> launch, cleartty::SmokeCheck check_mode,
-                   bool system_dark)
+                   bool system_dark, bool detached = false)
         : desktop(desktop), launch(std::move(launch)), settings(this->launch->settings),
           check_mode(check_mode), smoke(check_mode != cleartty::SmokeCheck::None),
-          window(create_window(!smoke)), context(window->create_context()),
+          window(create_window(!smoke && !detached)), context(window->create_context()),
           view(context, settings.font_file, settings.font_pixels, this->launch->shaped,
               settings.ligatures != 0, settings.configured_font, settings.mtsdf != 0 && !this->launch->shaped,
               native_window),
@@ -203,8 +206,10 @@ public:
             colors = *canvas_theme_colors(&theme, system_dark);
         } else if (settings.launch.colors) colors = *settings.launch.colors;
         settings.launch.colors = &colors;
-        check(open_tab());
-        update_title();
+        if (!detached) {
+            check(open_tab());
+            update_title();
+        }
 #ifdef _WIN32
         if (!smoke && settings.config_path && !settings_hook.attach_title_menu())
             report_error("Settings is available from the tab bar");
@@ -792,6 +797,11 @@ private:
         stop_mouse();
         right_click_terminal = nullptr;
         last_tab_click.reset();
+#ifdef _WIN32
+        // Windows runs its own message loop while the user resizes a window.
+        // Paint after gCanvas updates the framebuffer and logical size.
+        if (tabs.count() && window->is_running()) render();
+#endif
     }
 
     void on_click(const gcanvas::mouse_button_event& event) {
@@ -969,7 +979,7 @@ private:
     void render() {
         const int width = window->get_width(), height = window->get_height();
         if (window->is_minimized() || width <= 0 || height <= 0) return;
-        view.make_context_current();
+        view.prepare_frame();
         if (settings_page) {
             settings_page->draw(context, width, height);
             context.draw_frame();
@@ -1082,6 +1092,7 @@ public:
         int exit_code = 0;
         while (!windows.empty()) {
             windows.front()->window->wait_events(0.016f);
+            detach_pending();
             update_system_theme();
             for (auto& item : windows) item->tick();
             for (auto it = windows.begin(); it != windows.end();) {
@@ -1116,7 +1127,12 @@ public:
 
     void tab_drag(TerminalWindow& source, double x, double y, size_t from, bool finish) {
         clear_drop();
-        const auto target = drop_at(source, x, y);
+        const auto drop = drop_at(source, x, y);
+        if (const auto* outside = std::get_if<DetachTarget>(&drop)) {
+            if (finish) pending_detach.push_back({&source, source.tabs.id(from), outside->position});
+            return;
+        }
+        const auto* target = std::get_if<DropTarget>(&drop);
         if (!target) return;
         auto& destination = *target->window;
         const auto before = destination.tabs.insertion_at(target->x, destination.window->get_width());
@@ -1128,21 +1144,18 @@ public:
             source.report_error(error);
             return;
         }
-        destination.update_title();
-        if (&destination != &source) {
-            destination.last_tab_click.reset();
-            destination.right_click_terminal = nullptr;
-            canvas_shortcuts_cancel(destination.keyboard);
-            destination.restyle_tab(before, true);
-            glfwFocusWindow(destination.native_window);
-            source.update_title();
-        }
+        if (&destination == &source) destination.update_title();
+        else finish_transfer(source, destination, before);
     }
 
 private:
     struct DropTarget { TerminalWindow* window; double x; };
+    struct DetachTarget { std::optional<ScreenPoint> position; };
+    struct DetachRequest { TerminalWindow* source; uint32_t tab_id; std::optional<ScreenPoint> position; };
+    using TabDrop = std::variant<std::monostate, DropTarget, DetachTarget>;
     std::vector<std::unique_ptr<TerminalWindow>> windows;
     std::vector<std::shared_ptr<LaunchSettings>> pending;
+    std::vector<DetachRequest> pending_detach;
     std::string themes;
     uint64_t window_limit = 1;
     bool system_dark = true;
@@ -1190,44 +1203,126 @@ private:
 #endif
     }
 
-    std::optional<DropTarget> drop_at(TerminalWindow& source, double x, double y) {
+    static void finish_transfer(TerminalWindow& source, TerminalWindow& destination, size_t index) {
+        source.update_title();
+        destination.update_title();
+        destination.last_tab_click.reset();
+        destination.right_click_terminal = nullptr;
+        canvas_shortcuts_cancel(destination.keyboard);
+        destination.restyle_tab(index, true);
+        if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) glfwFocusWindow(destination.native_window);
+    }
+
+    void detach_pending() {
+        for (const auto& request : std::exchange(pending_detach, {})) {
+            auto& source = *request.source; // Processed before closed windows are erased.
+            if (!source.window->is_running()) continue;
+            for (size_t index = 0; index < source.tabs.count(); ++index) {
+                if (source.tabs.id(index) != request.tab_id) continue;
+                try { detach_tab(source, index, request.position); }
+                catch (const std::exception& error) { source.report_error(error.what()); }
+                break;
+            }
+        }
+    }
+
+    void detach_tab(TerminalWindow& source, size_t index, std::optional<ScreenPoint> position) {
+        if (source.tabs.count() > 1 && windows.size() >= window_limit) {
+            source.report_error("Window limit reached");
+            return;
+        }
+        windows.reserve(windows.size() + 1);
+        auto destination = std::make_unique<TerminalWindow>(*this, source.launch, cleartty::SmokeCheck::None,
+            system_dark, true);
+        destination->theme = source.theme;
+        destination->colors = source.colors;
+        if (position) place_detached_window(*destination, *position);
+        if (const char* error = source.tabs.transfer(index, destination->tabs, 0)) {
+            source.report_error(error);
+            return;
+        }
+        windows.push_back(std::move(destination));
+        auto& detached = *windows.back();
+        glfwShowWindow(detached.native_window);
+        finish_transfer(source, detached, 0);
+    }
+
+    static void place_detached_window(TerminalWindow& destination, ScreenPoint point) {
+        auto* window = destination.native_window;
+        int width = 0, height = 0, frame_left = 0, frame_top = 0, frame_right = 0, frame_bottom = 0;
+        glfwGetWindowSize(window, &width, &height);
+        glfwGetWindowFrameSize(window, &frame_left, &frame_top, &frame_right, &frame_bottom);
+        int x = point.x - 40;
+        int y = point.y - (destination.settings.tabs_at_bottom ? height - 16 : 16);
+        int count = 0;
+        auto** monitors = glfwGetMonitors(&count);
+        for (int i = 0; i < count; ++i) {
+            const auto* mode = glfwGetVideoMode(monitors[i]);
+            int left = 0, top = 0;
+            glfwGetMonitorPos(monitors[i], &left, &top);
+            if (!mode || point.x < left || point.y < top ||
+                point.x >= left + mode->width || point.y >= top + mode->height) continue;
+            int work_width = 0, work_height = 0;
+            glfwGetMonitorWorkarea(monitors[i], &left, &top, &work_width, &work_height);
+            left += frame_left;
+            top += frame_top;
+            x = std::clamp(x, left, std::max(left, left + work_width - frame_left - frame_right - width));
+            y = std::clamp(y, top, std::max(top, top + work_height - frame_top - frame_bottom - height));
+            break;
+        }
+        glfwSetWindowPos(window, x, y);
+    }
+
+    TabDrop drop_at(TerminalWindow& source, double x, double y) {
         const auto accepts = [](TerminalWindow& item, double local_x, double local_y) {
             return item.window->is_running() && !item.window->is_minimized() &&
                 !item.settings_page && !item.settings_menu && !item.editor.active() &&
                 local_x >= 0 && local_x < item.window->get_width() && item.bar_region().contains(local_y);
         };
+        const auto over_source_content = [&source](double local_x, double local_y) {
+            const auto bar = source.bar_region();
+            constexpr int detach_distance = 32;
+            return local_x >= 0 && local_x < source.window->get_width() &&
+                local_y >= 0 && local_y < source.window->get_height() &&
+                (local_y <= bar.top - detach_distance || local_y >= bar.top + bar.height + detach_distance);
+        };
         int source_width = 0, source_height = 0;
         glfwGetWindowSize(source.native_window, &source_width, &source_height);
         const int logical_width = source.window->get_width(), logical_height = source.window->get_height();
         if (logical_width <= 0 || logical_height <= 0 || source_width <= 0 || source_height <= 0)
-            return std::nullopt;
+            return {};
         const double client_x = x * source_width / logical_width;
         const double client_y = y * source_height / logical_height;
 #ifdef _WIN32
         POINT screen{static_cast<LONG>(client_x), static_cast<LONG>(client_y)};
-        if (!ClientToScreen(glfwGetWin32Window(source.native_window), &screen)) return std::nullopt;
-        const HWND top = WindowFromPoint(screen);
+        if (!ClientToScreen(glfwGetWin32Window(source.native_window), &screen)) return {};
+        const HWND top = GetAncestor(WindowFromPoint(screen), GA_ROOT);
+        const DetachTarget detached{ScreenPoint{static_cast<int>(screen.x), static_cast<int>(screen.y)}};
         for (auto& item : windows) {
             const HWND hwnd = glfwGetWin32Window(item->native_window);
             if (hwnd != top) continue;
             POINT local = screen;
-            if (!ScreenToClient(hwnd, &local)) break;
+            if (!ScreenToClient(hwnd, &local)) return {};
             int width = 0, height = 0;
             glfwGetWindowSize(item->native_window, &width, &height);
-            if (width <= 0 || height <= 0) break;
+            if (width <= 0 || height <= 0) return {};
             const double local_x = static_cast<double>(local.x) * item->window->get_width() / width;
             const double local_y = static_cast<double>(local.y) * item->window->get_height() / height;
             if (accepts(*item, local_x, local_y)) return DropTarget{item.get(), local_x};
-            break;
+            if (item.get() == &source && over_source_content(local_x, local_y)) return detached;
+            return {};
         }
+        return detached;
 #else
         if (accepts(source, x, y)) return DropTarget{&source, x};
-        if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) return std::nullopt;
+        const bool inside = client_x >= 0 && client_x < source_width && client_y >= 0 && client_y < source_height;
+        if (inside && !over_source_content(x, y)) return {};
+        if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) return DetachTarget{};
         int left = 0, top = 0;
         glfwGetWindowPos(source.native_window, &left, &top);
-        if (client_x >= 0 && client_x < source_width && client_y >= 0 && client_y < source_height)
-            return std::nullopt;
         const double screen_x = left + client_x, screen_y = top + client_y;
+        const DetachTarget detached{ScreenPoint{static_cast<int>(screen_x), static_cast<int>(screen_y)}};
+        if (inside) return detached;
         for (auto it = windows.rbegin(); it != windows.rend(); ++it) {
             auto& item = **it;
             int width = 0, height = 0;
@@ -1237,9 +1332,11 @@ private:
             const double local_x = (screen_x - left) * item.window->get_width() / width;
             const double local_y = (screen_y - top) * item.window->get_height() / height;
             if (accepts(item, local_x, local_y)) return DropTarget{&item, local_x};
+            if (screen_x >= left && screen_x < left + width &&
+                screen_y >= top && screen_y < top + height) return {};
         }
+        return detached;
 #endif
-        return std::nullopt;
     }
 };
 
