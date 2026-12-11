@@ -249,7 +249,7 @@ cleartty_status cleartty_termio_copy_text(cleartty_termio *termio, char *destina
 /* GUI/lifecycle-owner selection operations. Coordinates are viewport cells.
  * Begin clears the prior selection. Update requires a live drag; finish ends
  * it, keeping its selected text. A click without movement leaves no selection.
- * Output content changes cancel active drags. Completed selections follow unchanged
+ * Drags and completed selections follow unchanged
  * logical history/live rows even offscreen in the same bank. Edits to any
  * selected row, removal/eviction or resize cancel selection. Highlight
  * is projected only into render snapshots; terminal cell styles stay intact. */

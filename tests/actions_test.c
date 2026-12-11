@@ -82,8 +82,9 @@ suite("action interception and keybinds") {
         check_equal((int)CLEARTTY_ACTION_KEY_PREFIX, 34); check_equal((int)CLEARTTY_ACTION_FOCUS_PANE_DOWN, 39);
         check_equal((int)CLEARTTY_ACTION_PREVIOUS_PROMPT,40); check_equal((int)CLEARTTY_ACTION_SELECT_NEXT_OUTPUT,43);
         check_equal((int)CLEARTTY_ACTION_TOGGLE_VI,44);
-        check_equal(cleartty_action_meta()->count, (size_t)45u);
-        for (int i = 0; i < 45; ++i) {
+        check_equal((int)CLEARTTY_ACTION_NEW_WINDOW,45);
+        check_equal(cleartty_action_meta()->count, (size_t)46u);
+        for (int i = 0; i < 46; ++i) {
             cleartty_action parsed = CLEARTTY_ACTION_NONE;
             check_true(cleartty_action_from_string(cleartty_action_to_string((cleartty_action)i), &parsed));
             check_equal((int)parsed, i);

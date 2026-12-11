@@ -5,6 +5,7 @@
 #include "shortcuts.h"
 #include "shortcut_text.hpp"
 #include "terminal_view.hpp"
+#include "window_launch_win32.hpp"
 
 #include <cleartty/actions.h>
 #include <cleartty/input.h>
@@ -248,6 +249,45 @@ suite("gCanvas tabs and panes") {
         check_true(pointer.release(first, 20, 16).target.control == cleartty::TabControl::None);
     }
 
+    it("inserts a live split tab between destination tabs and leaves it in place when full") {
+        auto destination_settings = settings;
+        destination_settings.tab_limit = 2;
+        cleartty::Tabs destination(destination_settings);
+        check_null(destination.open(21, 9, 8, 16));
+        const auto* existing = destination.at(0);
+#ifdef _WIN32
+        settings.launch.command_line = "cmd.exe /d /q /c \"set /p answer= && echo moved-ok && set /p last=\"";
+#else
+        settings.launch.command_line = "IFS= read -r answer; printf 'moved-ok\\n'; IFS= read -r last";
+#endif
+        tabs->close(tabs->selected());
+        check_null(tabs->open(21, 9, 8, 16));
+        const size_t source = tabs->selected();
+        const auto* first = tabs->at(source);
+        check_null(tabs->split(true, 21, 9, 8, 16));
+        const auto* second = tabs->at(source);
+        check_null(tabs->rename(source, vstr_from_cstr("Moving")));
+        check_equal(destination.insertion_at(20, 560), size_t{0});
+        check_equal(destination.insertion_at(90, 560), size_t{1});
+        check_null(tabs->transfer(source, destination, 0));
+        check_equal(destination.selected(), size_t{0});
+        check_equal(destination.label(0), std::string("Moving"));
+        check_true(destination.pane(0, 0) == first);
+        check_true(destination.at(0) == second);
+        check_true(destination.at(1) == existing);
+        check_equal(destination.project(0, 21, 9).count, uint32_t{2});
+        check_null(canvas_terminal_input(destination.at(0), "next\r", 5));
+        check_true(wait_for_text(destination.at(0), U"moved-ok"));
+        check_equal(tabs->count(), size_t{1});
+        const auto* remaining = tabs->at(0);
+        check_not_null(tabs->transfer(0, destination, 1));
+        check_true(tabs->at(0) == remaining);
+        check_equal(destination.count(), size_t{2});
+        check_null(destination.transfer(0, destination, destination.count()));
+        check_true(destination.at(0) == existing);
+        check_true(destination.at(1) == second);
+    }
+
     it("routes the rename shortcut and keeps custom titles on the same tab after reordering") {
         canvas_shortcuts* keys = nullptr;
         check_equal(canvas_shortcuts_open("keybindings/gcanvas.ini", &keys), CLEARTTY_OK);
@@ -385,6 +425,7 @@ suite("gCanvas tabs and panes") {
         canvas_shortcuts* keys = nullptr;
         check_equal(canvas_shortcuts_open(nullptr, &keys), CLEARTTY_OK);
         shortcuts.reset(keys);
+        check_equal(press('N', CLEARTTY_MOD_CONTROL | CLEARTTY_MOD_SHIFT).action, int{CLEARTTY_ACTION_NEW_WINDOW});
         check_false(press('5', CLEARTTY_MOD_SHIFT).handled);
         check_true(press('B', CLEARTTY_MOD_CONTROL).handled);
         check_true(press(0x10, CLEARTTY_MOD_SHIFT).handled);
@@ -644,7 +685,7 @@ suite("gCanvas tabs and panes") {
         check_true(wait_for_text(terminal, U"modes-ready"));
         check_null(canvas_terminal_input(terminal, "typed", 5));
         check_true(wait_for_text(terminal, U"typed-ok"));
-        check_null(canvas_terminal_input(terminal, "\x1bOA", 3));
+        check_null(canvas_terminal_key(terminal, 0x26, 0));
         check_true(wait_for_text(terminal, U"arrow-ok"));
 
         char escape[] = "\x1b[201~";
@@ -652,7 +693,7 @@ suite("gCanvas tabs and panes") {
         check_not_null(canvas_terminal_paste(terminal, escape, sizeof(escape) - 1));
         check_null(canvas_terminal_paste(terminal, paste, sizeof(paste) - 1));
         check_true(wait_for_text(terminal, U"normal-ready"));
-        check_null(canvas_terminal_input(terminal, "\x1b[A", 3));
+        check_null(canvas_terminal_key(terminal, 0x26, 0));
         char plain[] = "plain";
         check_null(canvas_terminal_paste(terminal, plain, sizeof(plain) - 1));
         check_true(wait_for_text(terminal, U"input-modes-ok"));
@@ -660,7 +701,7 @@ suite("gCanvas tabs and panes") {
     }
 #endif
 
-    it("starts every tab and pane with the composed INI theme") {
+    it("starts every tab and pane with the composed INI theme and recolors live panes") {
         canvas_startup* raw = nullptr;
         canvas_settings themed_settings{};
         const char* error = canvas_startup_load("tests/data/theme-startup.ini", &themed_settings, &raw);
@@ -687,6 +728,13 @@ suite("gCanvas tabs and panes") {
             check_equal(snapshot->background_color, 0x102030ffu);
             check_equal(snapshot->cells[0].background, 0x102030ffu);
             check_equal(snapshot->cells[0].foreground, 0xf0e0d0ffu);
+            auto next = *themed_settings.launch.colors;
+            next.background = 0x203040ffu;
+            next.foreground = 0xe0d0c0ffu;
+            check_null(canvas_terminal_rebase_colors(terminal, &next));
+            check_null(canvas_terminal_snapshot(terminal, &snapshot));
+            check_equal(snapshot->background_color, next.background);
+            check_equal(snapshot->cells[0].foreground, next.foreground);
         }
     }
 
@@ -739,6 +787,46 @@ suite("gCanvas tabs and panes") {
         check_true(marker != std::string::npos);
         check_true(next.find("; ClearTTY graphical settings", marker + 1) == std::string::npos);
         check_contains(next.c_str(), "size_pt = \"16\"\r\n");
+    }
+
+    it("lets the theme picker replace a configured system pair") {
+        using cleartty::Setting;
+        SettingsFixture files;
+        const auto path = files.path.u8string();
+        SettingsFixture::write(files.path, std::string(SettingsFixture::original) +
+            "\r\n[app]\r\ntheme_light = themes/nord.ini\r\ntheme_dark = themes/nord.ini\r\n");
+        cleartty::SettingsConfig settings(path.c_str());
+        check_equal(settings.choice(Setting::Theme).options.front().label, std::string("Follow system"));
+        settings.select(Setting::Theme, 1);
+        check_true(settings.changed(Setting::Theme));
+        settings.save();
+        const auto saved = files.read();
+        check_contains(saved.c_str(), "theme = \"themes/nord.ini\"\r\n");
+        check_contains(saved.c_str(), "theme_light = \"\"\r\n");
+        check_contains(saved.c_str(), "theme_dark = \"\"\r\n");
+        cleartty::SettingsConfig reopened(path.c_str());
+        check_equal(reopened.preview().background, 0x243b52ffu);
+    }
+
+    it("restores Follow system from a fixed theme and previews both variants") {
+        using cleartty::Setting;
+        SettingsFixture files;
+        SettingsFixture::write(files.path, std::string(SettingsFixture::original) +
+            "\r\n[app]\r\ntheme = themes/nord.ini\r\n");
+        const auto path = files.path.u8string();
+        const auto themes = std::filesystem::absolute("themes").u8string();
+        cleartty::SettingsConfig settings(path.c_str(), themes);
+        const auto& choices = settings.choice(Setting::Theme).options;
+        check_equal(choices[1].label, std::string("Follow system"));
+        settings.select(Setting::Theme, 1);
+        settings.save();
+        cleartty::SettingsConfig reopened(path.c_str(), themes);
+        check_true(reopened.theme().follows_system);
+        reopened.set_system_theme(false);
+        check_equal(reopened.preview().background, 0xfdf6e3ffu);
+        reopened.set_system_theme(true);
+        check_equal(reopened.preview().background, 0x1e1e2effu);
+        check_equal(reopened.preview().foreground, 0xfedcbaffu);
     }
 
     it("changes the rendered theme preview with the keyboard and cancels without saving") {
@@ -1004,7 +1092,140 @@ suite("gCanvas tabs and panes") {
         check_greater(difference_from_nearest, 25);
         check_less_equal(worst_error, 3);
     }
+
+    it("keeps reverse-video text visible in both terminal text paths") {
+        gcanvas::WindowConfig config{"ClearTTY reverse video test", 160, 120};
+        config.visible = false;
+        config.native_pixel_size = true;
+        window = gcanvas::Window::create(config);
+        auto& context = window->create_context();
+        cleartty_cell cell{};
+        cell.codepoint = 'W';
+        cell.width = 1;
+        cell.attrs = CLEARTTY_ATTR_INVERSE;
+        cell.foreground = 0xf0e0d0ffu;
+        cell.background = 0x102030ffu;
+        cleartty_render_state snapshot{};
+        snapshot.rows = snapshot.cols = 1;
+        snapshot.cells = &cell;
+        snapshot.background_color = cell.background;
+
+        for (bool shaped : {false, true}) {
+            cleartty::TerminalView view(context, "tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, shaped, true);
+            view.draw(snapshot, false, cleartty::SmokeCheck::None, {0, 0, view.cell_width(), view.cell_height()}, 0);
+            context.draw_frame();
+            const auto pixels = context.read_pixels();
+            const int width = context.get_width(), height = context.get_height();
+            check_equal(pixels[static_cast<size_t>((height - 1) * width * 4)], uint8_t{0xf0});
+            bool dark_ink = false;
+            for (int y = 1; y < view.cell_height(); ++y) {
+                for (int x = 1; x < view.cell_width(); ++x) {
+                    const auto offset = static_cast<size_t>(((height - 1 - y) * width + x) * 4);
+                    dark_ink |= pixels[offset] < 100;
+                }
+            }
+            check_true(dark_ink);
+            context.present_frame();
+        }
+    }
+
+#ifdef _WIN32
+    it("draws Chinese alongside Latin text with the installed font settings") {
+        if (!std::filesystem::exists("C:/Windows/Fonts/simsun.ttc")) return;
+        SettingsFixture files;
+        SettingsFixture::write(files.path, "[app]\ncommand = cmd.exe /d\n"
+            "[font]\nfamily = Consolas\nfallback_families = SimSun\nmtsdf = true\n"
+            "bold_file = C:/Windows/Fonts/consolab.ttf\nitalic_file = C:/Windows/Fonts/consolai.ttf\n"
+            "bold_italic_file = C:/Windows/Fonts/consolaz.ttf\n");
+        canvas_settings loaded{};
+        canvas_startup* raw = nullptr;
+        check_null(canvas_startup_load(files.path.u8string().c_str(), &loaded, &raw));
+        const std::unique_ptr<canvas_startup, decltype(&canvas_startup_close)> startup(raw, canvas_startup_close);
+        gcanvas::WindowConfig config{"ClearTTY CJK glyph test", 160, 120};
+        config.visible = false;
+        config.native_pixel_size = true;
+        window = gcanvas::Window::create(config);
+        auto& context = window->create_context();
+        std::array<cleartty_cell, 6> cells{};
+        for (auto& cell : cells) {
+            cell.foreground = 0xffffffffu;
+            cell.background = 0x000000ffu;
+            cell.width = 1;
+        }
+        cells[0].codepoint = 'A';
+        cells[1].codepoint = 0x4e2d;
+        cells[1].width = 2;
+        cells[2].flags = CLEARTTY_CELL_CONTINUATION;
+        cells[3].codepoint = 0x6587;
+        cells[3].width = 2;
+        cells[3].attrs = CLEARTTY_ATTR_BOLD;
+        cells[4].flags = CLEARTTY_CELL_CONTINUATION;
+        cells[5].codepoint = 0x00e9;
+        cleartty_render_state snapshot{};
+        snapshot.rows = 1;
+        snapshot.cols = static_cast<uint32_t>(cells.size());
+        snapshot.cells = cells.data();
+        snapshot.background_color = 0x000000ffu;
+        for (bool mtsdf : {false, true}) {
+            auto* native = glfwGetCurrentContext();
+            cleartty::TerminalView view(context, nullptr, loaded.font_pixels, false, true,
+                loaded.configured_font, mtsdf, native);
+            std::unique_ptr<gcanvas::Window> other;
+            if (mtsdf) {
+                other = gcanvas::Window::create(config);
+                other->create_context().present_frame();
+            }
+            const int cell_width = view.cell_width(), cell_height = view.cell_height();
+            view.make_context_current();
+            view.draw(snapshot, false, cleartty::SmokeCheck::None, {0, 0, cell_width * 6, cell_height}, 0);
+            context.draw_frame();
+            const auto pixels = context.read_pixels();
+            for (const auto span : {std::pair{0,1}, std::pair{1,3}, std::pair{3,5}, std::pair{5,6}}) {
+                bool ink = false;
+                for (int y = 0; y < cell_height; ++y) {
+                    for (int x = span.first * cell_width; x < span.second * cell_width; ++x) {
+                        const auto offset = static_cast<size_t>(((context.get_height() - 1 - y) *
+                            context.get_width() + x) * 4);
+                        ink |= pixels[offset] > 48;
+                    }
+                }
+                info("MTSDF=%d, column=%d", static_cast<int>(mtsdf), span.first);
+                check_true(ink);
+            }
+            context.present_frame();
+        }
+    }
+#endif
 }
+#ifdef _WIN32
+suite("Windows launch handoff") {
+    it("shares an executable and opens a separate inbox after its file is replaced") {
+        SettingsFixture files;
+        const auto executable = files.path;
+        cleartty::WindowLaunchInbox original, repeated, updated, updated_repeated;
+        cleartty::WindowLaunch request{"first.ini", {}};
+        check_false(original.forward_or_listen(executable, request));
+        check_true(repeated.forward_or_listen(executable, request));
+        auto pending = original.take();
+        check_equal(pending.size(), size_t{1});
+        check_equal(pending.front().config, request.config);
+
+        const auto replacement = files.folder / "shell.ini";
+        SettingsFixture::write(replacement, files.read());
+        std::filesystem::last_write_time(replacement, std::filesystem::last_write_time(executable));
+        check_true(MoveFileExW(replacement.c_str(), executable.c_str(), MOVEFILE_REPLACE_EXISTING) != 0);
+
+        request.config = "updated.ini";
+        check_false(updated.forward_or_listen(executable, request));
+        check_true(updated_repeated.forward_or_listen(executable, request));
+        check_true(original.take().empty());
+        pending = updated.take();
+        check_equal(pending.size(), size_t{1});
+        check_equal(pending.front().config, request.config);
+    }
+}
+#endif
+
 suite("gCanvas pointer routing") {
     it("maps a window point to a clamped pane cell") {
         const cleartty::TerminalViewport viewport{24, 30, 160, 64};

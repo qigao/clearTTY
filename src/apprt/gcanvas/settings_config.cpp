@@ -1,5 +1,4 @@
 #include "settings_config.hpp"
-#include "startup.h"
 
 extern "C" {
 #include "../../platform/config_file_internal.h"
@@ -18,11 +17,14 @@ namespace {
 constexpr size_t field_count = static_cast<size_t>(Setting::Count);
 constexpr size_t font_file_key = field_count;
 constexpr size_t font_axes_key = font_file_key + 4;
+constexpr size_t theme_light_key = font_axes_key + 1;
+constexpr size_t theme_dark_key = theme_light_key + 1;
 constexpr std::array sections{"app", "app", "window", "font", "font", "font", "font",
-                              "font", "font", "font", "font", "font"};
+                              "font", "font", "font", "font", "font", "app", "app"};
 constexpr std::array keys{"theme", "default_profile", "tab_bar_position", "size_pt", "ligatures", "family",
-                          "fallback_families", "file", "bold_file", "italic_file", "bold_italic_file", "axes"};
-static_assert(keys.size() == sections.size() && keys.size() == font_axes_key + 1);
+                          "fallback_families", "file", "bold_file", "italic_file", "bold_italic_file", "axes",
+                          "theme_light", "theme_dark"};
+static_assert(keys.size() == sections.size() && keys.size() == theme_dark_key + 1);
 constexpr std::string_view footer_begin = "; ClearTTY graphical settings";
 constexpr std::string_view footer_end = "; End ClearTTY graphical settings";
 using Values = std::array<std::string, keys.size()>;
@@ -32,11 +34,6 @@ void check(cleartty_status status) {
 }
 
 std::string string(vstr text) { return text.len ? std::string(text.data, text.len) : std::string{}; }
-
-cleartty_terminal_colors terminal_colors(const cleartty_config& config) {
-    return {config.colors.foreground, config.colors.background, config.colors.selection_foreground,
-        config.colors.selection_background, config.colors.cursor, config.colors.cursor_text, config.palette};
-}
 
 // Owns the serializer buffer. The existing parser limits the complete INI to 1 MiB.
 struct IniText {
@@ -51,6 +48,17 @@ struct IniText {
     }
     std::string_view view() const { return {bytes, tstr_len(bytes)}; }
 };
+
+std::string quote_ini_value(std::string_view value) {
+    IniText encoded;
+    encoded.append("\"");
+    for (const char& ch : value) {
+        if (ch == '\\' || ch == '"') encoded.append("\\");
+        encoded.append(std::string_view(&ch, 1));
+    }
+    encoded.append("\"");
+    return std::string(encoded.view());
+}
 
 void write_footer(IniText& text, const Values& values, std::string_view eol) {
     text.append(footer_begin);
@@ -100,11 +108,16 @@ cleartty_status read_candidate(void* context, vstr parent, vstr name, size_t lim
 cleartty_config_source* load(const char* path, cleartty_config& config, const cleartty_config_file* root = nullptr, vstr text = {}) {
     LoadContext read{cleartty_heap_allocator(), root, text};
     cleartty_config_source* source = nullptr;
-    cleartty_config_diagnostic diagnostic{};
+    cleartty_config_diagnostic location{};
+    const std::unique_ptr<cleartty_config_diagnostic, decltype(&cleartty_config_diagnostic_destroy)>
+        diagnostic(&location, cleartty_config_diagnostic_destroy);
     const auto status = cleartty_config_load(read.allocator, read.allocator, vstr_from_cstr(path), 1,
-        read_candidate, &read, &config, &source, &diagnostic);
-    cleartty_config_diagnostic_destroy(&diagnostic);
-    check(status);
+        read_candidate, &read, &config, &source, diagnostic.get());
+    if (status != CLEARTTY_OK) {
+        std::string error = location.path.len ? string(location.path) : path;
+        if (location.line) error += ":" + std::to_string(location.line);
+        throw std::runtime_error(error + " (" + cleartty_status_string(status) + ")");
+    }
     return source;
 }
 
@@ -114,28 +127,40 @@ std::string points_label(float points) {
     return {digits, result.ptr};
 }
 
-std::vector<SettingOption> themes(const cleartty_config_file& root, const cleartty_config& config) {
+std::vector<SettingOption> themes(const cleartty_config_file& root, const cleartty_config& config,
+                                  const std::string& installed_themes) {
     namespace fs = std::filesystem;
-    if (config.app.theme_light.len) return {{"System theme pair", {}}};
     const auto base = fs::u8path(root.path.data).parent_path();
-    const std::array directories{base / "themes", base / "share/cleartty/themes", base.parent_path() / "share/cleartty/themes"};
+    const std::array directories{base / "themes", base / "share/cleartty/themes",
+        base.parent_path() / "share/cleartty/themes", fs::u8path(installed_themes)};
     const auto current = fs::u8path(string(config.app.theme)).stem().u8string();
-    std::vector<SettingOption> options{{current.empty() ? "Built-in colors" : "Current: " + current, {}}};
+    std::string current_label = "Built-in colors";
+    if (config.app.theme_light.len) current_label = "Follow system";
+    else if (!current.empty()) current_label = "Current: " + current;
+    std::vector<SettingOption> options{{std::move(current_label), {}}};
     const std::array presets{
         SettingOption{"Dark", "dark.ini"}, SettingOption{"Dracula", "dracula.ini"},
         SettingOption{"Gruvbox Dark", "gruvbox-dark.ini"}, SettingOption{"Nord", "nord.ini"},
         SettingOption{"One Dark", "onedark.ini"}, SettingOption{"Solarized Dark", "solarized-dark.ini"},
         SettingOption{"Solarized Light", "solarized-light.ini"}};
+    std::string light, dark;
     for (const auto& preset : presets) {
         for (const auto& directory : directories) {
+            if (directory.empty()) continue;
             auto path = directory / preset.value;
             std::error_code error;
             if (!fs::is_regular_file(path, error)) continue;
             const auto relative = path.lexically_relative(base);
-            options.push_back({preset.label, relative.generic_u8string()});
+            const auto value = (relative.empty() ? path : relative).generic_u8string();
+            options.push_back({preset.label, value});
+            if (preset.value == "solarized-light.ini") light = value;
+            if (preset.value == "dark.ini") dark = value;
             break;
         }
     }
+    if (!config.app.theme_light.len && !light.empty() && !dark.empty())
+        options.insert(options.begin() + 1, SettingOption{"Follow system", std::move(light), std::move(dark)});
+    if (!current.empty() || config.app.theme_light.len) options.push_back({"Built-in colors", {}});
     return options;
 }
 
@@ -159,12 +184,14 @@ void append_available_fonts(std::vector<SettingOption>& options, const std::arra
 
 }
 
-SettingsConfig::SettingsConfig(const char* path) {
+SettingsConfig::SettingsConfig(const char* path, const std::string& installed_themes) {
     cleartty_config config;
     source_.reset(load(path, config));
     check(cleartty_config_source_file_at(source_.get(), 0, &root_));
-    preview_ = terminal_colors(config);
-    choices_[static_cast<size_t>(Setting::Theme)].options = themes(*root_, config);
+    canvas_startup_theme(&config, source_.get(), &theme_);
+    (void)canvas_system_theme(&system_dark_);
+    system_theme_ = config.app.theme_light.len != 0;
+    choices_[static_cast<size_t>(Setting::Theme)].options = themes(*root_, config, installed_themes);
     auto& profile = choices_[static_cast<size_t>(Setting::Profile)];
     if (config.app.default_profile.len == 0) profile.options.push_back({"Default command", {}});
     for (size_t i = 0; i < cleartty_config_profile_count(source_.get()); ++i) {
@@ -211,6 +238,11 @@ SettingsConfig::SettingsConfig(const char* path) {
 
 const SettingChoice& SettingsConfig::choice(Setting field) const { return choices_[static_cast<size_t>(field)]; }
 
+bool SettingsConfig::changed(Setting field) const {
+    const auto& value = choice(field);
+    return value.selected != value.original;
+}
+
 void SettingsConfig::discover_fonts() {
     if (fonts_discovered_) return;
     constexpr std::array monospace{
@@ -244,19 +276,25 @@ SettingsConfig::Text SettingsConfig::candidate() const {
     for (size_t i = 0; i < field_count; ++i) {
         const auto& choice = choices_[i];
         if (choice.selected == choice.original) continue;
-        IniText encoded;
-        encoded.append("\"");
-        for (const char& ch : choice.options[choice.selected].value) {
-            if (ch == '\\' || ch == '"') encoded.append("\\");
-            encoded.append(std::string_view(&ch, 1));
-        }
-        encoded.append("\"");
-        values[i] = encoded.view();
+        values[i] = quote_ini_value(choice.options[choice.selected].value);
     }
     const auto& family = choice(Setting::FontFamily);
     if (family.selected != family.original) {
         for (size_t i = font_file_key; i < font_axes_key; ++i) values[i] = "\"\"";
         values[font_axes_key] = "none";
+    }
+    const auto theme_index = static_cast<size_t>(Setting::Theme);
+    const auto& theme = choices_[theme_index];
+    if (theme.selected != theme.original) {
+        const auto& selected = theme.options[theme.selected];
+        if (!selected.dark_theme.empty()) {
+            values[theme_index] = "\"\"";
+            values[theme_light_key] = quote_ini_value(selected.value);
+            values[theme_dark_key] = quote_ini_value(selected.dark_theme);
+        } else if (system_theme_) {
+            values[theme_light_key] = "\"\"";
+            values[theme_dark_key] = "\"\"";
+        }
     }
     IniText document;
     document.append(root);
@@ -278,7 +316,7 @@ void SettingsConfig::select(Setting field, size_t index) {
         auto text = candidate();
         const std::unique_ptr<cleartty_config_source, decltype(&cleartty_config_source_destroy)> parsed(
             load(root_->path.data, config, root_, vstr_from_buf(text.get(), tstr_len(text.get()))), cleartty_config_source_destroy);
-        preview_ = terminal_colors(config);
+        canvas_startup_theme(&config, parsed.get(), &theme_);
     } catch (...) {
         choice.selected = previous;
         throw;

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <new>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace cleartty {
@@ -76,7 +77,7 @@ TabBarRelease TabBarPointer::release(TabHit hit, double x, double y) {
     move(hit, x, y);
     TabBarRelease action{};
     if (pressed()) {
-        if (const auto source = moving(); source && hit.is_tab()) action = {hit, source};
+        if (const auto source = moving()) action = {hit, source};
         else if (!moved_ && pressed_ == hit) action.target = hit;
     }
     pressed_ = {};
@@ -98,7 +99,7 @@ const char* Tabs::open(uint16_t cols, uint16_t rows, uint32_t cell_width, uint32
     canvas_terminal* terminal = nullptr;
     if (const char* error = canvas_terminal_open(&terminal, &settings_.launch,
             cols, rows, cell_width, cell_height)) return error;
-    Tab tab{id, {}, {}, {}};
+    Tab tab{id, id, {}, {}, {}};
     tab.panes[0].reset(terminal);
     check(cleartty_tab_topology_init(&tab.layout, 0));
     try {
@@ -246,6 +247,36 @@ void Tabs::reorder(size_t from, size_t to) {
     else if (from > to) std::rotate(target, source, source + 1);
 }
 
+const char* Tabs::transfer(size_t from, Tabs& destination, size_t before) {
+    static_assert(std::is_nothrow_move_constructible_v<Tab> && std::is_nothrow_move_assignable_v<Tab>);
+    if (from >= count() || before > destination.count()) return "Invalid tab drop position";
+    if (this == &destination) {
+        reorder(from, before - (before > from ? 1 : 0));
+        return nullptr;
+    }
+    auto target_order = destination.order_;
+    auto source_order = order_;
+    uint32_t id = 0;
+    const auto status = cleartty_window_tabs_append(&target_order, destination.settings_.tab_limit, &id);
+    if (status == CLEARTTY_CAPACITY_EXCEEDED) return "Destination tab limit reached";
+    check(status);
+    check(cleartty_window_tabs_reorder(&target_order, target_order.selected, before));
+    check(cleartty_window_tabs_remove(&source_order, from));
+    try {
+        destination.tabs_.reserve(target_order.count);
+    } catch (const std::bad_alloc&) {
+        return cleartty_status_string(CLEARTTY_OUT_OF_MEMORY);
+    }
+    const auto source = tabs_.begin() + static_cast<std::ptrdiff_t>(from);
+    const auto target = destination.tabs_.begin() + static_cast<std::ptrdiff_t>(before);
+    source->id = id;
+    destination.tabs_.insert(target, std::move(*source));
+    tabs_.erase(source);
+    order_ = source_order;
+    destination.order_ = target_order;
+    return nullptr;
+}
+
 std::string Tabs::title() const {
     return "ClearTTY - " + label(selected()) + " (" +
         std::to_string(selected() + 1) + "/" + std::to_string(count()) + ")";
@@ -254,7 +285,7 @@ std::string Tabs::title() const {
 std::string Tabs::label(size_t index) const {
     const auto& tab = tabs_[index];
     if (tab.name) return std::string(tab.name.get(), tstr_len(tab.name.get()));
-    return "Terminal " + std::to_string(tab.id);
+    return "Terminal " + std::to_string(tab.label_id);
 }
 
 const char* Tabs::rename(size_t index, vstr name) {
@@ -289,8 +320,16 @@ TabHit Tabs::hit_test(double x, int width) const {
     return {x >= right - layout.close_width ? TabControl::Close : TabControl::Body, layout.first + slot};
 }
 
+size_t Tabs::insertion_at(double x, int width) const {
+    const auto layout = bar(width);
+    if (!layout.visible || layout.tab_width <= 0) return 0;
+    const double slot = std::clamp(x / static_cast<double>(layout.tab_width) + 0.5, 0.0,
+        static_cast<double>(layout.visible));
+    return layout.first + static_cast<size_t>(slot);
+}
+
 void Tabs::draw_bar(gcanvas::Context& context, int width, int top, int height,
-                    TabHit hover, std::optional<size_t> moving, TerminalView* view) const {
+                    TabHit hover, std::optional<size_t> drop, TerminalView* view) const {
     const auto layout = bar(width);
     const float bar_height = static_cast<float>(height);
     const float bar_top = static_cast<float>(top);
@@ -314,7 +353,7 @@ void Tabs::draw_bar(gcanvas::Context& context, int width, int top, int height,
         }
         const auto ink = active ? gcanvas::color(244, 247, 251) : gcanvas::color(181, 190, 202);
         const float name_width = layout.tab_width - layout.close_width - 12;
-        const std::string id = std::to_string(tabs_[index].id);
+        const std::string id = std::to_string(tabs_[index].label_id);
         auto caption = label(index);
         if (!tabs_[index].name && context.measure_text(caption).get_x() > name_width) caption = id;
         if (name_width > 0) {
@@ -328,7 +367,7 @@ void Tabs::draw_bar(gcanvas::Context& context, int width, int top, int height,
         }
         if (layout.close_width) {
             const float close_x = right - layout.close_width;
-            const bool over_close = !moving && hover == TabHit{TabControl::Close, index};
+            const bool over_close = !drop && hover == TabHit{TabControl::Close, index};
             if (over_close) {
                 context.set_fill_color({112, 50, 58});
                 context.fill_rounded_rect(close_x, bar_top + 4, layout.close_width - 3, bar_height - 8, 3);
@@ -337,15 +376,13 @@ void Tabs::draw_bar(gcanvas::Context& context, int width, int top, int height,
             context.draw_text(close_x + 5, text_top, u8"\u00d7");
         }
     }
-    if (moving && hover.is_tab() && *moving != hover.index &&
-        hover.index >= layout.first && hover.index - layout.first < layout.visible) {
-        const auto edge = hover.index - layout.first + (hover.index > *moving ? 1u : 0u);
-        const float x = static_cast<float>(edge) * layout.tab_width;
+    if (drop && *drop >= layout.first && *drop - layout.first <= layout.visible) {
+        const float x = static_cast<float>(*drop - layout.first) * layout.tab_width;
         context.set_fill_color({119, 182, 255});
         context.fill_rect(std::max(0.0f, x - 1), bar_top + 3, 2, bar_height - 6);
     }
     if (static_cast<float>(width) - layout.add_x >= 22) {
-        if (!moving && hover.control == TabControl::Add) {
+        if (!drop && hover.control == TabControl::Add) {
             context.set_fill_color({48, 54, 63});
             context.fill_rect(layout.add_x, bar_top, static_cast<float>(width) - layout.add_x, bar_height);
         }

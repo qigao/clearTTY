@@ -3,6 +3,9 @@
 #include "../../platform/config_file_internal.h"
 #include "../../platform/config_path_internal.h"
 #include "terminal_font.h"
+#ifdef _WIN32
+#include <cleartty/system_theme.h>
+#endif
 
 struct canvas_startup {
     cleartty_font *font;
@@ -10,7 +13,7 @@ struct canvas_startup {
     cleartty_owned_bytes directory;
     cleartty_owned_bytes keybinds_path;
     cleartty_owned_bytes config_path;
-    cleartty_terminal_colors colors;
+    canvas_theme theme;
 };
 
 void canvas_startup_close(canvas_startup *startup) {
@@ -62,6 +65,33 @@ const char *canvas_startup_check_font(const cleartty_config *config, const clear
     return status == CLEARTTY_OK ? NULL : cleartty_status_string(status);
 }
 
+bool canvas_system_theme(bool *out_dark) {
+#ifdef _WIN32
+    return cleartty_system_theme_query(out_dark) == CLEARTTY_OK;
+#else
+    (void)out_dark;
+    return false;
+#endif
+}
+
+static cleartty_terminal_colors theme_colors(const cleartty_config *config,
+    const cleartty_config_source *source, bool dark) {
+    cleartty_colors_config colors = config->colors;
+    cleartty_palette_config palette = config->palette;
+    if (config->app.theme_light.len)
+        (void)cleartty_config_source_theme(source, dark, &colors, &palette);
+    return (cleartty_terminal_colors){
+        .foreground = colors.foreground, .background = colors.background,
+        .selection_foreground = colors.selection_foreground, .selection_background = colors.selection_background,
+        .cursor = colors.cursor, .cursor_text = colors.cursor_text, .palette = palette};
+}
+
+void canvas_startup_theme(const cleartty_config *config, const cleartty_config_source *source, canvas_theme *out) {
+    out->follows_system = config->app.theme_light.len != 0;
+    out->dark = theme_colors(config, source, true);
+    out->light = out->follows_system ? theme_colors(config, source, false) : out->dark;
+}
+
 const char *canvas_startup_load(const char *path, canvas_settings *settings,
     canvas_startup **out) {
     stl_allocator allocator = cleartty_heap_allocator();
@@ -103,24 +133,21 @@ const char *canvas_startup_load(const char *path, canvas_settings *settings,
         }
     }
     if (error == NULL) {
-        startup->colors = (cleartty_terminal_colors){
-            .foreground = config.colors.foreground,
-            .background = config.colors.background,
-            .selection_foreground = config.colors.selection_foreground,
-            .selection_background = config.colors.selection_background,
-            .cursor = config.colors.cursor,
-            .cursor_text = config.colors.cursor_text,
-            .palette = config.palette};
+        canvas_startup_theme(&config, source, &startup->theme);
+        bool dark = true;
+        if (startup->theme.follows_system) (void)canvas_system_theme(&dark);
         *settings = (canvas_settings){
             .font_pixels = font_pixels,
             .launch = {.command_line = startup->command.bytes.data, .directory = startup->directory.bytes.data,
-                .colors = &startup->colors},
+                .colors = canvas_theme_colors(&startup->theme, dark)},
             .tab_limit = config.limits.tabs_max ? (uint32_t)config.limits.tabs_max : CANVAS_DEFAULT_TAB_LIMIT,
             .tabs_at_bottom = vstr_ieq(config.window.tab_bar_position, vstr_from_cstr("bottom")),
             .pane_limit = config.limits.panes_per_tab_max ? (uint32_t)config.limits.panes_per_tab_max : CLEARTTY_SPLIT_MAX_PANES,
             .keybinds_path = startup->keybinds_path.bytes.data,
             .configured_font = startup->font, .config_path = startup->config_path.bytes.data,
-            .mtsdf = config.font.mtsdf};
+            .mtsdf = config.font.mtsdf,
+            .window_limit = config.limits.windows_max ? config.limits.windows_max : CANVAS_DEFAULT_WINDOW_LIMIT,
+            .theme = &startup->theme};
         *out = startup;
     } else canvas_startup_close(startup);
     cleartty_config_source_destroy(source);

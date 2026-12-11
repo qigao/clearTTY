@@ -23,7 +23,7 @@ jobs:
         shell: pwsh
     env:
       VCPKG_MAX_CONCURRENCY: "2"
-      GCANVAS_ROOT: build/gcanvas-0.0.12
+      GCANVAS_ROOT: build/gview-0.0.15
       CLEARTTY_NATIVE_LOG_DIR: ${{ github.workspace }}/build/native-logs
 
     steps:
@@ -84,7 +84,7 @@ jobs:
       - name: Restore ClearTTY dependencies
         run: |
           slate exec restore-gcanvas
-          if ($LASTEXITCODE -ne 0) { throw 'gCanvas restore failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'gView restore failed' }
           slate exec restore-dependencies-mingw 2>&1 | Tee-Object "$env:CLEARTTY_NATIVE_LOG_DIR/dependencies.log"
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg restore failed' }
           if (-not (Get-Command pkgconf.exe -ErrorAction SilentlyContinue)) {

@@ -555,6 +555,7 @@ cleartty_status cleartty_input_parse_keys(vstr source, cleartty_keybind_table *o
         else if (key_equal(action, "search")) entry.action = CLEARTTY_ACTION_SEARCH;
         else if (key_equal(action, "command_palette")) entry.action = CLEARTTY_ACTION_COMMAND_PALETTE;
         else if (key_equal(action, "new_tab")) entry.action = CLEARTTY_ACTION_NEW_TAB;
+        else if (key_equal(action, "new_window")) entry.action = CLEARTTY_ACTION_NEW_WINDOW;
         else if (key_equal(action, "close_tab")) entry.action = CLEARTTY_ACTION_CLOSE_TAB;
         else if (key_equal(action, "next_tab")) entry.action = CLEARTTY_ACTION_NEXT_TAB;
         else if (key_equal(action, "previous_tab")) entry.action = CLEARTTY_ACTION_PREVIOUS_TAB;

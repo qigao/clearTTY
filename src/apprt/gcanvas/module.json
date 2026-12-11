@@ -26,7 +26,8 @@
           "startup.c",
           "tab_name.cpp",
           "tabs.cpp",
-          "terminal.c"
+          "terminal.c",
+          "window_launch_win32.cpp"
         ]
       },
       "variants": [

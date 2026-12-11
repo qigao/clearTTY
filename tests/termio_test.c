@@ -1539,7 +1539,7 @@ suite("threaded terminal IO") {
         check_false(selection.active);
     }
 
-    it("cancels an in-progress selection when parser output changes the contents") {
+    it("keeps an in-progress selection while the child writes to a different row") {
         static const uint8_t input[] = "marker\r";
         size_t copied = 0u;
         cleartty_selection selection;
@@ -1553,12 +1553,14 @@ suite("threaded terminal IO") {
         check_equal(cleartty_termio_enqueue_input(queued_termio, input, sizeof(input) - 1u), CLEARTTY_OK);
         check_equal(wait_for_text(queued_termio, &queued_state, "cleartty-write:marker", &copied), CLEARTTY_OK);
         check_equal(cleartty_termio_selection_get(queued_termio, &selection), CLEARTTY_OK);
-        check_false(selection.active);
-        check_equal(cleartty_termio_selection_update(queued_termio, 0u, 5u, true), CLEARTTY_INVALID_STATE);
+        check_true(selection.active);
         bool dragging = true;
-        check_equal(cleartty_termio_selection_drag(queued_termio, 1, 0u, 5u, false, &dragging), CLEARTTY_OK);
-        check_false(dragging); /* GUI observes normal parser cancellation. */
-        check_equal(queued_state.cells[0].background, UINT32_C(0x000000ff));
+        check_equal(cleartty_termio_selection_drag(queued_termio, 0, 0u, 5u, true, &dragging), CLEARTTY_OK);
+        check_false(dragging);
+        char text[32];
+        size_t length = 0u;
+        check_equal(cleartty_termio_copy_for_clipboard(queued_termio, text, sizeof(text), &length), CLEARTTY_OK);
+        check_equal(text, "cleart");
     }
 
     it("isolates alternate ConPTY output, selection and history across resize") {

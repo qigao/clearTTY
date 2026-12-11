@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Restore the gCanvas source release required by Slate."""
+"""Restore the gView source release required by Slate."""
 
 from pathlib import Path
 import subprocess
@@ -7,9 +7,9 @@ import sys
 import tempfile
 
 
-REPOSITORY = "https://github.com/qigao/gCanvas.git"
-TAG = "v0.0.12"
-COMMIT = "c145dbf16db28ac3b8c62640106d66fd51162656"
+REPOSITORY = "https://github.com/qigao/gView.git"
+TAG = "v0.0.15"
+COMMIT = "b5004885c288a8d396606eaaa7e674be5ff22042"
 
 
 def git_output(source, *args):
@@ -18,9 +18,9 @@ def git_output(source, *args):
 
 def verify_source(source):
     if not (source / ".git").is_dir() or git_output(source, "rev-parse", "HEAD") != COMMIT:
-        raise SystemExit(f"Expected gCanvas {TAG} at {COMMIT} in {source}")
+        raise SystemExit(f"Expected gView {TAG} at {COMMIT} in {source}")
     if git_output(source, "status", "--porcelain"):
-        raise SystemExit(f"The restored gCanvas checkout has local changes in {source}")
+        raise SystemExit(f"The restored gView checkout has local changes in {source}")
 
 
 def main():
@@ -40,7 +40,7 @@ def main():
                 if not destination.is_dir():
                     raise
     verify_source(destination)
-    print(f"gCanvas {TAG} ({COMMIT}) is available in {destination}")
+    print(f"gView {TAG} ({COMMIT}) is available in {destination}")
 
 
 if __name__ == "__main__":

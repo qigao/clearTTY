@@ -80,9 +80,13 @@ void ShortcutText::complete(uint64_t id) {
     if (handled_id_ == id) handled_id_ = 0;
 }
 
-void ShortcutText::reset() {
+void ShortcutText::reset_predictions() {
     first_ = end_ = 0;
     overflow_ = false;
+}
+
+void ShortcutText::reset() {
+    reset_predictions();
     handled_id_ = 0;
 }
 

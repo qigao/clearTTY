@@ -10,7 +10,7 @@ Data-only imports are identified separately below.
 | Dependency | Resolved version | Source | License |
 | --- | --- | --- | --- |
 | glad | 0.1.36 | https://github.com/Dav1dde/glad | MIT; generated Khronos material also carries Apache-2.0/Khronos notices |
-| gCanvas desktop SDK and Font Discovery | v0.0.12 | https://github.com/qigao/gCanvas/releases/tag/v0.0.12 | See the SDK license bundle and upstream notices |
+| gView desktop SDK (gCanvas and Font Discovery) | v0.0.15 | https://github.com/qigao/gView/releases/tag/v0.0.15 | See the SDK license bundle and upstream notices |
 | SaltsBase | v0.1.17 | https://github.com/qigao/salts-base/releases/tag/v0.1.17 | See the SDK license bundle and upstream notices |
 | CMeta | v0.1.15 | https://github.com/qigao/cmeta/releases/tag/v0.1.15 | Apache-2.0 and bundled third-party notices |
 | FreeType | 2.13.3, upstream vcpkg port revision0 | https://gitlab.freedesktop.org/freetype/freetype | FreeType License (FTL), selected from its dual-license offer |

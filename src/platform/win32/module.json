@@ -178,13 +178,13 @@
       "kind": "static",
       "sources": {
         "files": [
-          "$root/build/dependencies/gcanvas-0.0.12/gcanvas/font_discovery/discovery.c",
-          "$root/build/dependencies/gcanvas-0.0.12/gcanvas/font_discovery/win32.c"
+          "$root/build/dependencies/gview-0.0.15/gcanvas/font_discovery/discovery.c",
+          "$root/build/dependencies/gview-0.0.15/gcanvas/font_discovery/win32.c"
         ]
       },
       "public": {
         "includeDirs": [
-          "$root/build/dependencies/gcanvas-0.0.12/gcanvas/include"
+          "$root/build/dependencies/gview-0.0.15/gcanvas/include"
         ]
       },
       "private": {
@@ -196,10 +196,10 @@
         ]
       },
       "install": {
-        "version": "0.0.12",
+        "version": "0.0.15",
         "headers": [
           {
-            "from": "$root/build/dependencies/gcanvas-0.0.12/gcanvas/include",
+            "from": "$root/build/dependencies/gview-0.0.15/gcanvas/include",
             "to": "include/gcanvas-sdk"
           }
         ]

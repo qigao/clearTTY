@@ -13,13 +13,15 @@ enum class SettingsResult { Continue, Cancel, Saved };
 
 class SettingsPage {
 public:
-    explicit SettingsPage(const char* path) : config_(path) {}
+    explicit SettingsPage(const char* path, const std::string& installed_themes = {}) : config_(path, installed_themes) {}
 
     SettingsResult key(const gcanvas::key_event& event, int height = 500);
     SettingsResult click(const gcanvas::mouse_button_event& event, int width, int height);
     void move(double x, double y) { pointer_x_ = x; pointer_y_ = y; }
     void scroll(double amount, int height);
     void draw(gcanvas::Context& context, int width, int height) const;
+    const SettingsConfig& config() const { return config_; }
+    void set_system_theme(bool dark) { config_.set_system_theme(dark); }
 
 private:
     enum class Target { None, Navigation, Field, Option, Cancel, Save };

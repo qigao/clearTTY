@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Restore a checksum-pinned gCanvas desktop SDK."""
+"""Restore the checksum-pinned gView SDK used by the desktop."""
 
 import argparse
 import hashlib
@@ -9,13 +9,13 @@ import subprocess
 import tarfile
 import tempfile
 
-VERSION = "0.0.12"
-REVISION = "c145dbf16db2"
+VERSION = "0.0.15"
+REVISION = "b5004885c288"
 DIGESTS = {
-    "windows-llvm-mingw-x64": "22a602f3ef053d231f00e6b6dc6004ab2429f0b34e8ede03e6a626f978b6da6c",
-    "linux-clang-x64": "110fe3a30cccb4bf6ca3e3dae203cfcc82997adf71fe81d4361ff93dc2edbc5f",
-    "linux-clang-arm64": "0072b60040f2959bffcbac8729a3f19b0ac47befcec2122df68daf870fc5f3c4",
-    "macos-clang-arm64": "457d2066c01548b9fc400ce671a3da57a9726f1998814902505abc86ec560171",
+    "windows-llvm-mingw-x64": "221a1ff77507e172b5a998eb48ce170e43d87de7a4b58297027f5170b554712b",
+    "linux-clang-x64": "e0e8cb6548ef0dafb4a3ca4639cecc31a33cbcc3c302d10004b055ade0ee331a",
+    "linux-clang-arm64": "8b5db14c5e8e0dd7e111914d625481d105ed22e765a750f841baf7e1e7782d6c",
+    "macos-clang-arm64": "0460ce9177a98395d2bfd8aaa320237895c93ccb12a52f12583cf3dbac705d1c",
 }
 
 
@@ -65,7 +65,7 @@ def write_consumer_packages(sdk, destination, profile):
 
 def restore(profile, directory):
     directory.mkdir(parents=True, exist_ok=True)
-    filename = f"gcanvas-{VERSION}-slate-{profile}-{REVISION}.tar"
+    filename = f"gView-{VERSION}-slate-{profile}-{REVISION}.tar"
     archive = directory / filename
     destination = directory / profile
     digest = DIGESTS[profile]
@@ -81,7 +81,7 @@ def restore(profile, directory):
         work = Path(work)
         source = archive if archive.is_file() else work / filename
         if source != archive:
-            url = f"https://github.com/qigao/gCanvas/releases/download/v{VERSION}/{filename}"
+            url = f"https://github.com/qigao/gView/releases/download/v{VERSION}/{filename}"
             subprocess.run(["curl", "--fail", "--location", "--retry", "3",
                             "--proto", "=https", "--proto-redir", "=https",
                             "--output", str(source), url], check=True)

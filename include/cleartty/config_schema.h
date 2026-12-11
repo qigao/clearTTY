@@ -49,9 +49,9 @@
     (TEXT, app, vstr, command, 0, 1, 4096, STARTUP), \
     (TEXT, app, vstr, default_profile, 0, 1, 32, STARTUP), \
     (TEXT, app, vstr, keybinds, 0, 1, 4096, LIVE), \
-    (TEXT, app, vstr, theme, 0, 1, 4096, LIVE), \
-    (TEXT, app, vstr, theme_light, 0, 1, 4096, LIVE), \
-    (TEXT, app, vstr, theme_dark, 0, 1, 4096, LIVE), \
+    (TEXT, app, vstr, theme, 0, 0, 4096, LIVE), \
+    (TEXT, app, vstr, theme_light, 0, 0, 4096, LIVE), \
+    (TEXT, app, vstr, theme_dark, 0, 0, 4096, LIVE), \
     (BOOL, app, bool, watch_config, false, 0, 1, LIVE), \
     (INT, app, int, watch_debounce_ms, 200, 0, CLEARTTY_CONFIG_WATCH_MAX_DELAY_MS, LIVE), \
     (INT, app, int, watch_directories_max, 128, 1, CLEARTTY_CONFIG_WATCH_MAX_DIRECTORIES, LIVE))

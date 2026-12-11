@@ -90,6 +90,7 @@ public:
     void select(size_t index);
     void cycle(bool backwards);
     void reorder(size_t from, size_t to);
+    const char* transfer(size_t from, Tabs& destination, size_t before);
     canvas_terminal* at(size_t index) const { return pane(index, focused(index)); }
     canvas_terminal* pane(size_t index, uint32_t slot) const { return tabs_[index].panes[slot].get(); }
     uint32_t focused(size_t index) const { return tabs_[index].layout.focused_pane; }
@@ -111,8 +112,9 @@ public:
     const char* rename(size_t index, vstr name);
     std::string title() const;
     void draw_bar(gcanvas::Context& context, int width, int top, int height,
-        TabHit hover, std::optional<size_t> moving, TerminalView* view = nullptr) const;
+        TabHit hover, std::optional<size_t> drop, TerminalView* view = nullptr) const;
     TabHit hit_test(double x, int width) const;
+    size_t insertion_at(double x, int width) const;
 
 private:
     struct CloseTerminal {
@@ -120,6 +122,7 @@ private:
     };
     struct Tab {
         uint32_t id;
+        uint32_t label_id;
         cleartty_tab_topology layout{};
         std::array<std::unique_ptr<canvas_terminal, CloseTerminal>, CLEARTTY_SPLIT_MAX_PANES> panes;
         TabName name;

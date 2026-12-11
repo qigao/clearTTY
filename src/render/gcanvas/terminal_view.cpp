@@ -3,6 +3,8 @@
 
 #include <cleartty/render_state.h>
 #include <gcanvas/context.hpp>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 #include <cmath>
 #include <exception>
 #include <stdexcept>
@@ -138,8 +140,8 @@ bool has_visible_pixels(gcanvas::Context& context, bool require_chroma) {
 }
 
 TerminalView::TerminalView(gcanvas::Context& context, const char* font_file, int font_size, bool shaped,
-                           bool ligatures, cleartty_font* configured_font, bool mtsdf)
-    : context_(context), font_size_(font_size) {
+                           bool ligatures, cleartty_font* configured_font, bool mtsdf, GLFWwindow* window)
+    : context_(context), window_(window), font_size_(font_size) {
     shaped_font_ = configured_font;
     if (shaped && !shaped_font_) {
         cleartty_font* font = nullptr;
@@ -174,6 +176,11 @@ TerminalView::TerminalView(gcanvas::Context& context, const char* font_file, int
         throw std::runtime_error("Invalid font metrics");
     cell_width_ = static_cast<int>(std::ceil(metrics.get_x()));
     cell_height_ = static_cast<int>(std::ceil(metrics.get_y()));
+}
+
+void TerminalView::make_context_current() const {
+    // gCanvas uploads lazily generated glyphs while queuing draws, before draw_frame().
+    if (window_ && glfwGetCurrentContext() != window_) glfwMakeContextCurrent(window_);
 }
 
 uint32_t TerminalView::caption_row(std::string_view text, const cleartty_render_state** snapshot) {

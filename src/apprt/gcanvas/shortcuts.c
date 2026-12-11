@@ -38,6 +38,7 @@ static const char bindings[] =
     "Super+V=paste\n"
 #endif
     "Ctrl+Shift+T=new_tab\n"
+    "Ctrl+Shift+N=new_window\n"
     "Ctrl+Shift+W=close_tab\n"
     "Ctrl+Shift+F2=rename_tab\n"
     "Ctrl+Tab=next_tab\n"
@@ -51,6 +52,7 @@ static bool desktop_action(cleartty_action action) {
     switch (action) {
     case CLEARTTY_ACTION_NONE: case CLEARTTY_ACTION_KEY_PREFIX: case CLEARTTY_ACTION_SEND_PREFIX:
     case CLEARTTY_ACTION_COPY: case CLEARTTY_ACTION_PASTE:
+    case CLEARTTY_ACTION_NEW_WINDOW:
     case CLEARTTY_ACTION_SCROLL_LINE_UP: case CLEARTTY_ACTION_SCROLL_LINE_DOWN:
     case CLEARTTY_ACTION_NEW_TAB: case CLEARTTY_ACTION_CLOSE_TAB: case CLEARTTY_ACTION_NEXT_TAB: case CLEARTTY_ACTION_RENAME_TAB:
     case CLEARTTY_ACTION_PREVIOUS_TAB: case CLEARTTY_ACTION_MOVE_TAB_LEFT: case CLEARTTY_ACTION_MOVE_TAB_RIGHT:

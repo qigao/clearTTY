@@ -14,6 +14,7 @@ public:
     void key(const gcanvas::key_event& event, bool handled);
     bool suppress(const gcanvas::text_input_event& event);
     void complete(uint64_t id);
+    void reset_predictions();
     void reset();
 
 private:

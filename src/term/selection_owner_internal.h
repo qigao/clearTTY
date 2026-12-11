@@ -9,6 +9,7 @@
 typedef struct selection_owner {
     cleartty_selection selection;
     uint32_t selection_anchor_row, selection_anchor_col;
+    uint64_t selection_anchor_token;
     bool selection_dragging, selection_moved;
     bool selection_browsing; /* Existing anchor/unit/range; mode truth is Screen. */
     cleartty_selection_unit selection_unit;

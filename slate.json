@@ -150,9 +150,9 @@
       "program": "python",
       "args": [
         "$root/tools/restore_gcanvas.py",
-        "$root/build/dependencies/gcanvas-0.0.12"
+        "$root/build/dependencies/gview-0.0.15"
       ],
-      "description": "Restore the pinned gCanvas source release"
+      "description": "Restore the pinned gView source release"
     },
     "restore-dependencies-mingw": {
       "program": "${envPath:VCPKG_ROOT}/vcpkg.exe",

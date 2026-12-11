@@ -26,7 +26,10 @@ const char *canvas_terminal_open(canvas_terminal **out, const canvas_launch *lau
     uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height);
 void canvas_terminal_close(canvas_terminal *terminal);
 const char *canvas_terminal_resize(canvas_terminal *terminal, uint16_t cols, uint16_t rows);
+const char *canvas_terminal_set_cell_metrics(canvas_terminal *terminal, uint32_t width, uint32_t height);
+const char *canvas_terminal_rebase_colors(canvas_terminal *terminal, const struct cleartty_terminal_colors *colors);
 const char *canvas_terminal_input(canvas_terminal *terminal, const char *bytes, size_t size);
+const char *canvas_terminal_key(canvas_terminal *terminal, uint32_t key, uint32_t mods);
 /* Validate the complete UTF-8 commit before enqueueing its original bytes. */
 const char *canvas_terminal_commit_text(canvas_terminal *terminal, const char *bytes, size_t size);
 /* Validates owned clipboard text, normalizes line endings in place and queues

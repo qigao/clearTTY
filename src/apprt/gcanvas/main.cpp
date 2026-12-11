@@ -6,11 +6,14 @@
 #include "settings_page.hpp"
 #include "shortcuts.h"
 #include "shortcut_text.hpp"
+#include "window_launch_win32.hpp"
 
 #include "terminal_view.hpp"
 #include <cleartty/actions.h>
 #include <cleartty/input.h>
 #include <gcanvas/window.hpp>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 #include <algorithm>
 #include <bitset>
 #include <cmath>
@@ -28,6 +31,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "executable_path_win32.hpp"
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
 #endif
 
 namespace {
@@ -44,10 +49,6 @@ std::string_view key_bytes(const gcanvas::key_event& event) {
     case KEY_BACKSPACE: return "\x7f";
     case KEY_TAB: return "\t";
     case KEY_ESCAPE: return "\x1b";
-    case KEY_UP: return "\x1b[A";
-    case KEY_DOWN: return "\x1b[B";
-    case KEY_RIGHT: return "\x1b[C";
-    case KEY_LEFT: return "\x1b[D";
     default: return {};
     }
 }
@@ -136,39 +137,205 @@ struct PaneTarget {
     cleartty::TerminalViewport bounds;
 };
 
-int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
-        cleartty::SmokeCheck check_mode, bool shaped) {
-    const bool smoke = check_mode != cleartty::SmokeCheck::None;
+using Startup = std::unique_ptr<canvas_startup, decltype(&canvas_startup_close)>;
+using Shortcuts = std::unique_ptr<canvas_shortcuts, decltype(&canvas_shortcuts_close)>;
+
+struct LaunchSettings {
+    canvas_settings settings{};
+    Startup startup{nullptr, canvas_startup_close};
+    std::string directory;
+    std::string themes;
+    bool shaped = false;
+    bool directory_override = false;
+};
+
+std::shared_ptr<LaunchSettings> load_launch(const std::string& path, const std::string& directory,
+                                          const std::string& themes, bool shaped, bool directory_override) {
+    auto launch = std::make_shared<LaunchSettings>();
+    canvas_startup* loaded = nullptr;
+    if (const char* error = canvas_startup_load(path.c_str(), &launch->settings, &loaded))
+        throw std::runtime_error(path + ": " + error);
+    launch->startup.reset(loaded);
+    launch->directory = directory;
+    if (!directory.empty() && (directory_override || !launch->settings.launch.directory))
+        launch->settings.launch.directory = launch->directory.c_str();
+    launch->themes = themes;
+    launch->shaped = shaped;
+    launch->directory_override = directory_override;
+    return launch;
+}
+
+Shortcuts open_shortcuts(const char* path, std::string& warning) {
+    canvas_shortcuts* keyboard = nullptr;
+    const auto status = canvas_shortcuts_open(path, &keyboard);
+    if (status != CLEARTTY_OK) {
+        if (!path) check(cleartty_status_string(status));
+        warning = std::string("Using built-in shortcuts. Could not load ") + path + " (" +
+            cleartty_status_string(status) + ")";
+        std::cerr << "ClearTTY: " << warning << '\n';
+        const auto fallback = canvas_shortcuts_open(nullptr, &keyboard);
+        if (fallback != CLEARTTY_OK) check(cleartty_status_string(fallback));
+    }
+    return Shortcuts(keyboard, canvas_shortcuts_close);
+}
+
+std::unique_ptr<gcanvas::Window> create_window(bool visible) {
     gcanvas::WindowConfig config{"ClearTTY", 800, 500};
-    config.visible = !smoke;
-    auto window = gcanvas::Window::create(config);
-    auto& context = window->create_context();
+    config.visible = visible;
+    return gcanvas::Window::create(config);
+}
+
+class Desktop;
+
+class TerminalWindow {
+public:
+    TerminalWindow(Desktop& desktop, std::shared_ptr<LaunchSettings> launch, cleartty::SmokeCheck check_mode,
+                   bool system_dark)
+        : desktop(desktop), launch(std::move(launch)), settings(this->launch->settings),
+          check_mode(check_mode), smoke(check_mode != cleartty::SmokeCheck::None),
+          window(create_window(!smoke)), context(window->create_context()),
+          view(context, settings.font_file, settings.font_pixels, this->launch->shaped,
+              settings.ligatures != 0, settings.configured_font, settings.mtsdf != 0 && !this->launch->shaped,
+              native_window),
+          tabs(settings), shortcuts(open_shortcuts(settings.keybinds_path, key_warning)), keyboard(shortcuts.get()) {
+        if (settings.theme) {
+            theme = *settings.theme;
+            colors = *canvas_theme_colors(&theme, system_dark);
+        } else if (settings.launch.colors) colors = *settings.launch.colors;
+        settings.launch.colors = &colors;
+        check(open_tab());
+        update_title();
+#ifdef _WIN32
+        if (!smoke && settings.config_path && !settings_hook.attach_title_menu())
+            report_error("Settings is available from the tab bar");
+#endif
+        if (!key_warning.empty() && !smoke) report_error(key_warning.c_str());
+        subscribe();
+    }
+
+    void tick() {
+        if (smoke && gcanvas::Window::now() - started >= 10)
+            throw std::runtime_error("Timed out waiting for the terminal smoke child");
+        finish_editor();
+#ifdef _WIN32
+        if (settings_hook.take_title_menu_request() && tabs.count()) open_settings();
+#endif
+        shortcut_text.reset_predictions();
+        editor_text.reset_predictions();
+        if (window->is_minimized() || lost_capture()) {
+            stop_drag();
+            stop_selection();
+            stop_mouse();
+            stop_tab_drag();
+        }
+        if (!window->is_running()) return;
+        render();
+        reap();
+    }
+
+private:
+    friend class Desktop;
+    Desktop& desktop;
+    std::shared_ptr<LaunchSettings> launch;
+    canvas_settings settings;
+    canvas_theme theme{};
+    cleartty_terminal_colors colors = cleartty_terminal_colors_defaults();
+    cleartty::SmokeCheck check_mode;
+    bool smoke;
+    std::unique_ptr<gcanvas::Window> window;
+    gcanvas::Context& context;
+    GLFWwindow* native_window = glfwGetCurrentContext();
 #ifdef _WIN32
     cleartty::SettingsMenuHook settings_hook;
-    const bool title_menu_ready = smoke || !settings.config_path || settings_hook.attach_title_menu();
 #endif
-    cleartty::TerminalView view(context, settings.font_file,
-        settings.font_pixels, shaped, settings.ligatures != 0, settings.configured_font,
-        settings.mtsdf != 0 && !shaped);
-    cleartty::Tabs tabs(settings);
-    const auto bar_region = [&] {
+    cleartty::TerminalView view;
+    cleartty::Tabs tabs;
+    std::string key_warning;
+    Shortcuts shortcuts;
+    canvas_shortcuts* keyboard;
+    int exit_code = 0;
+    const double started = gcanvas::Window::now();
+    bool painted = false;
+    cleartty::ShortcutText shortcut_text;
+    cleartty::ShortcutText editor_text;
+    std::bitset<gcanvas::KEY_LAST + 1> handled_press;
+    cleartty::TabBarPointer pointer;
+    std::optional<size_t> tab_drop;
+    cleartty::TabNameEditor editor;
+    bool save_editor = false;
+    std::optional<cleartty::DividerDrag> divider_drag;
+    std::optional<cleartty_split_divider> divider_hover;
+    std::optional<SelectionDrag> selection_drag;
+    cleartty::MouseGesture mouse_gesture;
+    canvas_terminal* right_click_terminal = nullptr;
+    cleartty::WheelNotches wheel_notches, wheel_horizontal_notches;
+    double pointer_x = -1, pointer_y = -1;
+    uint32_t pointer_mods = 0; /* Last observed keyboard modifiers for motion. */
+    std::optional<cleartty::SettingsMenu> settings_menu;
+    std::optional<cleartty::SettingsPage> settings_page;
+    bool settings_hover = false;
+    bool settings_pressed = false;
+    bool captured = false;
+    struct TabClick { uint32_t id; double time, x, y; };
+    std::optional<TabClick> last_tab_click;
+    const bool native_capture = window->supports_pointer_capture();
+
+    gcanvas::WindowListenerSubscription keys, text, key_complete, move, focus, resize, click, scroll;
+
+    void stop_tab_drag();
+    void update_tab_drop(double x, double y, size_t source, bool finish);
+    void new_window();
+    void apply_theme(const cleartty_terminal_colors& palette);
+    void refresh_theme(const canvas_theme& next_theme);
+
+    void restyle_tab(size_t index, bool moved = false) {
+        for (uint32_t slot = 0; slot < CLEARTTY_SPLIT_MAX_PANES; ++slot) {
+            if (auto* terminal = tabs.pane(index, slot)) {
+                if (moved) {
+                    if (const char* error = canvas_terminal_set_cell_metrics(terminal, view.cell_width(),
+                            view.cell_height())) report_error(error);
+                }
+                if (const char* error = canvas_terminal_rebase_colors(terminal, &colors)) report_error(error);
+            }
+        }
+    }
+
+    bool lost_capture() const { return captured && !window->has_pointer_capture(); }
+
+    void capture_pointer() {
+        if (!native_capture) return;
+        try {
+            window->set_pointer_capture(true);
+            captured = true;
+        } catch (const std::exception& error) {
+            report_error(error.what());
+        }
+    }
+
+    void release_pointer() {
+        if (!std::exchange(captured, false) || !window->has_pointer_capture()) return;
+        try { window->set_pointer_capture(false); }
+        catch (const std::exception& error) { report_error(error.what()); }
+    }
+
+    cleartty::TabBarRegion bar_region() {
         return cleartty::tab_bar_region(window->get_height(), !smoke, settings.tabs_at_bottom != 0);
-    };
-    const auto cols = [&] {
+    }
+    uint16_t cols() {
         return static_cast<uint16_t>(std::clamp(window->get_width() / view.cell_width(), 1,
             static_cast<int>(CANVAS_MAX_COLS)));
-    };
-    const auto rows = [&] {
+    }
+    uint16_t rows() {
         return static_cast<uint16_t>(std::clamp((window->get_height() - bar_region().height) / view.cell_height(), 1, max_rows));
-    };
-    const auto content_area = [&] {
+    }
+    ContentArea content_area() {
         const auto region = bar_region();
         return ContentArea{window->get_width(), window->get_height() - region.height,
             settings.tabs_at_bottom ? 0 : region.height, view.cell_width(), view.cell_height()};
-    };
+    }
     /* The projected pane under a window point. Separator, padding and tab-strip
      * points stay local to the window. */
-    const auto pane_at = [&](double x, double y) -> std::optional<PaneTarget> {
+    std::optional<PaneTarget> pane_at(double x, double y) {
         if (!tabs.count()) return std::nullopt;
         const auto area = content_area();
         const auto projection = tabs.project(tabs.selected(), cols(), rows());
@@ -180,79 +347,53 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
                 return PaneTarget{tabs.pane(tabs.selected(), pane.pane), pane, bounds};
         }
         return std::nullopt;
-    };
-    const auto open_tab = [&] { return tabs.open(cols(), rows(), view.cell_width(), view.cell_height()); };
-    const auto update_title = [&] {
+    }
+    const char* open_tab() { return tabs.open(cols(), rows(), view.cell_width(), view.cell_height()); }
+    void update_title() {
         if (tabs.count()) window->set_title(tabs.title());
         else window->close();
-    };
-    const auto report_error = [&](const char* error) {
+    }
+    void report_error(const char* error) {
         if (tabs.count()) window->set_title(tabs.title() + " - " + error);
-    };
-    const auto new_tab = [&] {
+    }
+    void new_tab() {
         if (const char* error = open_tab()) window->set_title(tabs.title() + " - " + error);
         else update_title();
-    };
-    check(open_tab());
-    update_title();
-#ifdef _WIN32
-    if (!title_menu_ready) report_error("Settings is available from the tab bar");
-#endif
-
-    const auto input = [&](std::string_view bytes, bool committed_text = false) {
+    }
+    void input(std::string_view bytes, bool committed_text = false) {
         if (!tabs.count() || bytes.empty()) return;
         const auto send = committed_text ? canvas_terminal_commit_text : canvas_terminal_input;
         if (const char* error = send(tabs.at(tabs.selected()), bytes.data(), bytes.size()))
             window->set_title(tabs.title() + " - " + error);
-    };
-    cleartty::ShortcutText shortcut_text;
-    cleartty::ShortcutText editor_text;
-    std::bitset<gcanvas::KEY_LAST + 1> handled_press;
-    cleartty::TabBarPointer pointer;
-    cleartty::TabNameEditor editor;
-    bool save_editor = false;
-    std::optional<cleartty::DividerDrag> divider_drag;
-    std::optional<cleartty_split_divider> divider_hover;
-    std::optional<SelectionDrag> selection_drag;
-    cleartty::MouseGesture mouse_gesture;
-    cleartty::WheelNotches wheel_notches, wheel_horizontal_notches;
-    double pointer_x = -1, pointer_y = -1;
-    uint32_t pointer_mods = 0; /* Last observed keyboard modifiers for motion. */
-    std::optional<cleartty::SettingsMenu> settings_menu;
-    std::optional<cleartty::SettingsPage> settings_page;
-    bool settings_hover = false;
-    bool settings_pressed = false;
-    struct TabClick { uint32_t id; double time, x, y; };
-    std::optional<TabClick> last_tab_click;
-    const bool native_capture = window->supports_pointer_capture();
-    const auto set_divider_hover = [&](std::optional<cleartty_split_divider> hit) {
+    }
+    void set_divider_hover(std::optional<cleartty_split_divider> hit) {
         if (bool(hit) != bool(divider_hover) || (hit && hit->vertical != divider_hover->vertical)) {
             const auto cursor = !hit ? gcanvas::ARROW_CURSOR :
                 (hit->vertical ? gcanvas::HRESIZE_CURSOR : gcanvas::VRESIZE_CURSOR);
             window->set_cursor(cursor);
         }
         divider_hover = hit;
-    };
-    const auto stop_drag = [&] {
+    }
+    void stop_drag() {
         if (divider_drag) {
             divider_drag.reset();
-            if (native_capture && window->has_pointer_capture()) window->set_pointer_capture(false);
+            release_pointer();
         }
         set_divider_hover(std::nullopt);
-    };
-    const auto release_selection = [&] {
+    }
+    void release_selection() {
         selection_drag.reset();
-        if (native_capture && window->has_pointer_capture()) window->set_pointer_capture(false);
-    };
-    const auto stop_selection = [&] {
+        release_pointer();
+    }
+    void stop_selection() {
         if (!selection_drag) return;
         const char* error = canvas_terminal_end_selection(selection_drag->terminal);
         release_selection();
         if (error) report_error(error);
-    };
+    }
     /* 1 = queued for the application, 0 = the negotiated modes rejected it,
      * -1 = failure already published on the title. */
-    const auto report_mouse = [&](canvas_terminal* terminal, cleartty_mouse_kind kind,
+    int report_mouse(canvas_terminal* terminal, cleartty_mouse_kind kind,
             uint32_t button, cleartty::MouseCell cell, uint32_t mods) {
         bool sent = false;
         if (const char* error = canvas_terminal_mouse(terminal, static_cast<uint32_t>(kind),
@@ -261,32 +402,32 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
             return -1;
         }
         return sent ? 1 : 0;
-    };
+    }
     /* The application owns a reported press until its release; every other
      * gesture keeps the pointer for the window. */
-    const auto stop_mouse = [&] {
+    void stop_mouse() {
         wheel_notches.reset();
         wheel_horizontal_notches.reset();
         if (!mouse_gesture.active()) return;
         mouse_gesture.cancel();
-        if (native_capture && window->has_pointer_capture()) window->set_pointer_capture(false);
-    };
-    const auto begin_mouse_report = [&](const PaneTarget& target, const gcanvas::mouse_button_event& event) {
+        release_pointer();
+    }
+    bool begin_mouse_report(const PaneTarget& target, const gcanvas::mouse_button_event& event) {
         const uint32_t button = cleartty::mouse_button(event.button);
         if (button == 3u || (event.mods & gcanvas::MOUSE_MOD_SHIFT) != 0) return false;
         const auto cell = cleartty::mouse_cell(event.x, event.y, target.bounds,
             view.cell_width(), view.cell_height(), target.pane.cols, target.pane.rows);
         const int sent = report_mouse(target.terminal, CLEARTTY_MOUSE_PRESS, button, cell,
             cleartty::mouse_mods(event.mods));
-        if (sent == 0) return false;
+        if (sent <= 0) return false;
         mouse_gesture.press(target.terminal, target.bounds, target.pane.cols, target.pane.rows,
             button, cell);
         last_tab_click.reset();
-        if (native_capture) window->set_pointer_capture(true);
+        capture_pointer();
         if (const char* error = canvas_terminal_clear_selection(target.terminal)) report_error(error);
         return true;
-    };
-    const auto extend_selection = [&](double x, double y, bool finish) {
+    }
+    void extend_selection(double x, double y, bool finish) {
         const auto& drag = *selection_drag;
         const auto cell = cleartty::mouse_cell(x, y, drag.bounds, view.cell_width(),
             view.cell_height(), drag.pane.cols, drag.pane.rows);
@@ -295,31 +436,31 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
             stop_selection();
             report_error(error);
         } else if (!dragging) release_selection();
-    };
-    const auto close_editor = [&] {
+    }
+    void close_editor() {
         if (!editor.active()) return;
         save_editor = false;
         const auto composition = editor.composition();
         editor.close();
         if (composition) window->synchronize_text_input({});
-    };
-    const auto finish_editor = [&] {
+    }
+    void finish_editor() {
         if (!save_editor) return;
         save_editor = false;
         if (const char* error = tabs.rename(tabs.selected(), editor.value())) editor.set_error(error);
         else { close_editor(); update_title(); }
-    };
-    const auto open_editor = [&] {
+    }
+    void open_editor() {
         last_tab_click.reset();
         if (editor.open(tabs.label(tabs.selected()))) return;
         window->set_title(tabs.title() + " - Could not allocate the tab name");
-    };
-    const auto close_settings_menu = [&] {
+    }
+    void close_settings_menu() {
         settings_menu.reset();
         settings_pressed = false;
-    };
-    const auto show_settings_menu = [&](double x) {
-        pointer.cancel();
+    }
+    void show_settings_menu(double x) {
+        stop_tab_drag();
         stop_drag();
         stop_selection();
         stop_mouse();
@@ -328,11 +469,11 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         settings_menu = cleartty::SettingsMenu::at(bar_region(), window->get_width(), window->get_height(), x);
         settings_pressed = false;
         settings_hover = true;
-    };
-    const auto open_settings = [&] {
+    }
+    void open_settings() {
         close_settings_menu();
         if (settings_page || !settings.config_path) return;
-        pointer.cancel();
+        stop_tab_drag();
         stop_drag();
         stop_selection();
         stop_mouse();
@@ -340,31 +481,47 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         last_tab_click.reset();
         canvas_shortcuts_cancel(keyboard);
         try {
-            settings_page.emplace(settings.config_path);
+            settings_page.emplace(settings.config_path, launch->themes);
             window->set_title("ClearTTY - Settings");
         } catch (const std::exception& error) {
             report_error(error.what());
         }
-    };
-    const auto finish_settings = [&](cleartty::SettingsResult result) {
+    }
+    void finish_settings(cleartty::SettingsResult result) {
         if (result == cleartty::SettingsResult::Continue) return;
+        using cleartty::Setting;
+        const auto& config = settings_page->config();
+        const bool saved = result == cleartty::SettingsResult::Saved;
+        const bool theme_changed = saved && config.changed(Setting::Theme);
+        const auto next_theme = config.theme();
+        if (saved && config.changed(Setting::TabBar))
+            settings.tabs_at_bottom = config.choice(Setting::TabBar).selected != 0;
+        const bool restart = saved && (config.changed(Setting::Profile) || config.changed(Setting::FontSize) ||
+            config.changed(Setting::Ligatures) || config.changed(Setting::FontFamily) || config.changed(Setting::FontFallback));
         settings_page.reset();
-        if (result == cleartty::SettingsResult::Saved) report_error("Settings saved. Restart to apply.");
-        else update_title();
-    };
-    const auto clipboard_command = [&](int action) {
-        auto* terminal = tabs.at(tabs.selected());
+        update_title();
+        if (theme_changed) refresh_theme(next_theme);
+        if (restart) report_error("Restart to apply font or startup profile changes");
+    }
+    bool copy_selection(canvas_terminal* terminal) {
+        constexpr auto maximum = gcanvas::maximum_text_input_bytes;
+        std::string text(maximum + 1, '\0');
+        size_t length = 0;
+        check(canvas_terminal_copy_selection(terminal, text.data(), text.size(), &length));
+        if (!length) return false;
+        text.resize(length);
+        cleartty::write_clipboard(*window, text, maximum);
+        return true;
+    }
+
+    enum class ClipboardOperation { Copy, Paste, CopyOrPaste };
+
+    void clipboard_command(ClipboardOperation operation, canvas_terminal* terminal) {
         try {
-            if (action == CLEARTTY_ACTION_COPY) {
-                constexpr auto maximum = gcanvas::maximum_text_input_bytes;
-                std::string text(maximum + 1, '\0');
-                size_t length = 0;
-                check(canvas_terminal_copy_selection(terminal, text.data(), text.size(), &length));
-                if (length != 0) {
-                    text.resize(length);
-                    cleartty::write_clipboard(*window, text, maximum);
-                }
-            } else {
+            const bool copied = operation != ClipboardOperation::Paste && copy_selection(terminal);
+            if (copied && operation == ClipboardOperation::CopyOrPaste)
+                check(canvas_terminal_clear_selection(terminal));
+            if (!copied && operation != ClipboardOperation::Copy) {
                 auto text = cleartty::read_clipboard(*window, CLEARTTY_INPUT_MAX_TEXT_BYTES);
                 check(canvas_terminal_paste(terminal, text.data(), text.size()));
             }
@@ -372,16 +529,20 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         } catch (const std::exception& error) {
             report_error(error.what());
         }
-    };
-    const auto command = [&](int action) {
+    }
+    void command(int action) {
         const size_t index = tabs.selected();
-        pointer.cancel();
+        stop_tab_drag();
         stop_drag();
         stop_selection();
         stop_mouse();
+        right_click_terminal = nullptr;
         last_tab_click.reset();
         switch (action) {
-        case CLEARTTY_ACTION_COPY: case CLEARTTY_ACTION_PASTE: clipboard_command(action); return;
+        case CLEARTTY_ACTION_COPY: case CLEARTTY_ACTION_PASTE:
+            clipboard_command(action == CLEARTTY_ACTION_COPY ? ClipboardOperation::Copy : ClipboardOperation::Paste,
+                tabs.at(index));
+            return;
         case CLEARTTY_ACTION_SCROLL_LINE_UP: case CLEARTTY_ACTION_SCROLL_LINE_DOWN:
             /* Retained history, clamped by the terminal owner. */
             if (const char* error = canvas_terminal_scroll_view(tabs.at(index),
@@ -389,6 +550,7 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
             return;
         case CLEARTTY_ACTION_RENAME_TAB: open_editor(); return;
         case CLEARTTY_ACTION_NEW_TAB: new_tab(); return;
+        case CLEARTTY_ACTION_NEW_WINDOW: new_window(); return;
         case CLEARTTY_ACTION_CLOSE_TAB: tabs.close(index); break;
         case CLEARTTY_ACTION_NEXT_TAB: case CLEARTTY_ACTION_PREVIOUS_TAB:
             tabs.cycle(action == CLEARTTY_ACTION_PREVIOUS_TAB); break;
@@ -418,8 +580,34 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         default: return;
         }
         update_title();
-    };
-    auto keys = window->subscribe_key_listener([&](const gcanvas::key_event& event) {
+    }
+    cleartty::TabHit hit_test(double x, double y) {
+        return tabs.count() && bar_region().contains(y) ? tabs.hit_test(x, window->get_width()) : cleartty::TabHit{};
+    }
+    std::optional<cleartty_split_divider> divider_hit(double x, double y) {
+        if (!tabs.count() || editor.active()) return std::nullopt;
+        const auto area = content_area();
+        if (x < 0 || x >= area.width || y < area.top || y >= area.top + area.height) return std::nullopt;
+        return tabs.dividers(cols(), rows()).hit(area.column(x), area.row(y));
+    }
+    void drag_divider(double x, double y) {
+        const auto area = content_area();
+        tabs.move_divider(cols(), rows(), divider_drag->divider.node,
+            divider_drag->position(area.column(x), area.row(y), cols(), rows()));
+    }
+
+    void subscribe() {
+        keys = window->subscribe_key_listener([this](const gcanvas::key_event& event) { on_keys(event); });
+        text = window->subscribe_text_listener([this](const gcanvas::text_input_event& event) { on_text(event); });
+        key_complete = window->subscribe_key_input_complete_listener([this](const gcanvas::key_input_complete_event& event) { on_key_complete(event); });
+        move = window->subscribe_mouse_move_listener([this](const gcanvas::mouse_move_event& event) { on_move(event); });
+        focus = window->subscribe_focus_listener([this](const gcanvas::focus_event& event) { on_focus(event); });
+        resize = window->subscribe_resize_listener([this](const gcanvas::resize_event& event) { on_resize(event); });
+        click = window->subscribe_mouse_click_listener([this](const gcanvas::mouse_button_event& event) { on_click(event); });
+        scroll = window->subscribe_scroll_listener([this](const gcanvas::scroll_event& event) { on_scroll(event); });
+    }
+
+    void on_keys(const gcanvas::key_event& event) {
         const auto physical = static_cast<size_t>(event.key);
         canvas_key_result result{};
         pointer_mods = cleartty::mouse_mods(event.mods);
@@ -435,13 +623,16 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
             return;
         }
         if (settings_menu) {
-            if (physical < handled_press.size()) handled_press.set(physical);
-            shortcut_text.key(event, true);
             if (event.action == gcanvas::ACTION_PRESS) {
-                if (event.key == gcanvas::KEY_ESCAPE) close_settings_menu();
-                else if (event.key == gcanvas::KEY_ENTER || event.key == gcanvas::KEY_KP_ENTER) open_settings();
+                const bool confirm = event.key == gcanvas::KEY_ENTER || event.key == gcanvas::KEY_KP_ENTER;
+                close_settings_menu();
+                if (confirm || event.key == gcanvas::KEY_ESCAPE) {
+                    if (physical < handled_press.size()) handled_press.set(physical);
+                    shortcut_text.key(event, true);
+                    if (confirm) open_settings();
+                    return;
+                }
             }
-            return;
         }
         if (editor.active()) {
             using namespace gcanvas;
@@ -480,9 +671,12 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         if (event.action == gcanvas::ACTION_PRESS) {
             const auto status = canvas_shortcuts_key(keyboard, shortcut_key(event),
                 shortcut_modifiers(event), shortcut_layout_alias(event), &result);
-            if (status != CLEARTTY_OK) check(cleartty_status_string(status));
+            if (status != CLEARTTY_OK) {
+                canvas_shortcuts_cancel(keyboard);
+                report_error(cleartty_status_string(status));
+            }
             if ((pointer.pressed() || divider_drag || selection_drag) && event.key == gcanvas::KEY_ESCAPE) {
-                pointer.cancel();
+                stop_tab_drag();
                 stop_drag();
                 stop_selection();
                 result.handled = true;
@@ -502,10 +696,15 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
             const char control = static_cast<char>(event.key - gcanvas::KEY_A + 1);
             input(std::string_view(&control, 1));
         } else {
-            input(key_bytes(event));
+            const auto bytes = key_bytes(event);
+            if (bytes.empty() || (event.key == gcanvas::KEY_TAB && (event.mods & gcanvas::KEY_MOD_SHIFT))) {
+                if (const char* error = canvas_terminal_key(tabs.at(tabs.selected()), shortcut_key(event),
+                        shortcut_modifiers(event))) report_error(error);
+            } else input(bytes);
         }
-    });
-    auto text = window->subscribe_text_listener([&](const gcanvas::text_input_event& event) {
+    }
+
+    void on_text(const gcanvas::text_input_event& event) {
         if (event.kind == gcanvas::text_input_kind::CompositionStart) canvas_shortcuts_cancel(keyboard);
         const bool suppressed = shortcut_text.suppress(event);
         const bool was_editor_key = editor_text.suppress(event);
@@ -515,26 +714,14 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         } else if (event.kind == gcanvas::text_input_kind::Commit && !suppressed && !was_editor_key) {
             input(event.text, true);
         }
-    });
-    auto key_complete = window->subscribe_key_input_complete_listener([&](const gcanvas::key_input_complete_event& event) {
+    }
+
+    void on_key_complete(const gcanvas::key_input_complete_event& event) {
         shortcut_text.complete(event.key_input_id);
         editor_text.complete(event.key_input_id);
-    });
-    const auto hit_test = [&](double x, double y) {
-        return tabs.count() && bar_region().contains(y) ? tabs.hit_test(x, window->get_width()) : cleartty::TabHit{};
-    };
-    const auto divider_hit = [&](double x, double y) -> std::optional<cleartty_split_divider> {
-        if (!tabs.count() || editor.active()) return std::nullopt;
-        const auto area = content_area();
-        if (x < 0 || x >= area.width || y < area.top || y >= area.top + area.height) return std::nullopt;
-        return tabs.dividers(cols(), rows()).hit(area.column(x), area.row(y));
-    };
-    const auto drag_divider = [&](double x, double y) {
-        const auto area = content_area();
-        tabs.move_divider(cols(), rows(), divider_drag->divider.node,
-            divider_drag->position(area.column(x), area.row(y), cols(), rows()));
-    };
-    auto move = window->subscribe_mouse_move_listener([&](const gcanvas::mouse_move_event& event) {
+    }
+
+    void on_move(const gcanvas::mouse_move_event& event) {
         pointer_x = event.x;
         pointer_y = event.y;
         if (settings_page) {
@@ -549,23 +736,24 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         if (mouse_gesture.active()) {
             /* A reported press owns the pointer until its release, including
              * motion outside the pane that only clamps at the edge. */
-            if (native_capture && !window->has_pointer_capture()) stop_mouse();
+            if (lost_capture()) stop_mouse();
             else if (mouse_gesture.track(event.x, event.y, view.cell_width(), view.cell_height()))
                 (void)report_mouse(mouse_gesture.terminal(), CLEARTTY_MOUSE_MOVE, mouse_gesture.button(),
                     mouse_gesture.cell(), pointer_mods);
             return;
         }
-        if (divider_drag && native_capture && !window->has_pointer_capture()) stop_drag();
+        if (divider_drag && lost_capture()) stop_drag();
         if (divider_drag) {
             drag_divider(event.x, event.y);
             return;
         }
         if (selection_drag) {
-            if (native_capture && !window->has_pointer_capture()) stop_selection();
+            if (lost_capture()) stop_selection();
             else extend_selection(event.x, event.y, false);
             return;
         }
         pointer.move(hit_test(event.x, event.y), event.x, event.y);
+        if (const auto source = pointer.moving()) update_tab_drop(event.x, event.y, *source, false);
         set_divider_hover(pointer.pressed() ? std::nullopt : divider_hit(event.x, event.y));
         /* Buttonless motion reaches an application that negotiated mode1003 and
          * is rejected by every other mode without changing local state. */
@@ -576,34 +764,41 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
                 (void)report_mouse(target->terminal, CLEARTTY_MOUSE_MOVE, 3u, cell, pointer_mods);
             }
         }
-    });
-    auto focus = window->subscribe_focus_listener([&](const gcanvas::focus_event& event) {
+    }
+
+    void on_focus(const gcanvas::focus_event& event) {
         if (!event.focused) {
             close_settings_menu();
-            pointer.cancel();
+            stop_tab_drag();
             stop_drag();
             stop_selection();
             stop_mouse();
+            right_click_terminal = nullptr;
             close_editor();
             last_tab_click.reset();
             canvas_shortcuts_cancel(keyboard);
             handled_press.reset();
+            pointer_mods = 0;
             shortcut_text.reset();
             editor_text.reset();
         }
-    });
-    auto resize = window->subscribe_resize_listener([&](const gcanvas::resize_event&) {
+    }
+
+    void on_resize(const gcanvas::resize_event&) {
         close_settings_menu();
-        pointer.cancel();
+        stop_tab_drag();
         stop_drag();
         stop_selection();
         stop_mouse();
+        right_click_terminal = nullptr;
         last_tab_click.reset();
-    });
-    auto click = window->subscribe_mouse_click_listener([&](const gcanvas::mouse_button_event& event) {
+    }
+
+    void on_click(const gcanvas::mouse_button_event& event) {
         using cleartty::TabControl;
         pointer_x = event.x;
         pointer_y = event.y;
+        pointer_mods = cleartty::mouse_mods(event.mods);
         if (settings_page) {
             finish_settings(settings_page->click(event, window->get_width(), window->get_height()));
             return;
@@ -612,20 +807,24 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         if (mouse_gesture.active()) {
             /* The release belongs to the application that owns this press,
              * wherever the pointer travelled in the meantime. */
-            if (event.action == gcanvas::ACTION_RELEASE) {
+            if (event.action == gcanvas::ACTION_RELEASE && cleartty::mouse_button(event.button) == mouse_gesture.button()) {
                 auto* terminal = mouse_gesture.terminal();
+                mouse_gesture.track(event.x, event.y, view.cell_width(), view.cell_height());
                 const auto cell = mouse_gesture.cell();
                 const uint32_t button = mouse_gesture.button();
                 stop_mouse();
                 (void)report_mouse(terminal, CLEARTTY_MOUSE_RELEASE, button, cell,
                     cleartty::mouse_mods(event.mods));
-                return;
             }
-            if (event.button == gcanvas::MOUSE_BUTTON_LEFT) return; /* One gesture. */
-            stop_mouse();
+            return;
         }
         if (event.button == gcanvas::MOUSE_BUTTON_RIGHT && event.action == gcanvas::ACTION_RELEASE) {
-            if (settings.config_path && bar_region().contains(event.y) &&
+            auto* click_terminal = std::exchange(right_click_terminal, nullptr);
+            if (selection_drag || divider_drag || pointer.pressed()) return;
+            if (const auto target = pane_at(event.x, event.y); target && target->terminal == click_terminal) {
+                tabs.focus_pane(target->pane.pane);
+                clipboard_command(ClipboardOperation::CopyOrPaste, click_terminal);
+            } else if (!click_terminal && settings.config_path && bar_region().contains(event.y) &&
                 event.x >= 0 && event.x < window->get_width()) show_settings_menu(event.x);
             else close_settings_menu();
             return;
@@ -633,11 +832,11 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         if (event.button != gcanvas::MOUSE_BUTTON_LEFT) {
             /* Secondary presses reach an application that tracks the pointer;
              * the tab strip only maps primary buttons. */
-            if (event.action == gcanvas::ACTION_PRESS && !settings_menu) {
+            if (event.action == gcanvas::ACTION_PRESS && !settings_menu &&
+                !selection_drag && !divider_drag && !pointer.pressed()) {
                 if (const auto target = pane_at(event.x, event.y)) {
-                    stop_selection();
-                    tabs.focus_pane(target->pane.pane);
-                    (void)begin_mouse_report(*target, event);
+                    if (begin_mouse_report(*target, event)) tabs.focus_pane(target->pane.pane);
+                    else if (event.button == gcanvas::MOUSE_BUTTON_RIGHT) right_click_terminal = target->terminal;
                 }
             }
             return;
@@ -646,28 +845,24 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
             const bool inside = settings_menu->contains(event.x, event.y);
             if (event.action == gcanvas::ACTION_PRESS) {
                 settings_pressed = inside;
-                if (!inside) close_settings_menu();
+                if (inside) return;
+                close_settings_menu();
             } else if (event.action == gcanvas::ACTION_RELEASE) {
                 if (inside && settings_pressed) open_settings();
                 else close_settings_menu();
+                return;
             }
-            return;
         }
         const auto hit = hit_test(event.x, event.y);
         if (event.action == gcanvas::ACTION_PRESS) {
             canvas_shortcuts_cancel(keyboard);
+            right_click_terminal = nullptr;
             stop_selection();
             stop_mouse();
             if (const auto divider = divider_hit(event.x, event.y)) {
-                pointer.cancel();
+                stop_tab_drag();
                 last_tab_click.reset();
-                if (native_capture) {
-                    try { window->set_pointer_capture(true); }
-                    catch (const std::exception& error) {
-                        window->set_title(tabs.title() + " - " + error.what());
-                        return;
-                    }
-                }
+                capture_pointer();
                 const auto area = content_area();
                 const double cell = divider->vertical ? area.column(event.x) : area.row(event.y);
                 divider_drag = cleartty::DividerDrag{*divider, cell - divider->position};
@@ -675,6 +870,7 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
                 return;
             }
             pointer.press(hit, event.x, event.y);
+            if (pointer.pressed()) capture_pointer();
             if (hit.control == TabControl::None) {
                 if (const auto target = pane_at(event.x, event.y)) {
                     last_tab_click.reset();
@@ -687,7 +883,7 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
                         if (begin_mouse_report(*target, event)) return;
                         const auto cell = cleartty::mouse_cell(event.x, event.y, target->bounds,
                             view.cell_width(), view.cell_height(), target->pane.cols, target->pane.rows);
-                        if (native_capture) window->set_pointer_capture(true);
+                        capture_pointer();
                         selection_drag = SelectionDrag{target->terminal, target->pane, target->bounds};
                         check(canvas_terminal_begin_selection(target->terminal, cell.row, cell.col));
                     } catch (const std::exception& error) {
@@ -711,12 +907,15 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         }
         const auto released = pointer.release(hit, event.x, event.y);
         const auto prior_click = std::exchange(last_tab_click, std::nullopt);
+        release_pointer();
+        if (released.source) {
+            update_tab_drop(event.x, event.y, *released.source, true);
+            return;
+        }
         if (released.target.control == TabControl::None) return;
-        pointer.cancel();
-        if (!released.source && released.target.control == TabControl::Add) new_tab();
+        if (released.target.control == TabControl::Add) new_tab();
         else {
-            if (released.source) tabs.reorder(*released.source, released.target.index);
-            else if (released.target.control == TabControl::Close) tabs.close(released.target.index);
+            if (released.target.control == TabControl::Close) tabs.close(released.target.index);
             else {
                 tabs.select(released.target.index);
                 const TabClick current{tabs.id(tabs.selected()), gcanvas::Window::now(), event.x, event.y};
@@ -729,8 +928,9 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
             }
             update_title();
         }
-    });
-    auto scroll = window->subscribe_scroll_listener([&](const gcanvas::scroll_event& event) {
+    }
+
+    void on_scroll(const gcanvas::scroll_event& event) {
         if (settings_page) {
             settings_page->scroll(event.yoffset, window->get_height());
             return;
@@ -764,29 +964,17 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
         }
         for (int notch = 1; notch < count; ++notch)
             if (report_mouse(terminal, CLEARTTY_MOUSE_WHEEL, button, cell, pointer_mods) < 0) return;
-    });
-    const double started = gcanvas::Window::now();
-    bool painted = false;
-    while (window->is_running()) {
-        if (smoke && gcanvas::Window::now() - started >= 10)
-            throw std::runtime_error("Timed out waiting for the terminal smoke child");
-        window->poll_events();
-        finish_editor();
-#ifdef _WIN32
-        if (settings_hook.take_title_menu_request() && tabs.count()) open_settings();
-#endif
-        shortcut_text.reset();
-        editor_text.reset();
-        if (divider_drag && (window->is_minimized() || (native_capture && !window->has_pointer_capture()))) stop_drag();
-        if (selection_drag && (window->is_minimized() || (native_capture && !window->has_pointer_capture()))) stop_selection();
-        if (mouse_gesture.active() && (window->is_minimized() || (native_capture && !window->has_pointer_capture()))) stop_mouse();
-        if (!window->is_running()) break;
+    }
+
+    void render() {
         const int width = window->get_width(), height = window->get_height();
-        if (settings_page && !window->is_minimized() && width > 0 && height > 0) {
+        if (window->is_minimized() || width <= 0 || height <= 0) return;
+        view.make_context_current();
+        if (settings_page) {
             settings_page->draw(context, width, height);
             context.draw_frame();
             context.present_frame();
-        } else if (!window->is_minimized() && width > 0 && height > 0) {
+        } else {
             const size_t index = tabs.selected();
             const auto projection = tabs.project(index, cols(), rows());
             const auto area = content_area();
@@ -795,7 +983,7 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
                 context.set_fill_color({34, 40, 49});
                 context.fill_rect(0, area.top, area.width, area.height);
             }
-            if (region.height) tabs.draw_bar(context, width, region.top, region.height, pointer.hover(), pointer.moving(), &view);
+            if (region.height) tabs.draw_bar(context, width, region.top, region.height, pointer.hover(), tab_drop, &view);
             const auto pending = painted ? cleartty::SmokeCheck::None : check_mode;
             bool has_smoke_content = false;
             for (uint32_t i = 0; i < projection.count; ++i) {
@@ -843,6 +1031,9 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
             if (settings_menu) settings_menu->draw(context, settings_hover);
             painted |= view.present(projection.count, pending, has_smoke_content);
         }
+    }
+
+    void reap() {
         for (size_t index = 0; index < tabs.count();) {
             const size_t tab_count = tabs.count();
             for (uint32_t slot = 0; slot < CLEARTTY_SPLIT_MAX_PANES; ++slot) {
@@ -852,9 +1043,10 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
                 uint32_t code = 0;
                 check(canvas_terminal_exit(session, &exited, &code));
                 if (!exited) continue;
-                pointer.cancel();
+                stop_tab_drag();
                 stop_drag();
                 stop_mouse();
+                right_click_terminal = nullptr;
                 const bool editing_tab = editor.active() && index == tabs.selected();
                 last_tab_click.reset();
                 canvas_shortcuts_cancel(keyboard);
@@ -864,20 +1056,217 @@ int run(const canvas_settings& settings, canvas_shortcuts* keyboard,
                 if (tabs.count() == 0) {
                     if (smoke && !painted)
                         throw std::runtime_error("The terminal smoke child produced no requested rendered content");
-                    return static_cast<int>(code);
+                    exit_code = static_cast<int>(code);
+                    window->close();
+                    return;
                 }
                 update_title();
                 if (tabs.count() != tab_count) break;
             }
             if (tabs.count() == tab_count) ++index;
         }
-        window->wait_events(0.016f);
-        finish_editor();
-        shortcut_text.reset();
-        editor_text.reset();
     }
-    return 0;
+};
+
+class Desktop {
+public:
+#ifdef _WIN32
+    cleartty::WindowLaunchInbox inbox;
+#endif
+
+    int run(std::shared_ptr<LaunchSettings> launch, cleartty::SmokeCheck check_mode) {
+        themes = launch->themes;
+        window_limit = launch->settings.window_limit;
+        (void)canvas_system_theme(&system_dark);
+        windows.push_back(std::make_unique<TerminalWindow>(*this, std::move(launch), check_mode, system_dark));
+        int exit_code = 0;
+        while (!windows.empty()) {
+            windows.front()->window->wait_events(0.016f);
+            update_system_theme();
+            for (auto& item : windows) item->tick();
+            for (auto it = windows.begin(); it != windows.end();) {
+                if ((*it)->window->is_running()) ++it;
+                else {
+                    exit_code = (*it)->exit_code;
+                    it = windows.erase(it);
+                }
+            }
+            open_pending();
+        }
+        return exit_code;
+    }
+
+    void request_window(TerminalWindow& source) {
+        if (windows.size() + pending.size() >= window_limit) source.report_error("Window limit reached");
+        else pending.push_back(source.launch);
+    }
+
+    void refresh_theme(TerminalWindow& source, const canvas_theme& next_theme) {
+        for (auto& item : windows) {
+            if (item->settings.config_path && std::string_view(item->settings.config_path) == source.settings.config_path) {
+                item->theme = next_theme;
+                item->apply_theme(*canvas_theme_colors(&next_theme, system_dark));
+            }
+        }
+    }
+
+    void clear_drop() {
+        for (auto& item : windows) item->tab_drop.reset();
+    }
+
+    void tab_drag(TerminalWindow& source, double x, double y, size_t from, bool finish) {
+        clear_drop();
+        const auto target = drop_at(source, x, y);
+        if (!target) return;
+        auto& destination = *target->window;
+        const auto before = destination.tabs.insertion_at(target->x, destination.window->get_width());
+        if (!finish) {
+            destination.tab_drop = before;
+            return;
+        }
+        if (const char* error = source.tabs.transfer(from, destination.tabs, before)) {
+            source.report_error(error);
+            return;
+        }
+        destination.update_title();
+        if (&destination != &source) {
+            destination.last_tab_click.reset();
+            destination.right_click_terminal = nullptr;
+            canvas_shortcuts_cancel(destination.keyboard);
+            destination.restyle_tab(before, true);
+            glfwFocusWindow(destination.native_window);
+            source.update_title();
+        }
+    }
+
+private:
+    struct DropTarget { TerminalWindow* window; double x; };
+    std::vector<std::unique_ptr<TerminalWindow>> windows;
+    std::vector<std::shared_ptr<LaunchSettings>> pending;
+    std::string themes;
+    uint64_t window_limit = 1;
+    bool system_dark = true;
+    double next_system_theme_check = 0;
+
+    void update_system_theme() {
+        const double now = gcanvas::Window::now();
+        if (now < next_system_theme_check) return;
+        next_system_theme_check = now + 1;
+        bool dark = system_dark;
+        if (!canvas_system_theme(&dark) || dark == system_dark) return;
+        system_dark = dark;
+        for (auto& item : windows) {
+            if (item->theme.follows_system) item->apply_theme(*canvas_theme_colors(&item->theme, system_dark));
+            if (item->settings_page) item->settings_page->set_system_theme(system_dark);
+        }
+    }
+
+    void open(std::shared_ptr<LaunchSettings> launch) {
+        if (windows.size() >= window_limit) throw std::runtime_error("Window limit reached");
+        windows.push_back(std::make_unique<TerminalWindow>(*this, std::move(launch), cleartty::SmokeCheck::None, system_dark));
+    }
+
+    void launch_error(const std::exception& error) {
+        std::cerr << "ClearTTY: " << error.what() << '\n';
+        if (!windows.empty()) windows.back()->report_error(error.what());
+    }
+
+    void open_pending() {
+        for (auto& launch : std::exchange(pending, {})) {
+            try {
+                if (launch->settings.config_path)
+                    launch = load_launch(launch->settings.config_path, launch->directory, themes,
+                        launch->shaped, launch->directory_override);
+                open(std::move(launch));
+            } catch (const std::exception& error) {
+                launch_error(error);
+            }
+        }
+#ifdef _WIN32
+        for (const auto& request : inbox.take()) {
+            try { open(load_launch(request.config, request.directory, themes, request.shaped, request.directory_override)); }
+            catch (const std::exception& error) { launch_error(error); }
+        }
+#endif
+    }
+
+    std::optional<DropTarget> drop_at(TerminalWindow& source, double x, double y) {
+        const auto accepts = [](TerminalWindow& item, double local_x, double local_y) {
+            return item.window->is_running() && !item.window->is_minimized() &&
+                !item.settings_page && !item.settings_menu && !item.editor.active() &&
+                local_x >= 0 && local_x < item.window->get_width() && item.bar_region().contains(local_y);
+        };
+        int source_width = 0, source_height = 0;
+        glfwGetWindowSize(source.native_window, &source_width, &source_height);
+        const int logical_width = source.window->get_width(), logical_height = source.window->get_height();
+        if (logical_width <= 0 || logical_height <= 0 || source_width <= 0 || source_height <= 0)
+            return std::nullopt;
+        const double client_x = x * source_width / logical_width;
+        const double client_y = y * source_height / logical_height;
+#ifdef _WIN32
+        POINT screen{static_cast<LONG>(client_x), static_cast<LONG>(client_y)};
+        if (!ClientToScreen(glfwGetWin32Window(source.native_window), &screen)) return std::nullopt;
+        const HWND top = WindowFromPoint(screen);
+        for (auto& item : windows) {
+            const HWND hwnd = glfwGetWin32Window(item->native_window);
+            if (hwnd != top) continue;
+            POINT local = screen;
+            if (!ScreenToClient(hwnd, &local)) break;
+            int width = 0, height = 0;
+            glfwGetWindowSize(item->native_window, &width, &height);
+            if (width <= 0 || height <= 0) break;
+            const double local_x = static_cast<double>(local.x) * item->window->get_width() / width;
+            const double local_y = static_cast<double>(local.y) * item->window->get_height() / height;
+            if (accepts(*item, local_x, local_y)) return DropTarget{item.get(), local_x};
+            break;
+        }
+#else
+        if (accepts(source, x, y)) return DropTarget{&source, x};
+        if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) return std::nullopt;
+        int left = 0, top = 0;
+        glfwGetWindowPos(source.native_window, &left, &top);
+        if (client_x >= 0 && client_x < source_width && client_y >= 0 && client_y < source_height)
+            return std::nullopt;
+        const double screen_x = left + client_x, screen_y = top + client_y;
+        for (auto it = windows.rbegin(); it != windows.rend(); ++it) {
+            auto& item = **it;
+            int width = 0, height = 0;
+            glfwGetWindowSize(item.native_window, &width, &height);
+            if (width <= 0 || height <= 0) continue;
+            glfwGetWindowPos(item.native_window, &left, &top);
+            const double local_x = (screen_x - left) * item.window->get_width() / width;
+            const double local_y = (screen_y - top) * item.window->get_height() / height;
+            if (accepts(item, local_x, local_y)) return DropTarget{&item, local_x};
+        }
+#endif
+        return std::nullopt;
+    }
+};
+
+void TerminalWindow::stop_tab_drag() {
+    if (!pointer.pressed()) return;
+    pointer.cancel();
+    desktop.clear_drop();
+    release_pointer();
 }
+
+void TerminalWindow::update_tab_drop(double x, double y, size_t source, bool finish) {
+    desktop.tab_drag(*this, x, y, source, finish);
+}
+
+void TerminalWindow::new_window() {
+    if (!smoke) desktop.request_window(*this);
+}
+
+void TerminalWindow::refresh_theme(const canvas_theme& next_theme) {
+    desktop.refresh_theme(*this, next_theme);
+}
+
+void TerminalWindow::apply_theme(const cleartty_terminal_colors& palette) {
+    colors = palette;
+    for (size_t index = 0; index < tabs.count(); ++index) restyle_tab(index);
+}
+
 }
 
 static int desktop_main(int argc, char** argv) {
@@ -917,48 +1306,46 @@ static int desktop_main(int argc, char** argv) {
         return 2;
     }
     try {
+        std::string themes;
+        Desktop desktop;
 #ifdef _WIN32
         std::string installed_config;
+        const auto executable = cleartty::windows_executable_path();
+        if (!executable.empty())
+            themes = (executable.parent_path().parent_path() / "share/cleartty/themes").u8string();
         if (use_default_config) {
-            const auto executable = cleartty::windows_executable_path();
             if (executable.empty()) throw std::runtime_error("Could not locate cleartty.exe for the default configuration");
             installed_config = (executable.parent_path() / "cleartty.ini").u8string();
             config_path = installed_config.c_str();
         }
 #endif
-        std::string launch_directory;
+        std::string directory;
         if (working_directory) {
             const auto path = std::filesystem::u8path(working_directory);
             if (path.empty() || !std::filesystem::is_directory(path))
                 throw std::runtime_error("--working-directory requires an existing directory");
-            launch_directory = std::filesystem::absolute(path).u8string();
+            directory = std::filesystem::absolute(path).u8string();
+        }
+        std::shared_ptr<LaunchSettings> launch;
+        if (config_path) {
+            const auto path = std::filesystem::absolute(std::filesystem::u8path(config_path)).u8string();
+#ifdef _WIN32
+            if (directory.empty()) directory = std::filesystem::current_path().u8string();
+            if (smoke == cleartty::SmokeCheck::None && !executable.empty() &&
+                desktop.inbox.forward_or_listen(executable, {path, directory, shaped, working_directory != nullptr})) return 0;
+#endif
+            launch = load_launch(path, directory, themes, shaped, working_directory != nullptr);
+        } else {
+            launch = std::make_shared<LaunchSettings>();
+            launch->directory = std::move(directory);
+            launch->shaped = shaped;
+            const char* launch_path = working_directory ? launch->directory.c_str() : nullptr;
+            launch->settings = {argv[font], 16, 1, {argv + font + 1, nullptr, launch_path, nullptr},
+                CANVAS_DEFAULT_TAB_LIMIT, 0, CLEARTTY_SPLIT_MAX_PANES, nullptr, nullptr, nullptr, 0,
+                CANVAS_DEFAULT_WINDOW_LIMIT, nullptr};
         }
         check(canvas_terminal_setup_environment());
-        canvas_settings settings{};
-        canvas_startup* loaded = nullptr;
-        if (config_path) {
-            if (const char* error = canvas_startup_load(config_path, &settings, &loaded)) {
-                std::cerr << "ClearTTY: " << config_path << ": " << error << '\n';
-                return 1;
-            }
-        } else {
-            settings = {argv[font], 16, 1, {argv + font + 1, nullptr, nullptr, nullptr},
-                CANVAS_DEFAULT_TAB_LIMIT, 0, CLEARTTY_SPLIT_MAX_PANES, nullptr, nullptr, nullptr, 0};
-        }
-        if (working_directory) settings.launch.directory = launch_directory.c_str();
-        const std::unique_ptr<canvas_startup, decltype(&canvas_startup_close)>
-            startup(loaded, canvas_startup_close);
-        canvas_shortcuts* keyboard = nullptr;
-        if (const auto status = canvas_shortcuts_open(settings.keybinds_path, &keyboard); status != CLEARTTY_OK) {
-            std::cerr << "ClearTTY: keybindings"
-                      << (settings.keybinds_path ? " " : "")
-                      << (settings.keybinds_path ? settings.keybinds_path : "")
-                      << ": " << cleartty_status_string(status) << '\n';
-            return 1;
-        }
-        const std::unique_ptr<canvas_shortcuts, decltype(&canvas_shortcuts_close)>
-            shortcuts(keyboard, canvas_shortcuts_close);
-        return run(settings, keyboard, smoke, shaped);
+        return desktop.run(std::move(launch), smoke);
     } catch (const std::exception& error) {
         std::cerr << "ClearTTY: " << error.what() << '\n';
         return 1;

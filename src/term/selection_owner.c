@@ -39,14 +39,19 @@ cleartty_status selection_owner_remember(selection_owner *owner, const cleartty_
     return CLEARTTY_OK;
 }
 
-/* Called once per changed parser batch by the terminal owner. A completed range
- * follows unchanged contiguous logical rows, including offscreen history.
- * Drags retain the original cancel-on-output rule. */
+/* Follow unchanged logical rows across output and history scrolling. */
 void selection_owner_revalidate(selection_owner *owner, cleartty_screen *screen) {
     uint32_t row, index;
     uint32_t total = screen->rows + (screen->alternate_active ? 0u : screen->history_count);
-    if (!owner->selection_dragging && owner->selection.active &&
-        owner->selection_row_count != 0u &&
+    if (owner->selection_dragging && !owner->selection.active &&
+        owner->selection_alternate == screen->alternate_active) {
+        for (row = 0u; row < total; ++row) {
+            if (cleartty_screen_logical_row_token(screen, row) != owner->selection_anchor_token) continue;
+            owner->selection_anchor_row = row;
+            return;
+        }
+    }
+    if (owner->selection.active && owner->selection_row_count != 0u &&
         owner->selection_alternate == screen->alternate_active) {
         for (row = 0u; row < total; ++row)
             if (cleartty_screen_logical_row_token(screen, row) == owner->selection_row_tokens[0]) break;
@@ -55,7 +60,7 @@ void selection_owner_revalidate(selection_owner *owner, cleartty_screen *screen)
                 if (cleartty_screen_logical_row_token(screen, row + index) != owner->selection_row_tokens[index]) break;
             if (index == owner->selection_row_count) {
                 if (row != owner->selection.first_row) {
-                    if (owner->selection_browsing)
+                    if (owner->selection_browsing || owner->selection_dragging)
                         owner->selection_anchor_row = row+(owner->selection_anchor_row-owner->selection.first_row);
                     owner->selection.first_row = row;
                     owner->selection.last_row = row + owner->selection_row_count - 1u;
@@ -77,11 +82,15 @@ cleartty_status selection_owner_begin(selection_owner *owner, cleartty_screen *s
     cleartty_status status = cleartty_selection_set_logical_unit(&candidate, screen, anchor, col, anchor, col, unit);
     if (status != CLEARTTY_OK) return status;
     const bool immediate = unit == CLEARTTY_SELECT_WORD || unit == CLEARTTY_SELECT_LINE;
+    const uint64_t anchor_token = cleartty_screen_logical_row_token(screen, anchor);
+    if (!anchor_token) return CLEARTTY_CAPACITY_EXCEEDED;
     if (!immediate) candidate = (cleartty_selection){0};
     const bool repaint = owner->selection.active || candidate.active;
     owner->selection = candidate;
     owner->selection_anchor_row = anchor;
     owner->selection_anchor_col = col;
+    owner->selection_anchor_token = anchor_token;
+    owner->selection_alternate = screen->alternate_active;
     owner->selection_dragging = true;
     owner->selection_browsing = false;
     owner->selection_moved = immediate;
@@ -89,7 +98,7 @@ cleartty_status selection_owner_begin(selection_owner *owner, cleartty_screen *s
     owner->selection_row_count = 0u;
     if (repaint) cleartty_screen_mark_all_dirty(screen);
     *out_repaint = repaint;
-    return CLEARTTY_OK;
+    return selection_owner_remember(owner, screen);
 }
 
 cleartty_status selection_owner_extend(selection_owner *owner, cleartty_screen *screen,
@@ -112,16 +121,14 @@ cleartty_status selection_owner_extend(selection_owner *owner, cleartty_screen *
         col != owner->selection_anchor_col;
     if (moved) {
         const cleartty_selection *old = &owner->selection;
-        repaint = repaint || !old->active || old->first_row != candidate.first_row ||
-            old->first_col != candidate.first_col || old->last_row != candidate.last_row ||
-            old->last_col != candidate.last_col;
+        const bool rows_changed = !old->active || old->first_row != candidate.first_row ||
+            old->last_row != candidate.last_row;
+        repaint = repaint || rows_changed || old->first_col != candidate.first_col || old->last_col != candidate.last_col;
         owner->selection = candidate;
+        if (rows_changed) status = selection_owner_remember(owner, screen);
     }
     owner->selection_moved = moved;
-    if (finish) {
-        owner->selection_dragging = false;
-        status = selection_owner_remember(owner, screen);
-    }
+    if (finish) owner->selection_dragging = false;
     if (repaint) cleartty_screen_mark_all_dirty(screen);
     if (status != CLEARTTY_OK) return status;
     *out_repaint = repaint;

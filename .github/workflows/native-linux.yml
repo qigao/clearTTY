@@ -56,7 +56,7 @@ jobs:
       CC: clang
       CXX: clang++
       VCPKG_MAX_CONCURRENCY: "2"
-      GCANVAS_ROOT: build/gcanvas-0.0.12
+      GCANVAS_ROOT: build/gview-0.0.15
       CLEARTTY_NATIVE_LOG_DIR: ${{ github.workspace }}/build/native-core-logs
 
     steps:

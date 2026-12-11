@@ -76,13 +76,14 @@ def run_config(desktop, root):
     if result.returncode != 1 or "--working-directory" not in result.stderr:
         raise RuntimeError(f"Missing working directory: expected path diagnostic, got {result.returncode}\n{result.stderr}")
     keys.write_text("[keybindings]\nnew_tab=F6\nclose_tab=F6\n", encoding="utf-8")
-    result = subprocess.run(launch, capture_output=True, text=True, timeout=15)
-    if result.returncode != 1 or "keybindings" not in result.stderr or "shortcuts.ini" not in result.stderr:
-        raise RuntimeError(f"Invalid shortcuts: expected path diagnostic, got {result.returncode}\n{result.stderr}")
-    keys.unlink()
-    result = subprocess.run(launch, capture_output=True, text=True, timeout=15)
-    if result.returncode != 1 or "keybindings" not in result.stderr or "shortcuts.ini" not in result.stderr:
-        raise RuntimeError(f"Missing shortcuts: expected path diagnostic, got {result.returncode}\n{result.stderr}")
+    env["CLEARTTY_SMOKE_DIRECTORY"] = str(work)
+    for kind in ("Invalid", "Missing"):
+        result = subprocess.run(launch, env=env, capture_output=True, text=True, timeout=15)
+        if result.returncode != 23 or "built-in shortcuts" not in result.stderr or "shortcuts.ini" not in result.stderr:
+            raise RuntimeError(f"{kind} shortcuts: expected fallback and diagnostic, "
+                               f"got {result.returncode}\n{result.stderr}")
+        if keys.exists():
+            keys.unlink()
 
 
 def run_style_config(desktop, fixture, root):

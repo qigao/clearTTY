@@ -2,6 +2,7 @@
 #define CLEARTTY_GCANVAS_STARTUP_H
 
 #include "terminal.h"
+#include <cleartty/terminal_colors.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -11,7 +12,16 @@ typedef struct canvas_startup canvas_startup;
 struct cleartty_config;
 struct cleartty_config_source;
 
-enum { CANVAS_DEFAULT_TAB_LIMIT = 128 };
+enum { CANVAS_DEFAULT_TAB_LIMIT = 128, CANVAS_DEFAULT_WINDOW_LIMIT = 10 };
+
+typedef struct canvas_theme {
+    cleartty_terminal_colors dark, light;
+    bool follows_system;
+} canvas_theme;
+
+static inline const cleartty_terminal_colors *canvas_theme_colors(const canvas_theme *theme, bool system_dark) {
+    return theme->follows_system && !system_dark ? &theme->light : &theme->dark;
+}
 
 typedef struct canvas_settings {
     const char *font_file;
@@ -25,6 +35,8 @@ typedef struct canvas_settings {
     struct cleartty_font *configured_font; /* Borrowed from the INI startup owner. */
     const char *config_path; /* Canonical root INI, borrowed from the startup owner. */
     int mtsdf;
+    uint64_t window_limit;
+    const canvas_theme *theme; /* Borrowed from the INI startup owner. */
 } canvas_settings;
 
 /* Settings borrow a compact startup owner until close. The INI source and all
@@ -32,6 +44,9 @@ typedef struct canvas_settings {
 const char *canvas_startup_load(const char *path, canvas_settings *settings,
     canvas_startup **out);
 void canvas_startup_close(canvas_startup *startup);
+void canvas_startup_theme(const struct cleartty_config *config, const struct cleartty_config_source *source,
+    canvas_theme *out);
+bool canvas_system_theme(bool *out_dark);
 /* Validate that a staged font selection can construct the desktop font chain. */
 const char *canvas_startup_check_font(const struct cleartty_config *config, const struct cleartty_config_source *source);
 

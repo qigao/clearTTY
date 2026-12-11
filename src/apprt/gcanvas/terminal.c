@@ -22,6 +22,7 @@ struct canvas_terminal {
     cleartty_termio *io;
     cleartty_render_scene scene;
     cleartty_render_state state;
+    uint32_t cell_width, cell_height;
 };
 
 static const char *failure(cleartty_status status) {
@@ -73,6 +74,8 @@ const char *canvas_terminal_open(canvas_terminal **out, const canvas_launch *lau
         canvas_terminal_close(terminal);
         return failure(status);
     }
+    terminal->cell_width = cell_width;
+    terminal->cell_height = cell_height;
     *out = terminal;
     return NULL;
 }
@@ -102,6 +105,30 @@ const char *canvas_terminal_resize(canvas_terminal *terminal, uint16_t cols, uin
 
 const char *canvas_terminal_input(canvas_terminal *terminal, const char *bytes, size_t size) {
     return failure(cleartty_termio_enqueue_input(terminal->io, (const uint8_t *)bytes, size));
+}
+
+const char *canvas_terminal_set_cell_metrics(canvas_terminal *terminal, uint32_t width, uint32_t height) {
+    if (terminal->cell_width == width && terminal->cell_height == height) return NULL;
+    const cleartty_status status = cleartty_termio_set_cell_metrics(terminal->io, width, height);
+    if (status == CLEARTTY_OK) {
+        terminal->cell_width = width;
+        terminal->cell_height = height;
+    }
+    return failure(status);
+}
+
+const char *canvas_terminal_rebase_colors(canvas_terminal *terminal, const cleartty_terminal_colors *colors) {
+    return failure(cleartty_termio_rebase_colors(terminal->io, colors));
+}
+
+const char *canvas_terminal_key(canvas_terminal *terminal, uint32_t key, uint32_t mods) {
+    cleartty_vt_input_modes modes;
+    cleartty_key_sequence packet;
+    if (!cleartty_input_special(key, mods, false, &packet)) return NULL;
+    const cleartty_status status = cleartty_termio_input_modes(terminal->io, &modes);
+    if (status != CLEARTTY_OK) return failure(status);
+    if (modes.application_cursor) (void)cleartty_input_special(key, mods, true, &packet);
+    return canvas_terminal_input(terminal, packet.bytes, packet.length);
 }
 
 static bool valid_text(vstr source, bool paste) {

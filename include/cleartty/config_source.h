@@ -85,7 +85,8 @@ cleartty_status cleartty_config_diagnostic_copy(stl_allocator allocator,
  * uses those snapshots without IO, allocation of new file texts or budget charge.
  * Alternatively theme_light AND theme_dark select two exact themes, mutually
  * exclusive with theme. Both validate/read in light-then-dark order within the
- * same limits. Returned config colors/palette describe main overrides over
+ * same limits. An empty quoted path clears an earlier theme assignment.
+ * Returned config colors/palette describe main overrides over
  * defaults; consumers MUST resolve a variant via source_theme before rendering.
  * Both complete variants apply the same main overrides. Clone/replay reconstruct
  * both without an OS query; no selected OS preference is persisted.
