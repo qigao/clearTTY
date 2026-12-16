@@ -2,6 +2,8 @@
 #define CLEARTTY_SCREEN_INTERNAL_H
 
 #include <cleartty/screen.h>
+void screen_archive_row(const cleartty_screen *screen, const cleartty_cell *cells,
+                        uint32_t count, bool continued);
 
 /* Exclusive Screen owner only; zero permanently follows issuer exhaustion. */
 uint64_t screen_issue_row_token(cleartty_screen *screen);

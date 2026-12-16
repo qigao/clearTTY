@@ -121,6 +121,14 @@ typedef struct cleartty_browse_cursor {
     bool active;
 } cleartty_browse_cursor;
 
+/* Optional observer for primary text leaving the bounded screen. Chunks
+ * contain UTF-8 and LF, with soft wraps joined. Called under the parser
+ * lock: copy immediately, never call back into the screen or perform I/O. */
+typedef struct cleartty_history_sink {
+    void (*append)(void *context, const char *text, size_t bytes);
+    void *context;
+} cleartty_history_sink;
+
 typedef struct cleartty_screen {
     cleartty_shell_directory shell_directory; /* Sole OSC7 truth; independent of screen banks. */
     cleartty_progress progress; /* Sole OSC9;4 truth; copied by locked Session queries. */
@@ -146,6 +154,7 @@ typedef struct cleartty_screen {
      * offset counts rows back from the live bottom. No per-output allocation. */
     cleartty_cell *history_cells;
     uint32_t history_capacity, history_count, history_start, view_offset;
+    cleartty_history_sink history_sink;
     cleartty_browse_cursor _browse; /* Independent control cursor; use browse APIs. */
     /* Two owned fixed grids. cells is active; other_cells is inactive. Cursor,
      * margins and rendition are shared; DEC saved cursors belong to each grid. */
@@ -409,6 +418,8 @@ uint64_t cleartty_screen_logical_row_token(const cleartty_screen *screen, uint32
 /* Positive rows browse older, negative newer; clamps at oldest/live, including
  * INT64_MIN/MAX. Returns whether the viewport changed; content stays intact. */
 bool cleartty_screen_scroll_view(cleartty_screen *screen, int64_t rows);
+/* At teardown, emit retained primary history and the live tail once. */
+void cleartty_screen_archive_tail(const cleartty_screen *screen);
 void cleartty_screen_clear_history(cleartty_screen *screen);
 /* VT SU/SD within the current margins. Count clamps to region height; cursor
  * stays put. Only full-height main-screen scroll-up retains displaced rows. */

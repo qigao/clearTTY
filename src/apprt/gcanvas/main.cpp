@@ -1,5 +1,6 @@
 #include "startup.h"
 #include "tabs.hpp"
+#include <cleartty/render_state.h>
 #include "clipboard.hpp"
 #include "pointer.hpp"
 #include "settings_menu_win32.hpp"
@@ -200,7 +201,7 @@ public:
           view(context, settings.font_file, settings.font_pixels, this->launch->shaped,
               settings.ligatures != 0, settings.configured_font, settings.mtsdf != 0 && !this->launch->shaped,
               native_window),
-          tabs(settings), shortcuts(open_shortcuts(settings.keybinds_path, key_warning)), keyboard(shortcuts.get()) {
+          tabs(settings, !smoke), shortcuts(open_shortcuts(settings.keybinds_path, key_warning)), keyboard(shortcuts.get()) {
         if (settings.theme) {
             theme = *settings.theme;
             colors = *canvas_theme_colors(&theme, system_dark);
@@ -255,6 +256,10 @@ private:
 #endif
     cleartty::TerminalView view;
     cleartty::Tabs tabs;
+#ifdef _WIN32
+    std::string history_label;
+    double drag_paint_due = 0, resize_until = 0;
+#endif
     std::string key_warning;
     Shortcuts shortcuts;
     canvas_shortcuts* keyboard;
@@ -400,6 +405,7 @@ private:
      * -1 = failure already published on the title. */
     int report_mouse(canvas_terminal* terminal, cleartty_mouse_kind kind,
             uint32_t button, cleartty::MouseCell cell, uint32_t mods) {
+        if (tabs.browsing(terminal)) return 0;
         bool sent = false;
         if (const char* error = canvas_terminal_mouse(terminal, static_cast<uint32_t>(kind),
                 button, cell.row, cell.col, mods, &sent)) {
@@ -550,7 +556,7 @@ private:
             return;
         case CLEARTTY_ACTION_SCROLL_LINE_UP: case CLEARTTY_ACTION_SCROLL_LINE_DOWN:
             /* Retained history, clamped by the terminal owner. */
-            if (const char* error = canvas_terminal_scroll_view(tabs.at(index),
+            if (const char* error = tabs.scroll(tabs.at(index),
                     cleartty::scroll_rows(static_cast<cleartty_action>(action)))) report_error(error);
             return;
         case CLEARTTY_ACTION_RENAME_TAB: open_editor(); return;
@@ -668,6 +674,33 @@ private:
             }
             return;
         }
+#ifdef _WIN32
+        if (auto* history = tabs.history(tabs.at(tabs.selected()))) {
+            using namespace gcanvas;
+            auto* terminal = tabs.at(tabs.selected());
+            const int mods = event.mods & (KEY_MOD_CONTROL | KEY_MOD_SHIFT | KEY_MOD_ALT | KEY_MOD_SUPER);
+            const bool previous = event.key == KEY_H && mods == (KEY_MOD_CONTROL | KEY_MOD_SHIFT);
+            const bool page = event.key == KEY_PAGE_UP || event.key == KEY_PAGE_DOWN;
+            if (history->active() || previous || (mods == KEY_MOD_SHIFT && page)) {
+                shortcut_text.key(event, true);
+                if (physical < handled_press.size()) handled_press.set(physical);
+                if (previous) {
+                    if (event.action == ACTION_PRESS) history->previous();
+                } else if (page) {
+                    int64_t height = canvas_terminal_published(terminal)->rows;
+                    if (const char* error = tabs.scroll(terminal, event.key == KEY_PAGE_UP ? height : -height))
+                        report_error(error);
+                } else if (event.key == KEY_UP || event.key == KEY_DOWN) {
+                    history->scroll(event.key == KEY_UP ? 1 : -1);
+                } else if (event.key == KEY_ESCAPE) {
+                    history->leave();
+                    if (const char* error = canvas_terminal_scroll_view(terminal, -INT64_MAX))
+                        report_error(error);
+                }
+                return;
+            }
+        }
+#endif
         if (!smoke && settings.config_path && event.key == gcanvas::KEY_MENU &&
             event.action == gcanvas::ACTION_PRESS) {
             show_settings_menu(0);
@@ -717,7 +750,7 @@ private:
         if (editor.active()) {
             if (!suppressed) editor.text_event(event);
         } else if (event.kind == gcanvas::text_input_kind::Commit && !suppressed && !was_editor_key) {
-            input(event.text, true);
+            if (tabs.count() && !tabs.browsing(tabs.at(tabs.selected()))) input(event.text, true);
         }
     }
 
@@ -800,6 +833,7 @@ private:
 #ifdef _WIN32
         // Windows runs its own message loop while the user resizes a window.
         // Paint after gCanvas updates the framebuffer and logical size.
+        resize_until = gcanvas::Window::now() + 0.100;
         if (tabs.count() && window->is_running()) render();
 #endif
     }
@@ -845,6 +879,7 @@ private:
             if (event.action == gcanvas::ACTION_PRESS && !settings_menu &&
                 !selection_drag && !divider_drag && !pointer.pressed()) {
                 if (const auto target = pane_at(event.x, event.y)) {
+                    if (tabs.browsing(target->terminal)) return;
                     if (begin_mouse_report(*target, event)) tabs.focus_pane(target->pane.pane);
                     else if (event.button == gcanvas::MOUSE_BUTTON_RIGHT) right_click_terminal = target->terminal;
                 }
@@ -885,9 +920,11 @@ private:
                 if (const auto target = pane_at(event.x, event.y)) {
                     last_tab_click.reset();
                     tabs.focus_pane(target->pane.pane);
+                    if (tabs.browsing(target->terminal)) return;
                     try {
-                        check(canvas_terminal_resize(target->terminal,
-                            static_cast<uint16_t>(target->pane.cols), static_cast<uint16_t>(target->pane.rows)));
+                        // Selection coordinates must refer to the grid actually shown.
+                        if (!tabs.grid_ready(tabs.selected(), target->pane.pane,
+                                static_cast<uint16_t>(target->pane.cols), static_cast<uint16_t>(target->pane.rows))) return;
                         /* A reported press disables the local selection for the
                          * whole gesture; Shift always keeps it local. */
                         if (begin_mouse_report(*target, event)) return;
@@ -968,7 +1005,7 @@ private:
         if (first == 0) {
             /* No negotiated tracking: the wheel scrolls the retained history. */
             if (!vertical) return;
-            if (const char* error = canvas_terminal_scroll_view(terminal,
+            if (const char* error = tabs.scroll(terminal,
                     static_cast<int64_t>(notches) * cleartty::wheel_rows_per_notch)) report_error(error);
             return;
         }
@@ -977,6 +1014,13 @@ private:
     }
 
     void render() {
+#ifdef _WIN32
+        // Both the modal Win32 resize callback and the normal tick can paint
+        // the same geometry. Limit only the drag preview to 30 frames/s.
+        const double now = gcanvas::Window::now();
+        if (now < resize_until && now < drag_paint_due) return;
+        drag_paint_due = now + 1.0 / 30.0;
+#endif
         const int width = window->get_width(), height = window->get_height();
         if (window->is_minimized() || width <= 0 || height <= 0) return;
         view.prepare_frame();
@@ -1000,9 +1044,8 @@ private:
                 const auto& pane = projection.panes[i];
                 auto* session = tabs.pane(index, pane.pane);
                 const cleartty_render_state* snapshot = nullptr;
-                const char* error = canvas_terminal_resize(session,
-                    static_cast<uint16_t>(pane.cols), static_cast<uint16_t>(pane.rows));
-                if (!error) error = canvas_terminal_snapshot(session, &snapshot);
+                const char* error = tabs.frame(index, pane.pane, static_cast<uint16_t>(pane.cols),
+                    static_cast<uint16_t>(pane.rows), gcanvas::Window::now(), &snapshot);
                 if (error) {
                     // A child can exit between a geometry change and its next
                     // snapshot. The exit pass below retires just that pane.
@@ -1014,6 +1057,21 @@ private:
                 }
                 const auto bounds = area.viewport(pane, projection);
                 const bool focused = i == projection.focused;
+#ifdef _WIN32
+                auto* history = tabs.history(session);
+                if (history) {
+                    if (auto* page = history->frame(static_cast<uint16_t>(pane.cols),
+                            static_cast<uint16_t>(pane.rows), gcanvas::Window::now())) snapshot = page;
+                }
+                if (focused) {
+                    auto label = history ? history->label() : std::string{};
+                    if (label != history_label) {
+                        history_label = std::move(label);
+                        if (history_label.empty()) update_title();
+                        else window->set_title(history_label);
+                    }
+                }
+#endif
                 has_smoke_content |= view.draw(*snapshot, !smoke && focused, pending, bounds, i);
                 if (focused && projection.count > 1) {
                     context.set_fill_color({119, 182, 255});
@@ -1437,7 +1495,7 @@ static int desktop_main(int argc, char** argv) {
             launch->directory = std::move(directory);
             launch->shaped = shaped;
             const char* launch_path = working_directory ? launch->directory.c_str() : nullptr;
-            launch->settings = {argv[font], 16, 1, {argv + font + 1, nullptr, launch_path, nullptr},
+            launch->settings = {argv[font], 16, 1, {argv + font + 1, nullptr, launch_path, nullptr, nullptr},
                 CANVAS_DEFAULT_TAB_LIMIT, 0, CLEARTTY_SPLIT_MAX_PANES, nullptr, nullptr, nullptr, 0,
                 CANVAS_DEFAULT_WINDOW_LIMIT, nullptr};
         }

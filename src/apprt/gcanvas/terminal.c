@@ -21,7 +21,7 @@ extern char **environ;
 struct canvas_terminal {
     cleartty_termio *io;
     cleartty_render_scene scene;
-    cleartty_render_state state;
+    cleartty_render_state state, pending;
     uint32_t cell_width, cell_height;
 };
 
@@ -55,6 +55,7 @@ const char *canvas_terminal_open(canvas_terminal **out, const canvas_launch *lau
         .cursor_style = CLEARTTY_CURSOR_STEADY_BLOCK,
         .colors = launch->colors ? *launch->colors : cleartty_terminal_colors_defaults()
     };
+    if (launch->history_sink) options.history_sink = *launch->history_sink;
     options.directory = vstr_from_cstr(launch->directory);
 #ifdef _WIN32
     options.command_line = vstr_from_cstr(launch->command_line != NULL ? launch->command_line : launch->argv[0]);
@@ -85,22 +86,42 @@ void canvas_terminal_close(canvas_terminal *terminal) {
     cleartty_render_scene_destroy(&terminal->scene);
     if (terminal->io) cleartty_termio_destroy(terminal->io);
     cleartty_render_state_destroy(&terminal->state);
+    cleartty_render_state_destroy(&terminal->pending);
     const stl_allocator allocator = cleartty_heap_allocator();
     allocator.deallocate(allocator.context, terminal, sizeof(*terminal));
 }
 
+const cleartty_render_state *canvas_terminal_published(const canvas_terminal *terminal) {
+    return &terminal->state;
+}
+
+static const char *prepare_grid(canvas_terminal *terminal, uint16_t cols, uint16_t rows, bool snapshot) {
+    cleartty_render_state *next = &terminal->pending;
+    cleartty_status status = cleartty_render_state_init(cleartty_heap_allocator(), next, rows, cols);
+    if (status == CLEARTTY_OK) status = cleartty_render_scene_resize(&terminal->scene, cols, rows);
+    if (status == CLEARTTY_OK && snapshot) {
+        size_t copied = 0;
+        status = cleartty_render_scene_sync(&terminal->scene, next, 0, 0, &copied);
+    }
+    if (status != CLEARTTY_OK) cleartty_render_state_destroy(next);
+    return failure(status);
+}
+
+const char *canvas_terminal_prepare_resize(canvas_terminal *terminal, uint16_t cols, uint16_t rows) {
+    return prepare_grid(terminal, cols, rows, true);
+}
+
+void canvas_terminal_publish_resize(canvas_terminal *terminal) {
+    cleartty_render_state_destroy(&terminal->state);
+    terminal->state = terminal->pending;
+    terminal->pending = (cleartty_render_state){0};
+}
+
 const char *canvas_terminal_resize(canvas_terminal *terminal, uint16_t cols, uint16_t rows) {
     if (terminal->state.cols == cols && terminal->state.rows == rows) return NULL;
-    cleartty_render_state next = {0};
-    cleartty_status status = cleartty_render_state_init(cleartty_heap_allocator(), &next, rows, cols);
-    if (status == CLEARTTY_OK) status = cleartty_render_scene_resize(&terminal->scene, cols, rows);
-    if (status == CLEARTTY_OK) {
-        cleartty_render_state_destroy(&terminal->state);
-        terminal->state = next;
-    } else {
-        cleartty_render_state_destroy(&next);
-    }
-    return failure(status);
+    const char *error = prepare_grid(terminal, cols, rows, false);
+    if (!error) canvas_terminal_publish_resize(terminal);
+    return error;
 }
 
 const char *canvas_terminal_input(canvas_terminal *terminal, const char *bytes, size_t size) {
@@ -203,6 +224,12 @@ const char *canvas_terminal_mouse(canvas_terminal *terminal, uint32_t kind, uint
     if (status != CLEARTTY_OK) return failure(status);
     *out_sent = true;
     return NULL;
+}
+
+bool canvas_terminal_at_history_start(canvas_terminal *terminal) {
+    cleartty_history_info info;
+    return cleartty_termio_history_info(terminal->io, &info) == CLEARTTY_OK &&
+        info.capacity && info.view_offset == info.retained_rows;
 }
 
 const char *canvas_terminal_scroll_view(canvas_terminal *terminal, int64_t rows) {

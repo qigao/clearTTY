@@ -65,7 +65,70 @@ struct cleartty_termio {
     vec_alloc_t *title;
     size_t title_length;
     uint64_t title_generation;
+    struct {
+        uint64_t fingerprint, until;
+        uint32_t remaining;
+        uint16_t wrap[CLEARTTY_MAX_SCREEN_ROWS];
+        uint16_t prefix;
+    } repaint;
 };
+
+/* ConPTY sometimes repaints a reflowed grid using absolute cursor positions.
+ * That drops the soft breaks, even though the text is unchanged. Restore them
+ * only on an exact grid fingerprint match, never replaying any PTY data. */
+static uint64_t repaint_fingerprint(const cleartty_screen *screen) {
+    uint64_t hash = UINT64_C(14695981039346656037);
+    if (screen->history_count) {
+        uint32_t slot = (screen->history_start + screen->history_count - 1u) % screen->history_capacity;
+        const cleartty_cell *prefix = screen->history_cells + (size_t)slot * screen->cols;
+        for (uint32_t i = 0; i < screen->cols; ++i)
+            hash = (hash ^ prefix[i].codepoint) * UINT64_C(1099511628211);
+    }
+    for (size_t i = 0; i < (size_t)screen->rows * screen->cols; ++i)
+        hash = (hash ^ screen->cells[i].codepoint) * UINT64_C(1099511628211);
+    return hash;
+}
+
+static void remember_wraps(cleartty_termio *termio) {
+    cleartty_screen *screen = &termio->terminal.screen;
+    termio->repaint.until = 0;
+    if (!screen->history_sink.append || screen->alternate_active) return;
+    termio->repaint.prefix = 0;
+    if (screen->history_count) {
+        uint32_t slot = (screen->history_start + screen->history_count - 1u) % screen->history_capacity;
+        termio->repaint.prefix = (uint16_t)screen->history_row_states[slot].wrap_at;
+    }
+    bool wrapped = termio->repaint.prefix != 0;
+    for (uint32_t i = 0; i < screen->rows; ++i) {
+        termio->repaint.wrap[i] = (uint16_t)screen->row_states[i].wrap_at;
+        wrapped |= termio->repaint.wrap[i] != 0;
+    }
+    if (wrapped) {
+        termio->repaint.fingerprint = repaint_fingerprint(screen);
+        termio->repaint.remaining = 1u + 4000000u / (screen->rows * screen->cols);
+        termio->repaint.until = GetTickCount64() + 500u;
+    }
+}
+
+static void restore_wraps(cleartty_termio *termio) {
+    cleartty_screen *screen = &termio->terminal.screen;
+    if (!termio->repaint.until || screen->alternate_active) return;
+    if (!termio->repaint.remaining || GetTickCount64() > termio->repaint.until) {
+        termio->repaint.until = 0;
+        return;
+    }
+    --termio->repaint.remaining;
+    if (repaint_fingerprint(screen) != termio->repaint.fingerprint) return;
+    if (screen->history_count && termio->repaint.prefix) {
+        uint32_t slot = (screen->history_start + screen->history_count - 1u) % screen->history_capacity;
+        // An erase can change the row token when it severs a soft wrap.
+        if (!screen->history_row_states[slot].wrap_at && screen->history_row_states[slot].used >= termio->repaint.prefix)
+            screen->history_row_states[slot].wrap_at = termio->repaint.prefix;
+    }
+    for (uint32_t i = 0; i < screen->rows; ++i)
+        if (termio->repaint.wrap[i]) screen->row_states[i].wrap_at = termio->repaint.wrap[i];
+    termio->repaint.until = 0;
+}
 
 /* Reader callback under terminal_lock. Storage is allocated before either I/O
  * thread starts; title publication never allocates or calls into the GUI. */
@@ -212,6 +275,7 @@ static DWORD WINAPI termio_reader(void *context) {
             terminal_status = cleartty_terminal_advance_time(&termio->terminal, GetTickCount64(), &image_delay);
             if (terminal_status == CLEARTTY_OK) terminal_status = cleartty_terminal_feed(&termio->terminal, buffer,
                                                  read_count);
+            restore_wraps(termio);
             if ((termio->selected.selection.active || termio->selected.selection_dragging) &&
                 generation != termio->terminal.screen.generation) {
                 selection_owner_revalidate(&termio->selected, &termio->terminal.screen);
@@ -239,7 +303,7 @@ cleartty_status cleartty_termio_create(stl_allocator allocator, uint16_t cols, u
 static cleartty_status termio_construct(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
     vstr directory, uint32_t history_rows, uint32_t cell_width, uint32_t cell_height,
     vstr transcript, cleartty_cursor_style cursor_style, cleartty_terminal_colors colors, unsigned clipboard_permissions, bool keyboard_protocol,
-    cleartty_notification_policy notifications,
+    cleartty_notification_policy notifications, cleartty_history_sink history_sink,
     cleartty_termio **out_termio) {
     cleartty_termio *termio;
     cleartty_status status;
@@ -266,6 +330,7 @@ static cleartty_status termio_construct(stl_allocator allocator, uint16_t cols, 
     status = cleartty_terminal_init_transcript(allocator, &termio->terminal, (uint32_t)rows,
                                          (uint32_t)cols, history_rows, transcript, colors);
     if (status != CLEARTTY_OK) goto cleanup_lock;
+    termio->terminal.screen.history_sink = history_sink;
     termio->screen_namespace = 1u;
     termio->terminal.screen.initial_cursor_style = cursor_style;
     termio->terminal.screen.cursor_style = cursor_style;
@@ -599,12 +664,12 @@ cleartty_status cleartty_termio_dimensions(cleartty_termio *termio, uint32_t *ou
 
 cleartty_status cleartty_termio_create_with_history(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
     uint32_t history_rows, cleartty_termio **out_termio) {
-    return termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, 0u, 0u, (vstr){0}, CLEARTTY_CURSOR_DEFAULT_STYLE, cleartty_terminal_colors_defaults(), 0u, false, (cleartty_notification_policy){0}, out_termio);
+    return termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, 0u, 0u, (vstr){0}, CLEARTTY_CURSOR_DEFAULT_STYLE, cleartty_terminal_colors_defaults(), 0u, false, (cleartty_notification_policy){0}, (cleartty_history_sink){0}, out_termio);
 }
 cleartty_status cleartty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
     uint32_t history_rows, uint32_t width, uint32_t height, cleartty_termio **out_termio) {
     if (width == 0u || height == 0u || width > 4096u || height > 4096u) return CLEARTTY_INVALID_ARGUMENT;
-    return termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, width, height, (vstr){0}, CLEARTTY_CURSOR_DEFAULT_STYLE, cleartty_terminal_colors_defaults(), 0u, false, (cleartty_notification_policy){0}, out_termio);
+    return termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, width, height, (vstr){0}, CLEARTTY_CURSOR_DEFAULT_STYLE, cleartty_terminal_colors_defaults(), 0u, false, (cleartty_notification_policy){0}, (cleartty_history_sink){0}, out_termio);
 }
 
 cleartty_status cleartty_termio_launch(stl_allocator allocator, const cleartty_session_options *options, cleartty_termio **out_termio) {
@@ -612,7 +677,7 @@ cleartty_status cleartty_termio_launch(stl_allocator allocator, const cleartty_s
     if (status != CLEARTTY_OK) return status;
     if (options->launch_kind != CLEARTTY_SESSION_LAUNCH_WIN32) return CLEARTTY_INVALID_ARGUMENT;
     return termio_construct(allocator, options->cols, options->rows, options->command_line, options->directory,
-        options->history_rows, options->cell_width, options->cell_height, options->transcript, options->cursor_style, options->colors, options->clipboard_permissions, options->keyboard_protocol, options->notifications, out_termio);
+        options->history_rows, options->cell_width, options->cell_height, options->transcript, options->cursor_style, options->colors, options->clipboard_permissions, options->keyboard_protocol, options->notifications, options->history_sink, out_termio);
 }
 cleartty_status cleartty_termio_set_cell_metrics(cleartty_termio *termio, uint32_t width, uint32_t height) {
     if (termio == NULL || width == 0u || height == 0u || width > 4096u || height > 4096u) return CLEARTTY_INVALID_ARGUMENT;
@@ -682,12 +747,14 @@ cleartty_status cleartty_termio_resize(cleartty_termio *termio, uint16_t cols, u
         cleartty_screen_destroy(&candidate); return status;
     }
     previous = termio->terminal.screen;
+    candidate.history_sink = previous.history_sink;
     status = cleartty_screen_copy_reflowed(&previous, &candidate);
     if (status != CLEARTTY_OK) {
         LeaveCriticalSection(&termio->terminal_lock);
         cleartty_screen_destroy(&candidate); return status;
     }
     termio->terminal.screen = candidate;
+    remember_wraps(termio);
     ++termio->screen_namespace;
     selection_owner_forget(&termio->selected);
     LeaveCriticalSection(&termio->terminal_lock);
@@ -1013,6 +1080,7 @@ void cleartty_termio_destroy(cleartty_termio *termio) {
     if (termio == NULL) return;
     /* A failed join cannot authorize freeing storage still borrowed by IO. */
     if (cleartty_termio_stop(termio) != CLEARTTY_OK) abort();
+    cleartty_screen_archive_tail(&termio->terminal.screen);
     clipboard_owner_discard(&termio->clipboard, termio->allocator);
     notification_owner_discard(&termio->notices, termio->allocator);
     cleartty_pty_destroy(termio->pty);

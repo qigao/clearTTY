@@ -9,6 +9,7 @@
     "SALTS_BASE_ROOT",
     "CMETA_ROOT",
     "GCANVAS_ROOT",
+    "GCANVAS_SDK_ROOT",
     "VCPKG_ROOT",
     "VCPKG_CACHE_REPOSITORY_ROOT",
     "LLVM_MINGW_HOST_DEPENDENCY_TOOLCHAIN_FILE"
@@ -60,6 +61,10 @@
     "release-mingw": {
       "inherits": "release",
       "toolchain": "llvm-mingw-x64"
+    },
+    "embed-mingw": {
+      "inherits": "release-mingw",
+      "config": "embed"
     },
     "release-mingw-asan": {
       "inherits": "release-mingw",

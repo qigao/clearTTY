@@ -1,5 +1,9 @@
 {
   "targets": {
+    "gcanvas_freetype": {
+      "when": {"config": "embed", "os": "windows"},
+      "provider": {"path": "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_freetype/pkg.json"}
+    },
     "bzip2": {
       "provider": {"root": "$vcpkg", "port": "bzip2"}
     },

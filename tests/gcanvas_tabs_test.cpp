@@ -44,9 +44,8 @@ canvas_key_result press(uint32_t key, uint32_t mods = 0, uint32_t layout_alias =
     return result;
 }
 
-bool shows_text(canvas_terminal* terminal, std::u32string_view expected) {
-    const cleartty_render_state* snapshot = nullptr;
-    if (canvas_terminal_snapshot(terminal, &snapshot)) return false;
+bool snapshot_contains(const cleartty_render_state* snapshot, std::u32string_view expected) {
+    if (!snapshot) return false;
     for (uint32_t row = 0; row < snapshot->rows; ++row) {
         const auto* line = snapshot->cells + row * snapshot->cols;
         const auto* end = line + snapshot->cols;
@@ -56,6 +55,36 @@ bool shows_text(canvas_terminal* terminal, std::u32string_view expected) {
     }
     return false;
 }
+
+bool shows_text(canvas_terminal* terminal, std::u32string_view expected) {
+    const cleartty_render_state* snapshot = nullptr;
+    return !canvas_terminal_snapshot(terminal, &snapshot) && snapshot_contains(snapshot, expected);
+}
+
+#ifdef _WIN32
+// Constructed before the storage thread, so cleanup runs after SQLite closes.
+struct HistoryFixture {
+    std::filesystem::path db = std::filesystem::temp_directory_path() /
+        ("cleartty-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sqlite3");
+    ~HistoryFixture() {
+        std::error_code ignored;
+        std::filesystem::remove(db, ignored);
+    }
+};
+
+bool history_shows(cleartty::History& history, std::u32string_view expected, uint16_t cols = 80) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    double now = 1;
+    do {
+        const auto* page = history.frame(cols, 10, now);
+        if (page && page->cols == cols && snapshot_contains(page, expected)) return !page->cursor_visible;
+        if (!history.active()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        now += 0.005;
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+}
+#endif
 
 bool wait_for_text(canvas_terminal* terminal, std::u32string_view expected) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
@@ -1350,6 +1379,85 @@ suite("gCanvas terminal scrollback") {
     after_each() {
         tabs.reset();
     }
+
+    it("keeps the published grid during a resize burst and transfers the pending pane") {
+        check_null(tabs->open(20, 4, 8, 16));
+        auto* terminal = tabs->at(0);
+        check_true(wait_for_text(terminal, U"L8"));
+        const cleartty_render_state* frame = nullptr;
+        check_null(tabs->frame(0, 0, 40, 8, 0, &frame));
+        check_null(tabs->frame(0, 0, 48, 9, 0.06, &frame));
+        check_null(tabs->frame(0, 0, 48, 9, 0.14, &frame));
+        check_equal(frame->cols, 20u);
+        check_null(tabs->frame(0, 0, 48, 9, 0.18, &frame));
+        cleartty::Tabs detached(settings);
+        check_null(tabs->transfer(0, detached, 0));
+        check_true(detached.at(0) == terminal);
+        for (int i = 0; i < 400 && frame->cols != 48; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            check_null(detached.frame(0, 0, 48, 9, 1, &frame));
+        }
+        check_equal(frame->cols, 48u);
+        check_equal(frame->rows, 9u);
+        check_null(detached.frame(0, 0, 30, 5, 2, &frame));
+        check_null(detached.frame(0, 0, 30, 5, 3, &frame));
+        detached.close(0);
+    }
+
+#ifdef _WIN32
+    it("pages a large archive in both directions, reflows and isolates completed sessions") {
+        static HistoryFixture fixture;
+        check_equal(_wputenv_s(L"CLEARTTY_HISTORY_DB", fixture.db.c_str()), 0);
+        auto long_session = cleartty::History::open();
+        auto writer = cleartty::History::open();
+        check_true(writer != nullptr);
+        const auto* sink = writer->sink();
+        for (int i = 0; i < 200000; ++i) {
+            auto value = "row-" + std::to_string(i) + "\n";
+            sink->append(sink->context, value.data(), value.size());
+        }
+        writer->frame(80, 10, 0);
+        writer->scroll(1);
+        check_true(history_shows(*writer, U"row-199999"));
+        check_false(snapshot_contains(writer->frame(80, 10, 1), U"row-199989"));
+        writer->scroll(1);
+        check_true(history_shows(*writer, U"row-199989"));
+        check_true(snapshot_contains(writer->frame(80, 10, 1), U"row-199998"));
+        check_false(snapshot_contains(writer->frame(80, 10, 1), U"row-199999"));
+        writer->scroll(-1);
+        check_true(history_shows(*writer, U"row-199999"));
+        check_true(history_shows(*writer, U"row-199999", 40));
+        writer->leave();
+        check_false(writer->active());
+        writer.reset();
+        {
+            cleartty::Tabs second(settings, true);
+            check_null(second.open(20, 4, 8, 16));
+            check_true(wait_for_text(second.at(0), U"L8"));
+        }
+        auto reader = cleartty::History::open();
+        reader->frame(80, 10, 0);
+        reader->previous();
+        check_true(history_shows(*reader, U"L8"));
+        check_false(snapshot_contains(reader->frame(80, 10, 1), U"row-199999"));
+        reader->previous();
+        check_true(history_shows(*reader, U"row-199999"));
+        // A session that started first but ended last is the latest archive.
+        reader->leave();
+        constexpr std::string_view output = u8"\u5f52\u6863\nclosed-last\n";
+        long_session->sink()->append(long_session->sink()->context, output.data(), output.size());
+        long_session.reset();
+        reader->previous();
+        check_true(history_shows(*reader, U"closed-last"));
+        check_true(snapshot_contains(reader->frame(80, 10, 1), U"\u5f52"));
+        reader->previous();
+        check_true(history_shows(*reader, U"L8"));
+        reader->scroll(1);
+        reader->leave();
+        check_false(reader->active());
+        check_equal(_wputenv_s(L"CLEARTTY_HISTORY_DB", L""), 0);
+    }
+#endif
 
     /* Eight lines in a four-row pane: the first half is retained history, so a
      * scrolled viewport proves the view mapping reaches the rendered snapshot. */

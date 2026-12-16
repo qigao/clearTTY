@@ -33,6 +33,10 @@
       },
       "variants": [
         {
+          "when": {"config": "embed"},
+          "private": {"deps": ["gcanvas_freetype"], "libs": ["png16", "z"]}
+        },
+        {
           "when": {"config": ["release", "vt-fuzz"]},
           "private": {"deps": ["png", "zlib"]}
         },

@@ -184,6 +184,12 @@ static void reflow_walk(reflow *flow) {
         const uint8_t *source_marks = reflow_source_marks(flow,row);
         uint32_t col, length = reflow_extent(flow, row, source, source_state);
         unsigned point;
+        /* The first live row may be the continuation of a wrapped history
+         * row. Keep its prefix on the retained side of a ConPTY repaint. */
+        if (flow->source->history_sink.append && row == flow->source->history_count && flow->col)
+            reflow_finish_row(flow, true);
+        uint32_t evicted = 0;
+        const bool archive = flow->destination && flow->destination->history_sink.append && flow->row < flow->first;
         for (col = 0u; col < length;) {
             cleartty_cell cell = source[col];
             uint32_t original_width = cell.width, width = original_width;
@@ -210,7 +216,10 @@ static void reflow_walk(reflow *flow) {
             }
             flow->col += width;
             col += original_width;
+            if (archive && flow->row < flow->first) evicted = col;
         }
+        if (archive && (evicted || !length))
+            screen_archive_row(flow->source, source, evicted, evicted < length || source_state.wrap_at != 0u);
         if (flow->col == 0u) reflow_start_row(flow);
         uint8_t *end_marks = reflow_target_marks(flow);
         if (end_marks != NULL)
@@ -278,6 +287,13 @@ static cleartty_status reflow_height(reflow *flow, cleartty_screen *destination)
     memset(primary_marks,0,(size_t)destination->rows*(destination->cols+1u));
     destination->history_start = 0u;
     destination->history_count = start - first;
+    if (destination->history_sink.append) {
+        for (row = 0; row < first; ++row) {
+            cleartty_row_state state;
+            const cleartty_cell *input = reflow_source_row(flow, row, &state);
+            screen_archive_row(source, input, state.wrap_at ? state.wrap_at : state.used, state.wrap_at != 0u);
+        }
+    }
     for (row = first; row < start; ++row) {
         cleartty_row_state state;
         const cleartty_cell *input = reflow_source_row(flow, row, &state);
@@ -405,6 +421,10 @@ cleartty_status cleartty_screen_copy_reflowed(const cleartty_screen *source, cle
     if (padding + packed_live > destination->rows)
         padding = destination->rows > packed_live ? destination->rows - packed_live : 0u;
     start = total + padding > destination->rows ? total + padding - destination->rows : 0u;
+    /* As in height-only growth, ConPTY's next repaint replaces the entire
+     * live grid. Never move retained rows back into that grid on expansion. */
+    if (destination->history_sink.append && start < flow.points[2].packed_row)
+        start = flow.points[2].packed_row;
     if (map_current && start > flow.points[0].packed_row) start = flow.points[0].packed_row;
     /* All possible failures precede destination mutation. The excluded source
      * remains identical for the second packing pass, which performs no I/O. */

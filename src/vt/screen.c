@@ -195,9 +195,57 @@ void cleartty_screen_soft_reset(cleartty_screen *screen) {
         (cleartty_saved_cursor){0u, 0u, screen->current, false, true, screen->charsets, screen->color_metadata};
 }
 
+void screen_archive_row(const cleartty_screen *screen, const cleartty_cell *cells,
+                        uint32_t count, bool continued) {
+    cleartty_history_sink sink = screen->history_sink;
+    if (!sink.append) return;
+    char buffer[1024];
+    size_t size = 0;
+    for (uint32_t col = 0; col < count; ++col) {
+        const cleartty_cell *cell = &cells[col];
+        if (cleartty_cell_is_continuation(cell)) continue;
+        cleartty_grapheme_view text;
+        if (cleartty_grapheme_decode(screen->graphemes, &cell->codepoint, &text) != CLEARTTY_OK) continue;
+        for (size_t i = 0; i < text.length; ++i) {
+            uint32_t scalar = text.scalars[i];
+            if (scalar < 32u || (scalar >= 127u && scalar <= 159u)) scalar = ' ';
+            if (size + 4u >= sizeof(buffer)) {
+                sink.append(sink.context, buffer, size);
+                size = 0;
+            }
+            size += grapheme_utf8(scalar, buffer + size);
+        }
+    }
+    if (!continued) buffer[size++] = '\n';
+    if (size) sink.append(sink.context, buffer, size);
+}
+
+static void archive_history(const cleartty_screen *screen) {
+    if (!screen->history_sink.append) return;
+    for (uint32_t i = 0; i < screen->history_count; ++i) {
+        uint32_t slot = (screen->history_start + i) % screen->history_capacity;
+        const cleartty_row_state state = screen->history_row_states[slot];
+        screen_archive_row(screen, screen->history_cells + (size_t)slot * screen->cols,
+            state.wrap_at ? state.wrap_at : state.used, state.wrap_at != 0u);
+    }
+}
+
+void cleartty_screen_archive_tail(const cleartty_screen *screen) {
+    if (!screen->history_sink.append) return;
+    archive_history(screen);
+    const cleartty_row_state *states = screen->alternate_active ? screen->other_row_states : screen->row_states;
+    const cleartty_cell *cells = screen->alternate_active ? screen->other_cells : screen->cells;
+    uint32_t end = screen->rows;
+    while (end && !states[end-1].used && !states[end-1].wrap_at) --end;
+    for (uint32_t i = 0; i < end; ++i)
+        screen_archive_row(screen, cells + (size_t)i * screen->cols,
+            states[i].wrap_at ? states[i].wrap_at : states[i].used, states[i].wrap_at && i+1u < end);
+}
+
 void cleartty_screen_reset(cleartty_screen *screen) {
     size_t count, index;
     if (screen == NULL || screen->cells == NULL) return;
+    cleartty_screen_archive_tail(screen);
     screen->shell_directory = (cleartty_shell_directory){0};
     screen->progress = (cleartty_progress){0};
     screen->dynamic_colors = cleartty_dynamic_colors_initial(&screen->colors);
@@ -326,6 +374,7 @@ bool cleartty_screen_scroll_view(cleartty_screen *screen, int64_t rows) {
 void cleartty_screen_clear_history(cleartty_screen *screen) {
     if (screen != NULL) screen->grapheme_pending = false;
     if (screen == NULL || screen->cells == NULL || screen->alternate_active) return;
+    archive_history(screen);
     if (screen->_browse.active) {
         uint32_t row = screen->_browse.point.row;
         screen->_browse.point.row = row < screen->history_count ? 0u : row-screen->history_count;
@@ -343,6 +392,9 @@ static void history_append(cleartty_screen *screen, const cleartty_cell *row, ui
         ++screen->history_count;
     } else {
         slot = screen->history_start;
+        const cleartty_row_state old = screen->history_row_states[slot];
+        screen_archive_row(screen, screen->history_cells + (size_t)slot * screen->cols,
+            old.wrap_at ? old.wrap_at : old.used, old.wrap_at != 0u);
         screen->history_start = (screen->history_start + 1u) % screen->history_capacity;
     }
     memcpy(screen->history_cells + (size_t)slot * screen->cols, row,

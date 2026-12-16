@@ -2,8 +2,10 @@
 #define CLEARTTY_GCANVAS_TABS_HPP
 
 #include "startup.h"
+#include "history_win32.hpp"
 #include "tab_name.hpp"
 #include <array>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -83,7 +85,13 @@ private:
 // The window thread owns all tabs and synchronously retires their native I/O.
 class Tabs {
 public:
-    explicit Tabs(const canvas_settings& settings) : settings_(settings) {}
+    explicit Tabs(const canvas_settings& settings, bool archive = false) : settings_(settings), archive_(archive) {}
+
+#ifdef _WIN32
+    History* history(canvas_terminal* terminal) const;
+#endif
+    bool browsing(canvas_terminal* terminal) const;
+    const char* scroll(canvas_terminal* terminal, int64_t distance);
 
     const char* open(uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height);
     void close(size_t index);
@@ -92,7 +100,13 @@ public:
     void reorder(size_t from, size_t to);
     const char* transfer(size_t from, Tabs& destination, size_t before);
     canvas_terminal* at(size_t index) const { return pane(index, focused(index)); }
-    canvas_terminal* pane(size_t index, uint32_t slot) const { return tabs_[index].panes[slot].get(); }
+    canvas_terminal* pane(size_t index, uint32_t slot) const {
+        const auto& owner = tabs_[index].panes[slot];
+        return owner ? owner->terminal : nullptr;
+    }
+    const char* frame(size_t index, uint32_t slot, uint16_t cols, uint16_t rows, double now,
+                      const cleartty_render_state** snapshot);
+    bool grid_ready(size_t index, uint32_t slot, uint16_t cols, uint16_t rows) const;
     uint32_t focused(size_t index) const { return tabs_[index].layout.focused_pane; }
     cleartty_tab_projection project(size_t index, uint16_t cols, uint16_t rows) const;
     const char* split(bool vertical, uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height);
@@ -117,14 +131,24 @@ public:
     size_t insertion_at(double x, int width) const;
 
 private:
-    struct CloseTerminal {
-        void operator()(canvas_terminal* terminal) const { canvas_terminal_close(terminal); }
+    // Keep the terminal and its in-flight resize together across tab moves.
+    struct Pane {
+        canvas_terminal* terminal = nullptr;
+        std::future<const char*> resize;
+        uint16_t requested_cols = 0, requested_rows = 0;
+        double due = 0;
+#ifdef _WIN32
+        std::unique_ptr<History> history;
+#endif
+        const char* open(canvas_launch launch, bool archive, uint16_t cols, uint16_t rows,
+                         uint32_t cell_width, uint32_t cell_height);
+        ~Pane();
     };
     struct Tab {
         uint32_t id;
         uint32_t label_id;
         cleartty_tab_topology layout{};
-        std::array<std::unique_ptr<canvas_terminal, CloseTerminal>, CLEARTTY_SPLIT_MAX_PANES> panes;
+        std::array<std::unique_ptr<Pane>, CLEARTTY_SPLIT_MAX_PANES> panes;
         TabName name;
     };
     struct Bar {
@@ -134,6 +158,7 @@ private:
     Bar bar(int width) const;
 
     const canvas_settings& settings_;
+    bool archive_;
     cleartty_window_tabs order_{0, 0, 1};
     std::vector<Tab> tabs_;
 };

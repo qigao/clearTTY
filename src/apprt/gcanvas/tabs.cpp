@@ -1,7 +1,9 @@
 #include "tabs.hpp"
 #include "terminal_view.hpp"
 
+#include <cleartty/render_state.h>
 #include <gcanvas/context.hpp>
+#include <chrono>
 #include <algorithm>
 #include <cmath>
 #include <new>
@@ -90,17 +92,100 @@ void TabBarPointer::cancel() {
     moved_ = false;
 }
 
+const char* Tabs::Pane::open(canvas_launch launch, bool archive, uint16_t cols, uint16_t rows,
+                             uint32_t cell_width, uint32_t cell_height) {
+#ifdef _WIN32
+    if (archive) history = History::open();
+    if (history) launch.history_sink = history->sink();
+#else
+    (void)archive;
+#endif
+    return canvas_terminal_open(&terminal, &launch, cols, rows, cell_width, cell_height);
+}
+
+#ifdef _WIN32
+History* Tabs::history(canvas_terminal* terminal) const {
+    if (count()) {
+        for (const auto& pane : tabs_[selected()].panes)
+            if (pane && pane->terminal == terminal) return pane->history.get();
+    }
+    return nullptr;
+}
+#endif
+
+bool Tabs::browsing(canvas_terminal* terminal) const {
+#ifdef _WIN32
+    const auto* archive = history(terminal);
+    return archive && archive->active();
+#else
+    (void)terminal;
+    return false;
+#endif
+}
+
+const char* Tabs::scroll(canvas_terminal* terminal, int64_t distance) {
+#ifdef _WIN32
+    auto* archive = history(terminal);
+    if (archive && (archive->active() || (distance > 0 && canvas_terminal_at_history_start(terminal)))) {
+        archive->scroll(distance);
+        return nullptr;
+    }
+#endif
+    return canvas_terminal_scroll_view(terminal, distance);
+}
+
+Tabs::Pane::~Pane() {
+    if (resize.valid()) resize.wait();
+    canvas_terminal_close(terminal);
+}
+
+bool Tabs::grid_ready(size_t index, uint32_t slot, uint16_t cols, uint16_t rows) const {
+    const auto& owner = *tabs_[index].panes[slot];
+    const auto* current = canvas_terminal_published(owner.terminal);
+    return !owner.resize.valid() && current->cols == cols && current->rows == rows;
+}
+
+const char* Tabs::frame(size_t index, uint32_t slot, uint16_t cols, uint16_t rows, double now,
+                        const cleartty_render_state** snapshot) {
+    auto& owner = *tabs_[index].panes[slot];
+    auto* terminal = owner.terminal;
+    if (cols != owner.requested_cols || rows != owner.requested_rows) {
+        owner.requested_cols = cols;
+        owner.requested_rows = rows;
+        owner.due = now + 0.100;
+    }
+    // Resize reflows scrollback under the TermIO lock. Never try to sync
+    // the scene on the window thread while that worker owns it.
+    const auto* current = canvas_terminal_published(terminal);
+    *snapshot = current;
+    if (owner.resize.valid()) {
+        if (owner.resize.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
+        if (const char* error = owner.resize.get()) return error;
+        canvas_terminal_publish_resize(terminal);
+        return nullptr;
+    }
+    if (current->cols == cols && current->rows == rows)
+        return canvas_terminal_snapshot(terminal, snapshot);
+
+    // Clip the previous frame to the live viewport until the drag settles.
+    if (!current->has_snapshot) {
+        if (const char* error = canvas_terminal_snapshot(terminal, snapshot)) return error;
+    }
+    if (now >= owner.due)
+        owner.resize = std::async(std::launch::async, canvas_terminal_prepare_resize, terminal, cols, rows);
+    return nullptr;
+}
+
 const char* Tabs::open(uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height) {
     cleartty_window_tabs candidate = order_;
     uint32_t id = 0;
     const auto status = cleartty_window_tabs_append(&candidate, settings_.tab_limit, &id);
     if (status == CLEARTTY_CAPACITY_EXCEEDED) return "Tab limit reached";
     check(status);
-    canvas_terminal* terminal = nullptr;
-    if (const char* error = canvas_terminal_open(&terminal, &settings_.launch,
-            cols, rows, cell_width, cell_height)) return error;
     Tab tab{id, id, {}, {}, {}};
-    tab.panes[0].reset(terminal);
+    tab.panes[0] = std::make_unique<Pane>();
+    if (const char* error = tab.panes[0]->open(settings_.launch, archive_,
+            cols, rows, cell_width, cell_height)) return error;
     check(cleartty_tab_topology_init(&tab.layout, 0));
     try {
         tabs_.push_back(std::move(tab));
@@ -141,10 +226,10 @@ const char* Tabs::split(bool vertical, uint16_t cols, uint16_t rows, uint32_t ce
     check(cleartty_tab_topology_project(&candidate, cols, rows, false, &projection));
     if (projection.cols != cols || projection.rows != rows) return "Window is too small to split";
     const auto& target = projection.panes[projection.focused];
-    canvas_terminal* terminal = nullptr;
-    if (const char* error = canvas_terminal_open(&terminal, &settings_.launch,
+    auto owner = std::make_unique<Pane>();
+    if (const char* error = owner->open(settings_.launch, archive_,
             static_cast<uint16_t>(target.cols), static_cast<uint16_t>(target.rows), cell_width, cell_height)) return error;
-    free->reset(terminal);
+    *free = std::move(owner);
     tab.layout = candidate;
     return nullptr;
 }

@@ -28,6 +28,7 @@ typedef struct cleartty_session_options {
     cleartty_notification_policy notifications; /* Immutable per-Session permission/filter. */
     cleartty_session_launch_kind launch_kind;
     cleartty_session_posix_launch posix; /* Zero in the WIN32 representation. */
+    cleartty_history_sink history_sink; /* Windows: optional, context lives through TermIO destruction. */
 } cleartty_session_options;
 
 /* Pure scalar/view admission: nonzero supported grid/metrics, bounded history/

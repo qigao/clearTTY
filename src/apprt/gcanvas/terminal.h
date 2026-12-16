@@ -18,6 +18,7 @@ typedef struct canvas_launch {
     const char *command_line; /* INI form, run by /bin/sh on POSIX. */
     const char *directory;
     const struct cleartty_terminal_colors *colors; /* Borrowed during launch, NULL for built-in colors. */
+    const struct cleartty_history_sink *history_sink;
 } canvas_launch;
 
 /* Set the desktop process's TERM once before starting window or PTY workers. */
@@ -26,6 +27,12 @@ const char *canvas_terminal_open(canvas_terminal **out, const canvas_launch *lau
     uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height);
 void canvas_terminal_close(canvas_terminal *terminal);
 const char *canvas_terminal_resize(canvas_terminal *terminal, uint16_t cols, uint16_t rows);
+/* Desktop resize handoff. One worker owns scene sync and the pending
+ * frame until it completes. The window can still draw the published frame.
+ * Join the worker before publishing, synchronizing again, or closing. */
+const struct cleartty_render_state *canvas_terminal_published(const canvas_terminal *terminal);
+const char *canvas_terminal_prepare_resize(canvas_terminal *terminal, uint16_t cols, uint16_t rows);
+void canvas_terminal_publish_resize(canvas_terminal *terminal);
 const char *canvas_terminal_set_cell_metrics(canvas_terminal *terminal, uint32_t width, uint32_t height);
 const char *canvas_terminal_rebase_colors(canvas_terminal *terminal, const struct cleartty_terminal_colors *colors);
 const char *canvas_terminal_input(canvas_terminal *terminal, const char *bytes, size_t size);
@@ -50,6 +57,7 @@ const char *canvas_terminal_mouse(canvas_terminal *terminal, uint32_t kind, uint
     uint32_t row, uint32_t col, uint32_t mods, bool *out_sent);
 /* GUI owner scroll of the retained history; older rows are positive and the
  * viewport clamps at both ends. */
+bool canvas_terminal_at_history_start(canvas_terminal *terminal);
 const char *canvas_terminal_scroll_view(canvas_terminal *terminal, int64_t rows);
 /* Borrow the scene's current snapshot until resize, sync or close. */
 const char *canvas_terminal_snapshot(canvas_terminal *terminal,

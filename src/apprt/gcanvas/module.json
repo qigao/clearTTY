@@ -1,5 +1,28 @@
 {
   "targets": {
+    "cleartty_embed": {
+      "kind": "shared",
+      "when": {"config": ["release", "gcanvas", "embed"], "os": ["windows", "linux", "macos"]},
+      "sources": {"files": ["embedded_terminal.c", "terminal.c"]},
+      "public": {"includeDirs": ["$root/include"]},
+      "private": {
+        "deps": ["cleartty_control", "cleartty_render", "salts_unicode", "cleartty_warnings"],
+        "defines": {"CLEARTTY_BUILD_EMBEDDED_TERMINAL": null}
+      },
+      "variants": [
+        {"when": {"os": "windows"}, "private": {"deps": ["cleartty_transport"]}},
+        {"when": {"os": ["linux", "macos"]}, "private": {"deps": ["cleartty_posix_termio"]}}
+      ],
+      "install": {
+        "packageDeps": true,
+        "headers": [{"from": "$root/include/cleartty/embedded_terminal.h", "to": "include/cleartty"}],
+        "assets": [
+          {"from": "$root/LICENSE", "to": "share/cleartty"},
+          {"from": "$root/NOTICE", "to": "share/cleartty"},
+          {"from": "$root/THIRD_PARTY_NOTICES.md", "to": "share/cleartty"}
+        ]
+      }
+    },
     "cleartty-open": {
       "kind": "executable",
       "when": {"os": "windows", "config": "gcanvas"},
@@ -15,6 +38,7 @@
       "sources": {
         "files": [
           "clipboard.cpp",
+          "history_win32.cpp",
           "main.cpp",
           "pointer.cpp",
           "../font_config.c",
