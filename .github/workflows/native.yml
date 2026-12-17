@@ -72,10 +72,10 @@ jobs:
 
       - name: Install pinned Slate
         run: |
-          $bundle = 'slate-0.1.26-windows-x64'
+          $bundle = 'slate-0.1.27-windows-x64'
           $zip = "$env:RUNNER_TEMP/$bundle.zip"
-          Invoke-WebRequest "https://github.com/qigao/slates-build/releases/download/v0.1.26/$bundle.zip" -OutFile $zip
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'd61732a1d8441aadb64c5cdd0e2f0230c6803f7a9caf2ec772dcbfbc2c9311ce') {
+          Invoke-WebRequest "https://github.com/qigao/slates-build/releases/download/v0.1.27/$bundle.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'e127938440b173b2f52a0c8387fbd34902e5e2cb54c6e529a92d7ad9390acaef') {
             throw 'Slate release digest mismatch'
           }
           Expand-Archive $zip "$env:RUNNER_TEMP/slate"

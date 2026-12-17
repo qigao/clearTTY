@@ -28,7 +28,7 @@ jobs:
             artifact: linux-x64-clang-evidence
             package_platform: Linux-AMD64
             slate_platform: linux-x64
-            slate_sha256: 74e4c441c6104326c2f494ec550beb4b17129304015d5bd6b40802e9648fbc63
+            slate_sha256: a4c0f137773821f6d906adc9bdda849589391a9d6974fc064d3f8a38b63415a2
             cache_prefix: native-linux-ubuntu24-x64-clang
           - name: Linux ARM64 Clang headless
             runner: ubuntu-24.04-arm
@@ -37,7 +37,7 @@ jobs:
             artifact: linux-arm64-clang-evidence
             package_platform: Linux-ARM64
             slate_platform: linux-arm64
-            slate_sha256: d4d7d429bdbf5b3b34e4ed26f6605d6964ff8b6c31e219e03cc322de6aafdeed
+            slate_sha256: 298e3bbd037a83c607ad922a01a375deb2d6aa3c35b6eb26413050f6b2c998f1
             cache_prefix: native-linux-ubuntu24-arm64-clang
           - name: macOS ARM64 Clang headless
             runner: macos-15
@@ -46,7 +46,7 @@ jobs:
             artifact: macos-arm64-clang-evidence
             package_platform: macOS-ARM64
             slate_platform: macos-arm64
-            slate_sha256: 411cfde04f67ff7bc71a77d4b4b071eb9227ec20c12ac3c296474d33c54bedd9
+            slate_sha256: 108e045fffdaee6d65385671f33d376241cbca36d924e85219e07057f3ed8d52
             cache_prefix: native-macos-15-arm64-clang
     timeout-minutes: 120
     defaults:
@@ -114,10 +114,10 @@ jobs:
       - name: Install pinned Slate
         run: |
           set -euo pipefail
-          bundle="slate-0.1.26-${{ matrix.slate_platform }}"
+          bundle="slate-0.1.27-${{ matrix.slate_platform }}"
           archive="$RUNNER_TEMP/$bundle.tar.gz"
           curl --fail --location --retry 3 \
-            "https://github.com/qigao/slates-build/releases/download/v0.1.26/$bundle.tar.gz" --output "$archive"
+            "https://github.com/qigao/slates-build/releases/download/v0.1.27/$bundle.tar.gz" --output "$archive"
           printf '%s  %s\n' '${{ matrix.slate_sha256 }}' "$archive" | shasum -a 256 --check
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           printf '%s\n' "$RUNNER_TEMP/$bundle/bin" >> "$GITHUB_PATH"
@@ -177,8 +177,7 @@ jobs:
             /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf \
             "$(command -v python)" "$PWD/tests/gcanvas_image_child.py" || status=$?
           test "$status" -eq 23
-          LD_LIBRARY_PATH="$PWD/$DESKTOP_ROOT/lib:$SALTS_BASE_ROOT/lib" \
-            xvfb-run -a slate test --preset gcanvas-${{ matrix.slate_platform }} \
+          xvfb-run -a slate test --preset gcanvas-${{ matrix.slate_platform }} \
             --build-dir build/SlateDesktop --label gpu
 
       - name: Verify the staged macOS executable loads

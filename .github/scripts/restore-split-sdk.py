@@ -81,12 +81,7 @@ def acquire_archive(archives, name, package, profile):
 
 def export_environment(roots):
     environment = {name: root.as_posix() for name, root in roots.items()}
-    # On macOS, Slate and ClearTTY each resolve their staged dylibs via rpath.
-    # A job-wide DYLD_LIBRARY_PATH would also override Slate's own libsalts.
-    if os.sys.platform.startswith("linux"):
-        libraries = os.pathsep.join((root / "lib").as_posix() for root in roots.values())
-        inherited = os.environ.get("LD_LIBRARY_PATH")
-        environment["LD_LIBRARY_PATH"] = libraries + (os.pathsep + inherited if inherited else "")
+    # Keep Slate and ClearTTY on their own staged libraries via rpath.
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
         for name, value in environment.items():
             output.write(f"{name}={value}\n")
