@@ -33,12 +33,12 @@ PACKAGES = {
         "version": "0.1.17",
         "environment": "SALTS_BASE_ROOT",
         "sha256": {
-            "linux-clang-x64": "423f31875b71daa7285ac18de85d9543dee1aa23961436bc96cafe31208fe437",
-            "linux-clang-arm64": "515d51d53cf9379e0b630a5e2889c881bf70c73b894a3dbd6793cbb7b20589ed",
-            "macos-clang-arm64": "dc1f0b11091c665907f1c92fe00f04473e5fce5f2e1b9196c289c2d777839cae",
-            "windows-llvm-mingw-x64": "3ae8f64c08afc8367fc4da9b3da2d688796857264fe688387b5bf6ffcffc1d37",
-            "android-x64": "bd360cafcb972518cd38554a1886298f48ea4030969d78c89d4c9f217553b4bf",
-            "android-arm64": "2722d53e30c536b02fb4519481e584120423e4db19602442752729134401a658"
+            "linux-clang-x64": "748dbec6d83ac5dbe9d693527232d865a2c297f7ad6f6925f31c955820ca280e",
+            "linux-clang-arm64": "8f9dd2c9455c512b749c1d9c9e4ef44445b254bf1987f8afea0d046f81175d82",
+            "macos-clang-arm64": "f704d82967a52072437a4370ecc8ed2942dd65f11bc26af7dd88d660435e7764",
+            "windows-llvm-mingw-x64": "7caeef823397cbf673e811c51a4730246fc535dea6984e22fa0fa5187076fc89",
+            "android-x64": "14f42a13213ae0b704ef1d2304807d2acae235c22cbbff5563f65bd19353c998",
+            "android-arm64": "f66d335693be7c5b40be58c12fa4ada9c263bd98edc3b4cb271f17d6f5f09f7a"
         }
     },
     "cmeta": {
