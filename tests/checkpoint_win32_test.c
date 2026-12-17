@@ -1,3 +1,4 @@
+#include "../src/platform/file_internal.h"
 #include "../src/platform/win32/file_win32.h"
 #include <tinytest.h>
 #include <core/fmt.h>
@@ -39,7 +40,7 @@ suite("native isolated checkpoint publication") {
     static win32_checkpoint *checkpoint, *contender;
     static win32_checkpoint_result result;
     static win32_source before, after;
-    static win32_file text;
+    static cleartty_owned_bytes text;
     static PSECURITY_DESCRIPTOR security;
     static allocation_probe probe;
     before_each() {
@@ -65,7 +66,7 @@ suite("native isolated checkpoint publication") {
             win32_checkpoint_destroy(contender); contender = NULL; check_equal(status, CLEARTTY_OK);
         }
         win32_checkpoint_destroy(contender); contender = NULL;
-        win32_file_destroy(&text);
+        cleartty_owned_bytes_destroy(&text);
         win32_source_destroy(&before);
         win32_source_destroy(&after);
         if (security != NULL) { check_null(LocalFree(security)); security = NULL; }
@@ -87,12 +88,12 @@ suite("native isolated checkpoint publication") {
         check_equal(observed.live,(size_t)2u); check_equal(probe.calls,(size_t)4u);
         if (accept) {
             check_equal(probe.live,(size_t)1u); check_equal(observed.used,probe.used+observed.length+1u);
-            /* Ordinary read_file intentionally excludes writers. Retire this
+            /* Snapshot reads intentionally exclude writers. Retire this
              * prepared private version before checking unchanged source bytes. */
             status=win32_checkpoint_abort(checkpoint,&result); pending=false; check_equal(status,CLEARTTY_OK);
             win32_checkpoint_destroy(checkpoint); checkpoint=NULL;
         } else { check_null(checkpoint); check_equal(probe.used,(size_t)0u); check_equal(probe.live,(size_t)0u); }
-        check_equal(win32_read_file(cleartty_heap_allocator(),path,64u,&text),CLEARTTY_OK); check_equal(text.bytes.data,empty?"":"previous");
+        check_equal(read_regular_file(cleartty_heap_allocator(),path,64u,&text),CLEARTTY_OK); check_equal(text.bytes.data,empty?"":"previous");
     }
     }
     }
@@ -114,7 +115,7 @@ suite("native isolated checkpoint publication") {
         check_equal(probe.used, (size_t)0u); check_equal(probe.live, (size_t)0u);
         check_equal(result.state, SALTS_FS_REPLACE_NOT_PUBLISHED);
         if (native != 0u) check_not_equal(result.native_error, UINT32_C(0));
-        check_equal(win32_read_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
+        check_equal(read_regular_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
     }
     }
     for (unsigned commit = 0u; commit < 2u; ++commit) {
@@ -130,7 +131,7 @@ suite("native isolated checkpoint publication") {
         check_equal(probe.live, (size_t)1u);
         win32_checkpoint_destroy(checkpoint); checkpoint = NULL;
         check_equal(probe.used, (size_t)0u); check_equal(probe.live, (size_t)0u);
-        check_equal(win32_read_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, commit != 0u ? "new" : "previous");
+        check_equal(read_regular_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, commit != 0u ? "new" : "previous");
     }
     }
     for (unsigned capacity = 0u; capacity < 2u; ++capacity) {
@@ -150,8 +151,8 @@ suite("native isolated checkpoint publication") {
             check_equal(result.native_error, UINT32_C(0)); check_equal(result.state, SALTS_FS_REPLACE_NOT_PUBLISHED);
             if (missing != 0u) check_equal(GetFileAttributesW(wide), INVALID_FILE_ATTRIBUTES);
             else {
-                check_equal(win32_read_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
-                win32_file_destroy(&text);
+                check_equal(read_regular_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
+                cleartty_owned_bytes_destroy(&text);
             }
         }
     }
@@ -174,7 +175,7 @@ suite("native isolated checkpoint publication") {
         status = win32_checkpoint_prepare(allocator, vstr_from_cstr(path), vstr_from_cstr("new"), 64u,
             accept_previous, NULL, &checkpoint, &result); pending = status == CLEARTTY_OK;
         check_equal(status, CLEARTTY_CAPACITY_EXCEEDED); check_null(checkpoint); check_equal(probe.used, (size_t)0u);
-        check_equal(win32_read_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
+        check_equal(read_regular_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
     }
     it("isolates prepared bytes and commits a shorter version without replacing file identity") {
         unsigned validations = 0u;
@@ -204,7 +205,7 @@ suite("native isolated checkpoint publication") {
             accept_previous, NULL, &checkpoint, &result); pending = status == CLEARTTY_OK; check_equal(status, CLEARTTY_OK);
         status = win32_checkpoint_abort(checkpoint, &result); pending = false; check_equal(status, CLEARTTY_OK);
         check_equal(result.state, SALTS_FS_REPLACE_NOT_PUBLISHED);
-        check_equal(win32_read_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
+        check_equal(read_regular_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
     }
     it("does not expose a new file until commit and removes an aborted creation") {
         check_true(DeleteFileW(wide) != 0); created = false;
@@ -220,20 +221,20 @@ suite("native isolated checkpoint publication") {
         status = win32_checkpoint_commit(checkpoint, &result); pending = false;
         created = result.state == SALTS_FS_REPLACE_PUBLISHED_DURABLE;
         check_equal(status, CLEARTTY_OK); check_true(created);
-        check_equal(win32_read_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.len, (size_t)0u);
+        check_equal(read_regular_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.len, (size_t)0u);
     }
     it("rejects unrecognized existing bytes without publishing or returning a prepared owner") {
         check_equal(win32_checkpoint_prepare(cleartty_heap_allocator(), vstr_from_cstr(path), vstr_from_cstr("new"), 64u,
             reject_previous, NULL, &checkpoint, &result), CLEARTTY_INVALID_DATA);
         check_null(checkpoint); check_equal(result.state, SALTS_FS_REPLACE_NOT_PUBLISHED);
-        check_equal(win32_read_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
+        check_equal(read_regular_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
     }
     it("rejects candidate and existing byte quotas before publishing") {
         check_equal(win32_checkpoint_prepare(cleartty_heap_allocator(), vstr_from_cstr(path), vstr_from_cstr("too long"), 4u,
             accept_previous, NULL, &checkpoint, &result), CLEARTTY_CAPACITY_EXCEEDED); check_null(checkpoint);
         check_equal(win32_checkpoint_prepare(cleartty_heap_allocator(), vstr_from_cstr(path), vstr_from_cstr("new"), 4u,
             accept_previous, NULL, &checkpoint, &result), CLEARTTY_CAPACITY_EXCEEDED); check_null(checkpoint);
-        check_equal(win32_read_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
+        check_equal(read_regular_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
     }
     it("rejects an existing read-only target before mutation and returns no owner") {
         check_true(SetFileAttributesW(wide, FILE_ATTRIBUTE_READONLY) != 0);
@@ -241,7 +242,7 @@ suite("native isolated checkpoint publication") {
             accept_previous, NULL, &checkpoint, &result), CLEARTTY_IO_ERROR);
         check_null(checkpoint); check_equal(result.state, SALTS_FS_REPLACE_NOT_PUBLISHED);
         check_equal(result.native_error, (uint32_t)ERROR_ACCESS_DENIED);
-        check_equal(win32_read_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
+        check_equal(read_regular_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "previous");
     }
     it("rejects a conflicting writer without retry while the first version stays committable") {
         cleartty_status status = win32_checkpoint_prepare(cleartty_heap_allocator(), vstr_from_cstr(path), vstr_from_cstr("winner"), 64u,
@@ -251,7 +252,7 @@ suite("native isolated checkpoint publication") {
             accept_previous, NULL, &contender, &rejected); contender_pending = status == CLEARTTY_OK;
         check_equal(status, CLEARTTY_IO_ERROR); check_null(contender);
         status = win32_checkpoint_commit(checkpoint, &result); pending = false; check_equal(status, CLEARTTY_OK);
-        check_equal(win32_read_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "winner");
+        check_equal(read_regular_file(cleartty_heap_allocator(), path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "winner");
     }
     it("preserves a protected DACL mandatory label and named stream without copying security metadata") {
         check_true(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;OW)S:(ML;;NW;;;LW)",
@@ -291,6 +292,6 @@ suite("native isolated checkpoint publication") {
         status = win32_checkpoint_commit(checkpoint, &result); pending = false; check_equal(status, CLEARTTY_OK);
         check_true(GetFileSecurityW(wide, fields, current_security, sizeof(current_security), &current_size) != 0);
         check_equal(current_size, previous_size); check_equal(memcmp(current_security, previous_security, current_size), 0);
-        check_equal(win32_read_file(cleartty_heap_allocator(), stream_path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "metadata");
+        check_equal(read_regular_file(cleartty_heap_allocator(), stream_path, 64u, &text), CLEARTTY_OK); check_equal(text.bytes.data, "metadata");
     }
 }

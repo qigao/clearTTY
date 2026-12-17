@@ -34,9 +34,8 @@ SettingsMenuHook::~SettingsMenuHook() {
     }
 }
 
-bool SettingsMenuHook::attach_title_menu() {
-    const auto current = glfwGetCurrentContext();
-    const auto window = current ? glfwGetWin32Window(current) : nullptr;
+bool SettingsMenuHook::attach_title_menu(GLFWwindow* native) {
+    const auto window = native ? glfwGetWin32Window(native) : nullptr;
     const auto menu = window ? GetSystemMenu(window, FALSE) : nullptr;
     if (!menu || !SetWindowSubclass(window, title_menu_proc, settings_command,
                                    reinterpret_cast<DWORD_PTR>(&requested_))) return false;

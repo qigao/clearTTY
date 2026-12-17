@@ -1,3 +1,4 @@
+#include "../../common/worker_atomic.h"
 #include <cleartty/gl_renderer.h>
 #include <cleartty/glyph_batch.h>
 #include "../../common/allocation_internal.h"
@@ -113,7 +114,7 @@ struct cleartty_gl_renderer {
     uint64_t cursor_generation;
     uint32_t background_color, cursor_color;
     bool background_override, cursor_override;
-    volatile LONG status;
+    worker_state status;
 };
 
 static GLuint *gl_atlas_texture(cleartty_gl_renderer *r, size_t index) {
@@ -386,7 +387,7 @@ static const char *const text_fragment[] = {
 
 static void gl_fail(cleartty_gl_renderer *r, cleartty_status status) {
     if (r == NULL) return;
-    (void)InterlockedCompareExchange(&r->status, (LONG)status, (LONG)CLEARTTY_OK);
+    (void)state_cas(&r->status, (LONG)CLEARTTY_OK, (LONG)status);
 }
 
 static bool gl_owned(cleartty_gl_renderer *r) {
@@ -411,7 +412,7 @@ static uint32_t gl_next_frame_delay(void *context) {
 
 static cleartty_status gl_check(cleartty_gl_renderer *r) {
     if (r->gl.GetError() != GL_NO_ERROR) gl_fail(r, CLEARTTY_DEPENDENCY_ERROR);
-    return (cleartty_status)InterlockedCompareExchange(&r->status, 0, 0);
+    return (cleartty_status)state_load(&r->status);
 }
 
 static GLuint gl_shader(cleartty_gl_renderer *r, GLenum type, GLsizei count, const char *const *sources) {
@@ -511,7 +512,7 @@ static cleartty_status gl_enter(void *context) {
         r->context != NULL || wglGetCurrentContext() != NULL)
         return CLEARTTY_INVALID_STATE;
     r->owner = GetCurrentThreadId();
-    InterlockedExchange(&r->status, CLEARTTY_OK);
+    state_exchange(&r->status, CLEARTTY_OK);
     r->dc = GetDC((HWND)r->config.native_window);
     if (r->dc == NULL) goto failure;
     pfd.nSize = sizeof(pfd);
@@ -982,6 +983,7 @@ cleartty_status cleartty_gl_renderer_create(const cleartty_gl_renderer_config *c
     cleartty_status allocation_status=array_allocate(config->allocator,1u,sizeof(*r),&storage,&bytes);
     if (allocation_status!=CLEARTTY_OK) return allocation_status;
     r=storage; r->object_allocator=config->allocator;
+    state_init(&r->status, CLEARTTY_OK);
     r->config = *config;
     r->gpu_budget = config->gpu_budget;
     r->cursor_style = CLEARTTY_CURSOR_STEADY_UNDERLINE;
@@ -1247,7 +1249,7 @@ cleartty_status cleartty_gl_renderer_read_pixels(cleartty_gl_renderer *r, uint32
 
 cleartty_status cleartty_gl_renderer_last_status(cleartty_gl_renderer *r) {
     return r == NULL ? CLEARTTY_INVALID_ARGUMENT :
-        (cleartty_status)InterlockedCompareExchange(&r->status, 0, 0);
+        (cleartty_status)state_load(&r->status);
 }
 
 cleartty_status cleartty_gl_renderer_destroy(cleartty_gl_renderer *r) {

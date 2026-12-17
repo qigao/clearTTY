@@ -14,6 +14,8 @@
 #include "source_internal.h"
 
 cleartty_status font_admit_bdf(stl_allocator allocator,vstr bytes, FT_Face face);
+cleartty_status font_select_bdf(stl_allocator allocator, vstr bytes, uint32_t weight,
+    uint32_t pixels, bool *matched);
 /* Owns <=64MiB backend bytes plus NUL on BDF success; empty means non-BDF.
  * FT faces borrow the result. Close only after destroying every such face;
  * copied allocator context/code outlive that close. Input stays immutable

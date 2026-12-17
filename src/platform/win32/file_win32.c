@@ -1,4 +1,7 @@
 #include "file_win32.h"
+#include "../file_internal.h"
+#include <io.h>
+#include <fcntl.h>
 #include "../../common/owned_bytes_internal.h"
 #include <windows.h>
 #include <stdlib.h>
@@ -260,75 +263,34 @@ cleanup:
     return status;
 }
 
-static cleartty_status win32_read_file_impl(stl_allocator allocator, const char *path, size_t max_bytes,
-    vstr *out,win32_source *source) {
-    if (!allocator_valid(allocator) || path == NULL || path[0] == '\0' || max_bytes == 0u || out == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    if (out->data != NULL || out->len != 0u) return CLEARTTY_INVALID_STATE;
-    int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-    if (units <= 0) return CLEARTTY_INVALID_DATA;
-    if (units > FILE_MAX_PATH_UNITS+1) return CLEARTTY_CAPACITY_EXCEEDED;
-    void *storage = NULL; size_t wide_bytes;
-    cleartty_status status = array_allocate(allocator, (size_t)units, sizeof(wchar_t), &storage, &wide_bytes);
-    if (status != CLEARTTY_OK) return status;
-    wchar_t *wide = storage;
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, units) != units) {
-        allocator.deallocate(allocator.context, wide, wide_bytes); return CLEARTTY_INVALID_DATA;
-    }
-    HANDLE file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+/* Config replacement needs the volume and file ID of the open object, and
+ * must exclude concurrent writers until the entire snapshot has been read. */
+static cleartty_status read_config_handle(stl_allocator allocator, const wchar_t *path,
+    size_t maximum, win32_source *source) {
+    HANDLE handle = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    allocator.deallocate(allocator.context, wide, wide_bytes);
-    if (file == INVALID_HANDLE_VALUE) return CLEARTTY_IO_ERROR;
+    if (handle == INVALID_HANDLE_VALUE) return CLEARTTY_IO_ERROR;
     LARGE_INTEGER size;
-    FILE_ID_INFO info = {0};
-    char *bytes = NULL; size_t length = 0u,allocated_bytes = 0u;
-    status = CLEARTTY_OK;
-    if (GetFileType(file) != FILE_TYPE_DISK || !GetFileSizeEx(file, &size)) status = CLEARTTY_IO_ERROR;
-    else if (size.QuadPart < 0) status = CLEARTTY_INVALID_DATA;
-    else if ((uint64_t)size.QuadPart > max_bytes || (uint64_t)size.QuadPart >= SIZE_MAX) status = CLEARTTY_CAPACITY_EXCEEDED;
-    else if (source != NULL && !GetFileInformationByHandleEx(file, FileIdInfo, &info, sizeof(info))) status = CLEARTTY_DEPENDENCY_ERROR;
-    else {
-        length = (size_t)size.QuadPart; size_t offset = 0u;
-        void *payload = NULL;
-        status = array_allocate(allocator,length+1u,1u,&payload,&allocated_bytes);
-        if (status == CLEARTTY_OK) bytes = payload;
-        while (status == CLEARTTY_OK && offset < length) {
-            size_t remaining = length - offset;
-            DWORD count, chunk = (DWORD)(remaining > 1024u * 1024u ? 1024u * 1024u : remaining);
-            if (!ReadFile(file, bytes + offset, chunk, &count, NULL) || count == 0u) status = CLEARTTY_IO_ERROR;
-            else offset += count;
-        }
-        if (status == CLEARTTY_OK) {
-            char extra; DWORD count;
-            if (!ReadFile(file, &extra, 1u, &count, NULL) || count != 0u) status = CLEARTTY_IO_ERROR;
+    FILE_ID_INFO info;
+    cleartty_status status = CLEARTTY_IO_ERROR;
+    if (GetFileType(handle) == FILE_TYPE_DISK && GetFileSizeEx(handle, &size) && size.QuadPart >= 0) {
+        if (!GetFileInformationByHandleEx(handle, FileIdInfo, &info, sizeof(info))) status = CLEARTTY_DEPENDENCY_ERROR;
+        else {
+            const int fd = _open_osfhandle((intptr_t)handle, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+            if (fd >= 0) {
+                cleartty_owned_bytes bytes = {0};
+                status = read_file_descriptor(allocator, fd, (uint64_t)size.QuadPart, maximum, &bytes);
+                if (status != CLEARTTY_OK) return status;
+                source->text = bytes.bytes;
+                source->device = info.VolumeSerialNumber;
+                memcpy(&source->object, info.FileId.Identifier, sizeof(source->object));
+                memcpy(&source->object_high, info.FileId.Identifier + sizeof(source->object), sizeof(source->object_high));
+                return CLEARTTY_OK;
+            }
         }
     }
-    if (!CloseHandle(file) && status == CLEARTTY_OK) status = CLEARTTY_IO_ERROR;
-    if (status == CLEARTTY_OK) {
-        *out = vstr_from_buf(bytes,length);
-        if (source != NULL) {
-            source->device = info.VolumeSerialNumber;
-            memcpy(&source->object, info.FileId.Identifier, sizeof(source->object));
-            memcpy(&source->object_high, info.FileId.Identifier + sizeof(source->object), sizeof(source->object_high));
-        }
-    }
-    else if (bytes != NULL) allocator.deallocate(allocator.context,bytes,allocated_bytes);
+    CloseHandle(handle);
     return status;
-}
-
-cleartty_status win32_read_file(stl_allocator allocator,const char *path,size_t max_bytes,win32_file *out) {
-    if (!allocator_valid(allocator) || out == NULL || path == NULL || path[0] == '\0' || max_bytes == 0u) return CLEARTTY_INVALID_ARGUMENT;
-    if (out->bytes.data != NULL || out->bytes.len != 0u || out->allocator.context != NULL ||
-        out->allocator.allocate != NULL || out->allocator.deallocate != NULL) return CLEARTTY_INVALID_STATE;
-    vstr bytes = {0};
-    cleartty_status status = win32_read_file_impl(allocator,path,max_bytes,&bytes,NULL);
-    if (status == CLEARTTY_OK) *out = (win32_file){bytes,allocator};
-    return status;
-}
-
-void win32_file_destroy(win32_file *file) {
-    if (file->bytes.data != NULL)
-        file->allocator.deallocate(file->allocator.context,(void *)file->bytes.data,file->bytes.len+1u);
-    *file = (win32_file){0};
 }
 
 cleartty_status win32_read_source(stl_allocator allocator, const char *path, size_t max_bytes, win32_source *out) {
@@ -367,7 +329,7 @@ cleartty_status win32_read_source(stl_allocator allocator, const char *path, siz
         status = CLEARTTY_INVALID_DATA; goto cleanup;
     }
     win32_source candidate = {.allocator=allocator};
-    status = win32_read_file_impl(allocator, canonical, max_bytes, &candidate.text,&candidate);
+    status = read_config_handle(allocator, full, max_bytes, &candidate);
     if (status == CLEARTTY_OK) { candidate.path = vstr_from_buf(canonical,canonical_bytes-1u); canonical = NULL; *out = candidate; }
 cleanup:
     if (canonical != NULL) allocator.deallocate(allocator.context,canonical,canonical_bytes);

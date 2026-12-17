@@ -1,6 +1,8 @@
 #ifndef CLEARTTY_GCANVAS_SETTINGS_MENU_WIN32_HPP
 #define CLEARTTY_GCANVAS_SETTINGS_MENU_WIN32_HPP
 
+struct GLFWwindow;
+
 namespace cleartty {
 
 #ifdef _WIN32
@@ -12,8 +14,7 @@ public:
     SettingsMenuHook(const SettingsMenuHook&) = delete;
     SettingsMenuHook& operator=(const SettingsMenuHook&) = delete;
 
-    // Attach immediately after creating this window's OpenGL context.
-    bool attach_title_menu();
+    bool attach_title_menu(GLFWwindow* native);
     bool take_title_menu_request();
 
 private:

@@ -1,9 +1,9 @@
+#include "../src/platform/file_internal.h"
 /* Compile the actual private CLI text path into the fixture; retain the
  * subprocess scenarios for the shipped entry point and OS handles. */
 #define wmain checker_fixture_entry
 #include "../src/apprt/win32/config_check.c"
 #undef wmain
-#include "../src/platform/win32/file_win32.h"
 #include "bdf_font_fixture.h"
 #include "font_style_fixture.h"
 #include "allocation_fixture.h"
@@ -13,7 +13,7 @@
 #include <wchar.h>
 
 static tstr directory,ini_path,font_path,key_path,output_path,error_path,configuration,command;
-static win32_file output,errors;
+static cleartty_owned_bytes output,errors;
 static tstr include_directory,include_path;
 static tstr style_paths[3];
 static hb_blob_t *blob;
@@ -89,8 +89,8 @@ cleanup:
     if (job != NULL) { (void)CloseHandle(job); job = NULL; }
     if (process != NULL) { (void)WaitForSingleObject(process,5000u); (void)CloseHandle(process); process = NULL; }
     if (ok) {
-        cleartty_status a = win32_read_file(cleartty_heap_allocator(),output_path,256u*1024u,&output);
-        cleartty_status b = win32_read_file(cleartty_heap_allocator(),error_path,256u*1024u,&errors);
+        cleartty_status a = read_regular_file(cleartty_heap_allocator(),output_path,256u*1024u,&output);
+        cleartty_status b = read_regular_file(cleartty_heap_allocator(),error_path,256u*1024u,&errors);
         info("checker captured output=%d errors=%d",(int)a,(int)b);
         ok = a == CLEARTTY_OK && b == CLEARTTY_OK;
         if (ok && *code != 0u && errors.bytes.len != 0u) info("checker stderr=%s",errors.bytes.data);
@@ -140,7 +140,7 @@ suite("configuration preflight executable") {
         tstr_free(directory); tstr_free(ini_path); tstr_free(font_path); tstr_free(key_path); tstr_free(output_path); tstr_free(error_path);
         directory = ini_path = font_path = key_path = output_path = error_path = NULL;
         tstr_free(include_directory); tstr_free(include_path); include_directory = include_path = NULL;
-        tstr_free(configuration); win32_file_destroy(&output); win32_file_destroy(&errors); tstr_free(command); tstr_free(arguments);
+        tstr_free(configuration); cleartty_owned_bytes_destroy(&output); cleartty_owned_bytes_destroy(&errors); tstr_free(command); tstr_free(arguments);
         configuration = command = arguments = NULL; hb_blob_destroy(blob); blob = NULL;
     }
     it("prints help without opening a session") {

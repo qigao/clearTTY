@@ -4,6 +4,7 @@ extern "C" {
 #include "../../platform/config_file_internal.h"
 #include <cleartty/font_discovery.h>
 #include <ini_parser.h>
+#include <file/fs.h>
 }
 
 #include <charconv>
@@ -148,8 +149,8 @@ std::vector<SettingOption> themes(const cleartty_config_file& root, const cleart
         for (const auto& directory : directories) {
             if (directory.empty()) continue;
             auto path = directory / preset.value;
-            std::error_code error;
-            if (!fs::is_regular_file(path, error)) continue;
+            fs_stat_t info{};
+            if (fs_stat(path.u8string().c_str(), &info) != 0 || !info.is_file) continue;
             const auto relative = path.lexically_relative(base);
             const auto value = (relative.empty() ? path : relative).generic_u8string();
             options.push_back({preset.label, value});

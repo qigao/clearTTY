@@ -14,7 +14,8 @@
 #include "win32/file_win32.h"
 #include <windows.h>
 #else
-#include "posix/file_posix_internal.h"
+#include "file_internal.h"
+#include <sys/stat.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -38,8 +39,20 @@ static cleartty_status read_source(stl_allocator allocator, const char *path,
     cleartty_status status = cleartty_owned_bytes_copy(allocator, vstr_from_cstr(canonical),
         CLEARTTY_CONFIG_MAX_PATH_BYTES, &filename);
     free(canonical);
-    if (status == CLEARTTY_OK) status = posix_read_file(allocator, filename.bytes.data,
-        max_bytes, &bytes, &info);
+    if (status == CLEARTTY_OK) {
+        // Read the same object whose identity is used for include cycles and replacement.
+        int fd;
+        do { fd = open(filename.bytes.data, O_RDONLY | O_CLOEXEC | O_NONBLOCK); } while (fd < 0 && errno == EINTR);
+        if (fd < 0) status = CLEARTTY_IO_ERROR;
+        else {
+            int result;
+            do { result = fstat(fd, &info); } while (result != 0 && errno == EINTR);
+            if (result != 0 || !S_ISREG(info.st_mode) || info.st_size < 0) {
+                (void)fs_close(fd);
+                status = CLEARTTY_IO_ERROR;
+            } else status = read_file_descriptor(allocator, fd, (uint64_t)info.st_size, max_bytes, &bytes);
+        }
+    }
     if (status == CLEARTTY_OK) *out = (cleartty_config_file){filename.bytes, bytes.bytes,
         (uint64_t)info.st_dev, (uint64_t)info.st_ino, 0, allocator};
     else cleartty_owned_bytes_destroy(&filename);
@@ -49,7 +62,9 @@ static cleartty_status read_source(stl_allocator allocator, const char *path,
 
 cleartty_status native_config_read(void *context, vstr parent, vstr name,
     size_t max_bytes, cleartty_config_file *out) {
+    if (!context || !out || !max_bytes) return CLEARTTY_INVALID_ARGUMENT;
     const stl_allocator allocator = *(const stl_allocator *)context;
+    if (!allocator_valid(allocator)) return CLEARTTY_INVALID_ARGUMENT;
     cleartty_owned_bytes path = {0};
     cleartty_status status = config_path_admit(name);
     if (status == CLEARTTY_OK) status = parent.len != 0 ? config_owned_path(allocator, name, parent, &path)
@@ -93,19 +108,18 @@ static cleartty_status replace_config(stl_allocator allocator, const cleartty_co
         else {
             size_t offset = 0;
             while (offset < contents.len && status == CLEARTTY_OK) {
-                ssize_t count = write(fd, contents.data + offset, contents.len - offset);
-                if (count < 0 && errno == EINTR) continue;
+                int count = fs_write(fd, contents.data + offset, contents.len - offset);
                 if (count <= 0) status = CLEARTTY_IO_ERROR;
                 else offset += (size_t)count;
             }
             if (status == CLEARTTY_OK && fchmod(fd, mode.st_mode & 0777) != 0) status = CLEARTTY_IO_ERROR;
-            if (close(fd) != 0) status = CLEARTTY_IO_ERROR;
+            if (fs_close(fd) != 0) status = CLEARTTY_IO_ERROR;
             if (status == CLEARTTY_OK) {
                 fs_replace_state_t state;
                 if (fs_replace_durable(staging, expected->path.data, &state) != 0) status = CLEARTTY_IO_ERROR;
                 *published = state != SALTS_FS_REPLACE_NOT_PUBLISHED;
             }
-            if (!*published) (void)unlink(staging);
+            if (!*published) (void)fs_unlink(staging);
         }
     }
 #endif

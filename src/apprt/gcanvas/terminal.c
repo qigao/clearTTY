@@ -58,6 +58,7 @@ const char *canvas_terminal_open(canvas_terminal **out, const canvas_launch *lau
     if (launch->history_sink) options.history_sink = *launch->history_sink;
     options.directory = vstr_from_cstr(launch->directory);
 #ifdef _WIN32
+    options.output_sink = (cleartty_output_sink){launch->output_context, launch->output};
     options.command_line = vstr_from_cstr(launch->command_line != NULL ? launch->command_line : launch->argv[0]);
 #else
     char *shell_command[] = {"/bin/sh", "-c", (char *)launch->command_line, NULL};

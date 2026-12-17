@@ -1,7 +1,7 @@
 #include "settings.h"
 #include "text_scratch_win32.h"
 #include "../../control/keybind_source.h"
-#include "../../platform/win32/file_win32.h"
+#include "../../platform/file_internal.h"
 #include <cleartty/font_families.h>
 #include <cleartty/system_theme.h>
 #include <unicode.h>
@@ -188,7 +188,7 @@ int wmain(int argc, wchar_t **argv) {
     if (sink == NULL || tlog_add_sink(log,sink) != 0) { if (sink != NULL) sink_destroy(sink); tlog_destroy(log); return 1; }
     cleartty_status status = CLEARTTY_OK; const char *phase = "arguments";
     cleartty_owned_bytes path={0},text={0},keys_path={0};
-    win32_file keys_text = {0};
+    cleartty_owned_bytes keys_text = {0};
     cleartty_config config; cleartty_config_source *source = NULL; cleartty_config_diagnostic diagnostic = {0};
     app_font_assets assets = {0}; cleartty_font *font = NULL; uint32_t dpi = 0u;
     check_cluster clusters[CHECK_CLUSTERS]; size_t cluster_count = 0u,missing = 0u;
@@ -230,7 +230,7 @@ int wmain(int argc, wchar_t **argv) {
     phase = "keybindings"; field = vstr_from_cstr("app.keybinds");
     if (!vstr_empty(config.app.keybinds)) {
         status = app_owned_path(allocator,config.app.keybinds,vstr_from_cstr(cleartty_config_keybinds_origin(source)),&keys_path);
-        if (status == CLEARTTY_OK) status = win32_read_file(allocator,keys_path.bytes.data,CLEARTTY_INPUT_MAX_KEY_SOURCE_BYTES,&keys_text);
+        if (status == CLEARTTY_OK) status = read_regular_file(allocator,keys_path.bytes.data,CLEARTTY_INPUT_MAX_KEY_SOURCE_BYTES,&keys_text);
         cleartty_keybind_table keys;
         if (status == CLEARTTY_OK) status = keybind_source_parse(keys_path.bytes,keys_text.bytes,&keys);
         if (status != CLEARTTY_OK) goto done;
@@ -273,6 +273,6 @@ done:
     }
     cleartty_font_destroy(font); app_font_assets_destroy(&assets);
     cleartty_config_source_destroy(source); cleartty_config_diagnostic_destroy(&diagnostic);
-    cleartty_owned_bytes_destroy(&path); cleartty_owned_bytes_destroy(&text); cleartty_owned_bytes_destroy(&keys_path); win32_file_destroy(&keys_text); tlog_destroy(log);
+    cleartty_owned_bytes_destroy(&path); cleartty_owned_bytes_destroy(&text); cleartty_owned_bytes_destroy(&keys_path); cleartty_owned_bytes_destroy(&keys_text); tlog_destroy(log);
     return status != CLEARTTY_OK ? 1 : missing != 0u ? 2 : 0;
 }

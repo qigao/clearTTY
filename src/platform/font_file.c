@@ -1,11 +1,13 @@
-#include "font_file_internal.h"
+#include "file_internal.h"
 #include "../font/asset_internal.h"
 
-cleartty_status native_font_asset_read(stl_allocator allocator, const char *path,
-    const font_face_query *query, cleartty_font_asset *out) {
+static cleartty_status asset_file(stl_allocator allocator, const char *path,
+    uint32_t weight, uint32_t pixels, cleartty_font_asset *out) {
+    cleartty_status status = font_asset_admit(allocator, weight, out);
+    if (status != CLEARTTY_OK) return status;
     if (path == NULL || path[0] == '\0') return CLEARTTY_INVALID_ARGUMENT;
     cleartty_owned_bytes file = {0};
-    cleartty_status status = native_font_file_read(allocator, path, &file);
+    status = read_regular_file(allocator, path, FONT_SOURCE_BYTES, &file);
     if (status != CLEARTTY_OK) return status;
     cleartty_font_asset candidate = {.bytes = file.bytes, .allocator = file.allocator};
     file = (cleartty_owned_bytes){0}; /* Move native bytes into the asset. */
@@ -22,18 +24,10 @@ cleartty_status native_font_asset_read(stl_allocator allocator, const char *path
         font_source_close(&decoded);
     }
     if (status == CLEARTTY_OK)
-        status = font_asset_select(allocator, &candidate, query);
+        status = font_asset_select(allocator, &candidate, weight, pixels);
     if (status == CLEARTTY_OK) *out = candidate;
     else cleartty_font_asset_destroy(&candidate);
     return status;
-}
-
-static cleartty_status asset_file(stl_allocator allocator, const char *path,
-    uint32_t weight, uint32_t pixels, cleartty_font_asset *out) {
-    const cleartty_status status = font_asset_admit(allocator, weight, out);
-    if (status != CLEARTTY_OK) return status;
-    const font_face_query query = {.match=FONT_FACE_FILE,.weight=weight,.pixels=pixels};
-    return native_font_asset_read(allocator, path, &query, out);
 }
 
 cleartty_status cleartty_font_asset_file(stl_allocator allocator, const char *path, uint32_t weight,

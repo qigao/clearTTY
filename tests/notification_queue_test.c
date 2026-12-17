@@ -10,7 +10,7 @@ suite("native notification queue ownership") {
     before_each() {
         io=(cleartty_termio){0}; memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
         io.allocator=allocation_probe_allocator(&memory);
-        InitializeCriticalSection(&io.terminal_lock);
+        check_equal(mtx_init(&io.terminal_lock, mtx_recursive), thrd_success);
         check_equal(notification_owner_init(&io.notices,io.allocator),CLEARTTY_OK);
         io.damage_event=CreateEventW(NULL,FALSE,FALSE,NULL); check_not_null(io.damage_event);
         check_equal(cleartty_notification_decode(vstr_from_cstr("9;accepted"),&value),CLEARTTY_OK);
@@ -19,7 +19,7 @@ suite("native notification queue ownership") {
     after_each() {
         notification_owner_discard(&io.notices,io.allocator);
         if (io.damage_event!=NULL) check_true(CloseHandle(io.damage_event)!=0);
-        DeleteCriticalSection(&io.terminal_lock);
+        mtx_destroy(&io.terminal_lock);
         check_equal(memory.live,(size_t)0u); check_equal(memory.used,(size_t)0u);
     }
     it("copies records without allocating and preserves output when empty") {

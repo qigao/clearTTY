@@ -2,18 +2,19 @@
   "targets": {
     "cleartty_native_config_file": {
       "kind": "static",
-      "when": {"config": "gcanvas"},
+      "when": {"config": ["gcanvas", "release"]},
       "sources": {"files": ["config_file.c"]},
-      "private": {"deps": ["cleartty_common", "cleartty_native_font_file", "cleartty_warnings"]}
+      "private": {"deps": ["cleartty_common", "cleartty_files", "cleartty_warnings"]}
     },
-    "cleartty_native_font_file": {
+    "cleartty_files": {
       "kind": "static",
       "when": { "os": ["windows", "linux", "macos"] },
-      "private": { "deps": ["cleartty_common", "cleartty_warnings"] },
+      "sources": {"files": ["file.c"]},
+      "private": { "deps": ["cleartty_common", "salts_core", "cleartty_warnings"] },
       "variants": [
         {
           "when": { "os": "windows" },
-          "sources": { "files": ["win32/file_win32.c", "win32/font_file_win32.c"] },
+          "sources": { "files": ["win32/file_win32.c"] },
           "private": {
             "deps": ["salts_unicode"],
             "libs": ["kernel32", "advapi32", "ktmw32"],
@@ -26,14 +27,61 @@
             }
           }
         },
-        {
-          "when": { "os": ["linux", "macos"] },
-          "sources": { "files": ["posix/font_file_posix.c"] }
-        },
         { "when": { "os": "linux" }, "private": { "defines": { "_GNU_SOURCE": null } } },
         { "when": { "os": "macos" }, "private": { "defines": { "_DARWIN_C_SOURCE": null } } }
       ],
       "install": {}
+    },
+    "gcanvas_font_discovery": {
+      "kind": "static",
+      "sources": {
+        "files": [
+          "$root/build/dependencies/gview-0.0.17/gcanvas/font_discovery/discovery.c"
+        ]
+      },
+      "public": {
+        "includeDirs": [
+          "$root/build/dependencies/gview-0.0.17/gcanvas/include"
+        ]
+      },
+      "private": {
+        "deps": [
+          "freetype"
+        ]
+      },
+      "install": {
+        "version": "0.0.17",
+        "headers": [
+          {
+            "from": "$root/build/dependencies/gview-0.0.17/gcanvas/include",
+            "to": "include/gcanvas-sdk"
+          }
+        ]
+      },
+      "when": {"config": ["release", "vt-fuzz"]},
+      "variants": [
+        {
+          "when": {"os": "windows"},
+          "sources": {"files": ["$root/build/dependencies/gview-0.0.17/gcanvas/font_discovery/win32.c"]},
+          "private": {"libs": ["gdi32"]}
+        },
+        {
+          "when": {"os": "linux"},
+          "sources": {"files": [
+            "$root/build/dependencies/gview-0.0.17/gcanvas/font_discovery/posix.c",
+            "$root/build/dependencies/gview-0.0.17/gcanvas/font_discovery/linux.c"
+          ]},
+          "private": {"defines": {"_POSIX_C_SOURCE": "200809L"}, "libs": ["fontconfig"]}
+        },
+        {
+          "when": {"os": "macos"},
+          "sources": {"files": [
+            "$root/build/dependencies/gview-0.0.17/gcanvas/font_discovery/posix.c",
+            "$root/build/dependencies/gview-0.0.17/gcanvas/font_discovery/darwin.c"
+          ]},
+          "private": {"defines": {"_DARWIN_C_SOURCE": null}, "linkFlags": ["-Wl,-framework,CoreText", "-Wl,-framework,CoreFoundation"]}
+        }
+      ]
     }
   }
 }

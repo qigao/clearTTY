@@ -14,18 +14,6 @@
 cleartty_status win32_full_path(stl_allocator allocator, vstr path, wchar_t **out,
     size_t *out_bytes, size_t *out_parent, uint32_t *native_error);
 
-typedef struct win32_file { vstr bytes; stl_allocator allocator; } win32_file;
-/* Synchronous exact UTF-8 path with W APIs, at most32768 UTF16 units incl NUL.
- * Required allocator owns path scratch and returned length+1 bytes (even empty
- * files), NUL beyond view length. max_bytes bounds content. Context/code outlive
- * result borrows and destroy; no live copies, moves clear source. Output must be
- * completely zero/empty. Only complete size/EOF/close success transfers storage;
- * failures preserve output and OOM/CAPACITY, retiring unpublished bytes. No native
- * handle survives, alternate encoding/path/allocator or retry. Example:
- * win32_file f={0}; read_file(a,path,limit,&f); consume(f.bytes); destroy(&f). */
-cleartty_status win32_read_file(stl_allocator allocator,const char *path,size_t max_bytes,win32_file *out);
-/* Exclusive retirement of a valid or zero result after all consumers stop. */
-void win32_file_destroy(win32_file *file);
 typedef struct win32_source {
     vstr path, text;
     uint64_t device, object, object_high;

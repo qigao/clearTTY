@@ -2,7 +2,7 @@
 #include "../../common/kitty_osc.h"
 #include "text_scratch_win32.h"
 #include <core/fmt.h>
-#include "../../platform/win32/file_win32.h"
+#include "../../platform/file_internal.h"
 #include <cleartty/image.h>
 #include <core/tlog.h>
 #include <windows.h>
@@ -73,7 +73,7 @@ int wmain(int argc, wchar_t **argv) {
     enum { ICAT_PATH_BYTES=4*32768 };
     cleartty_owned_bytes path={0}; char up_buffer[32],down_buffer[32]; vstr down={0};
     stl_allocator allocator=cleartty_heap_allocator();
-    win32_file contents = {0};
+    cleartty_owned_bytes contents = {0};
     icat_output output = {.handle = GetStdHandle(STD_OUTPUT_HANDLE)};
     DWORD console_mode = 0u;
     bool restore_mode = false;
@@ -102,7 +102,7 @@ int wmain(int argc, wchar_t **argv) {
     status=win32_text_utf8(allocator,filename,ICAT_PATH_BYTES,&path);
     if (status!=CLEARTTY_OK) goto done;
     phase = "image file read";
-    status=win32_read_file(allocator,path.bytes.data,CLEARTTY_IMAGE_MAX_SOURCE_BYTES,&contents);
+    status=read_regular_file(allocator,path.bytes.data,CLEARTTY_IMAGE_MAX_SOURCE_BYTES,&contents);
     if (status != CLEARTTY_OK) goto done;
     wchar_t transport[2];
     if (GetEnvironmentVariableW(KITTY_OSC_ENV,transport,2u) == 1u && transport[0] == L'1' &&
@@ -147,7 +147,7 @@ done:
     }
     if (status != CLEARTTY_OK)
         SALTS_LOG_ERRORF(log, "cleartty-icat", "{}: {}. Use --help for usage.", phase, cleartty_status_string(status));
-    win32_file_destroy(&contents); cleartty_owned_bytes_destroy(&path);
+    cleartty_owned_bytes_destroy(&contents); cleartty_owned_bytes_destroy(&path);
     tlog_flush(log); tlog_destroy(log);
     return status == CLEARTTY_OK ? 0 : status == CLEARTTY_INVALID_ARGUMENT ? 2 : 1;
 }

@@ -12,13 +12,14 @@ extern "C" {
 }
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
+#include <coro/coro.h>
 #include <cstdio>
 #include <deque>
 #include <filesystem>
+#include <file/fs.h>
 #include <functional>
 #include <stdexcept>
-#include <thread>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -64,7 +65,17 @@ struct Database {
     sqlite3* db = nullptr;
     void execute(const char* query) { check(sql.exec(db, query, nullptr, nullptr, nullptr)); }
     explicit Database(const std::filesystem::path& path) {
-        if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
+        std::filesystem::path directory = path.root_path();
+        const auto parent = path.parent_path().relative_path();
+        for (const auto& component : parent) {
+            directory /= component;
+            const auto utf8 = directory.u8string();
+            fs_stat_t info{};
+            if (fs_stat(utf8.c_str(), &info) == 0 && info.is_directory) continue;
+            if (fs_mkdir(utf8.c_str(), 0700) != 0 &&
+                (fs_stat(utf8.c_str(), &info) != 0 || !info.is_directory))
+                throw std::runtime_error("Cannot create history directory");
+        }
         try {
             check(sql.open(path.c_str(), &db));
             check(sql.busy(db, 1500));
@@ -109,30 +120,80 @@ std::filesystem::path database_path() {
     return local && *local ? std::filesystem::path(local) / "ClearTTY" / "history.sqlite3" : std::filesystem::path{};
 }
 
-// One FIFO per process orders committed batches, reads and session close.
-// A stalled disk has a finite queue and cannot block a PTY under its lock.
+// SQLite and the paging coroutine stay on the same worker. No SQLite
+// statement or queue lock is held while a page yields to a pending write.
 class Store {
     using Job = std::function<void(Database&)>;
-    struct Work { Job job; size_t bytes; };
-    std::mutex mutex_;
-    std::condition_variable wake_;
+    struct Work { Job job; size_t bytes; bool page; };
+    std::filesystem::path path_;
+    HistoryMutex mutex_;
+    cnd_t wake_{};
     std::deque<Work> queue_;
     size_t bytes_ = 0;
     bool stopping_ = false;
-    std::thread thread_;
-    void run(const std::filesystem::path& path) {
+    thrd_t thread_{};
+
+    static int start(void* context) noexcept {
+        static_cast<Store*>(context)->run();
+        return 0;
+    }
+    void signal() {
+        if (cnd_signal(&wake_) != thrd_success) std::abort();
+    }
+    Work take() {
+        auto work = std::move(queue_.front());
+        bytes_ -= work.bytes;
+        queue_.pop_front();
+        return work;
+    }
+    static void execute(Job& job, Database& db) noexcept {
+        try { job(db); }
+        catch (const std::exception& error) { std::fprintf(stderr, "ClearTTY history: %s\n", error.what()); }
+        catch (...) { std::fprintf(stderr, "ClearTTY history job failed\n"); }
+    }
+    struct PageJob { Job& job; Database& db; };
+    static void read_page(coro_t*, void* context) noexcept {
+        auto& page = *static_cast<PageJob*>(context);
+        execute(page.job, page.db);
+    }
+    void run() noexcept {
         try {
-            Database db(path);
+            Database db(path_);
+            std::unique_ptr<coro_t, decltype(&coro_destroy)> reader(nullptr, coro_destroy);
             for (;;) {
                 std::unique_lock lock(mutex_);
-                wake_.wait(lock, [&] { return stopping_ || !queue_.empty(); });
+                while (!stopping_ && queue_.empty()) mutex_.wait(wake_);
                 if (queue_.empty()) break;
-                auto work = std::move(queue_.front());
-                bytes_ -= work.bytes;
-                queue_.pop_front();
+                auto work = take();
                 lock.unlock();
-                try { work.job(db); }
-                catch (const std::exception& error) { std::fprintf(stderr, "%s\n", error.what()); }
+                if (!work.page) {
+                    execute(work.job, db);
+                    continue;
+                }
+                PageJob page{work.job, db};
+                if (reader && coro_reset(reader.get(), read_page, &page) != 0) reader.reset();
+                if (!reader) {
+                    const coro_opts_t options{1024 * 1024, 0, nullptr};
+                    reader.reset(coro_create(read_page, &page, &options));
+                }
+                if (!reader) {
+                    // A stack allocation failure still permits serial reads.
+                    execute(work.job, db);
+                    continue;
+                }
+                for (;;) {
+                    if (coro_resume(reader.get()) != 0)
+                        throw std::runtime_error("Cannot resume history reader");
+                    if (!coro_alive(reader.get())) break;
+                    // Service at most one committed batch per yield. Never
+                    // skip an earlier read or starve reflow under heavy output.
+                    std::unique_lock pending(mutex_);
+                    if (!queue_.empty() && !queue_.front().page) {
+                        auto write = take();
+                        pending.unlock();
+                        execute(write.job, db);
+                    }
+                }
             }
         } catch (const std::exception& error) {
             std::fprintf(stderr, "ClearTTY history: %s\n", error.what());
@@ -142,18 +203,26 @@ class Store {
         }
     }
 public:
-    explicit Store(std::filesystem::path path) : thread_([this, path] { run(path); }) {}
+    explicit Store(std::filesystem::path path) : path_(std::move(path)) {
+        if (cnd_init(&wake_) != thrd_success) throw std::runtime_error("Cannot initialize history wakeup");
+        if (thrd_create(&thread_, start, this) != thrd_success) {
+            cnd_destroy(&wake_);
+            throw std::runtime_error("Cannot start history storage");
+        }
+    }
     ~Store() {
         { std::lock_guard lock(mutex_); stopping_ = true; }
-        wake_.notify_one();
-        thread_.join();
+        signal();
+        int result;
+        if (thrd_join(thread_, &result) != thrd_success) std::abort();
+        cnd_destroy(&wake_);
     }
-    bool post(Job job, size_t bytes = 0) {
+    bool post(Job job, size_t bytes = 0, bool page = false) {
         std::lock_guard lock(mutex_);
-        if (stopping_ || bytes_ + bytes > 16 * 1024 * 1024) return false;
-        queue_.push_back({std::move(job), bytes});
+        if (stopping_ || bytes > 16 * 1024 * 1024 - bytes_) return false;
+        queue_.push_back({std::move(job), bytes, page});
         bytes_ += bytes;
-        wake_.notify_one();
+        signal();
         return true;
     }
 };
@@ -270,8 +339,9 @@ struct History::Page {
         state.cursor_visible = false;
     }
 
-    static std::shared_ptr<Page> read(Database& db, int64_t session, int64_t boundary,
-                                      bool newer, bool previous, uint16_t cols, uint16_t rows) {
+    static std::shared_ptr<Page> fetch(Database& db, int64_t session, int64_t boundary,
+                                       bool newer, bool previous, uint16_t cols, uint16_t rows,
+                                       std::vector<std::string>& lines, size_t& total) {
         Statement find(db, previous ?
             "SELECT id,started FROM sessions WHERE ended IS NOT NULL AND "
             "(ended,id)<(COALESCE((SELECT ended FROM sessions WHERE id=?1),'9999'),?1) "
@@ -288,8 +358,6 @@ struct History::Page {
         scan.bind(1, page->session);
         scan.bind(2, boundary);
         scan.bind(3, rows);
-        std::vector<std::string> lines;
-        size_t total = 0;
         while (scan.next()) {
             auto text = scan.text(1);
             // Bound transcript scratch space even for very narrow windows.
@@ -301,7 +369,18 @@ struct History::Page {
             else page->first = seq;
             lines.push_back(std::move(text));
         }
-        if (lines.empty()) return {};
+        return lines.empty() ? nullptr : page;
+    }
+
+    static std::shared_ptr<Page> read(Database& db, int64_t session, int64_t boundary,
+                                      bool newer, bool previous, uint16_t cols, uint16_t rows) {
+        std::vector<std::string> lines;
+        size_t total = 0;
+        auto page = fetch(db, session, boundary, newer, previous, cols, rows, lines, total);
+        if (!page) return {};
+        // The bounded page is now independent of the database. Both statements
+        // are finalized, so the worker can commit another session's output.
+        if (coro_running() && coro_yield() != 0) throw std::runtime_error("Cannot yield history reader");
         if (!newer) std::reverse(lines.begin(), lines.end());
         std::string text;
         text.reserve(total);
@@ -336,7 +415,10 @@ void History::request(int64_t session, int64_t boundary, bool newer, bool previo
         });
     keep_if_empty_ = previous;
     loading_ = task->get_future();
-    store().post([task](Database& db) { (*task)(db); });
+    if (!store().post([task](Database& db) { (*task)(db); }, 0, true)) {
+        unavailable_ = true;
+        leave();
+    }
 }
 
 void History::previous() {

@@ -1,6 +1,7 @@
 #include "terminal_font.h"
 
-#include "../../platform/font_file_internal.h"
+#include "../../platform/file_internal.h"
+#include "../../font/source_internal.h"
 #include "../../common/allocation_internal.h"
 #include "../../font/font_render_internal.h"
 #include <cleartty/font.h>
@@ -18,7 +19,7 @@ const char *canvas_font_open(const char *path, uint32_t pixel_height, int ligatu
         .atlas_height = CANVAS_ATLAS_EDGE, .max_columns = CANVAS_MAX_COLS,
         .ligatures = ligatures != 0
     };
-    cleartty_status status = native_font_file_read(allocator, path, &file);
+    cleartty_status status = read_regular_file(allocator, path, FONT_SOURCE_BYTES, &file);
     if (status == CLEARTTY_OK) status = cleartty_font_create(allocator, file.bytes, &options, out_font);
     cleartty_owned_bytes_destroy(&file);
     return status == CLEARTTY_OK ? NULL : cleartty_status_string(status);

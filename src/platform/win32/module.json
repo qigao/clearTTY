@@ -105,7 +105,7 @@
       "kind": "static",
       "sources": {
         "files": [
-          "font_discovery.c",
+          "../font_discovery.c",
           "../font_file.c",
           "file_watch_win32.c",
           "system_theme_win32.c",
@@ -143,7 +143,7 @@
         "deps": [
           "salts_unicode",
           "cleartty_warnings",
-          "cleartty_native_font_file"
+          "cleartty_files"
         ],
         "defines": {
           "WIN32_LEAN_AND_MEAN": null,
@@ -165,49 +165,9 @@
         "os": "windows"
       },
       "variants": [
-        {
-          "when": {"config": "release"},
-          "private": {
-            "deps": ["freetype", "gcanvas_font_discovery"],
-            "defines": {"CLEARTTY_GCANVAS_FONT_DISCOVERY": null}
-          }
-        }
+        {"when": {"config": ["release", "vt-fuzz"]}, "private": {"deps": ["gcanvas_font_discovery"]}},
+        {"when": {"config": "gcanvas"}, "private": {"deps": ["gcanvas_sdk_discovery"]}}
       ]
-    },
-    "gcanvas_font_discovery": {
-      "kind": "static",
-      "sources": {
-        "files": [
-          "$root/build/dependencies/gview-0.0.15/gcanvas/font_discovery/discovery.c",
-          "$root/build/dependencies/gview-0.0.15/gcanvas/font_discovery/win32.c"
-        ]
-      },
-      "public": {
-        "includeDirs": [
-          "$root/build/dependencies/gview-0.0.15/gcanvas/include"
-        ]
-      },
-      "private": {
-        "deps": [
-          "freetype"
-        ],
-        "libs": [
-          "gdi32"
-        ]
-      },
-      "install": {
-        "version": "0.0.15",
-        "headers": [
-          {
-            "from": "$root/build/dependencies/gview-0.0.15/gcanvas/include",
-            "to": "include/gcanvas-sdk"
-          }
-        ]
-      },
-      "when": {
-        "os": "windows",
-        "config": "release"
-      }
     }
   }
 }

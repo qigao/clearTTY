@@ -19,26 +19,28 @@ static cleartty_status asset_exact_strike(FT_Face face, uint32_t pixels, bool *m
     *matches = count == 1u; return CLEARTTY_OK;
 }
 cleartty_status font_asset_select(stl_allocator allocator, cleartty_font_asset *asset,
-    const font_face_query *query) {
-    const uint32_t requested = query->weight, pixels = query->pixels;
-    const vstr name_table = query->match == FONT_FACE_NAME_TABLE ? query->identity : (vstr){0};
-    bool postscript_seen = false;
+    uint32_t requested, uint32_t pixels) {
+    bool bdf;
+    cleartty_status status = font_select_bdf(allocator, asset->bytes, requested, pixels, &bdf);
+    if (status != CLEARTTY_OK) return status;
+    if (bdf) {
+        asset->face_index = 0;
+        asset->weight = requested;
+        return CLEARTTY_OK;
+    }
     FT_Library library = NULL;
     FT_Face base = NULL, face = NULL;
     FT_Long index, count;
     uint32_t best_distance = UINT32_MAX, best_weight = UINT32_MAX, best_index = 0u;
-    uint8_t *candidate_name = NULL; size_t candidate_bytes = 0u;
     ft_memory_owner memory; ft_memory_init(&memory, allocator);
-    font_decoded bdf_backend = {0};
     FT_Error error;
     bool best_bitmap = false, ambiguous = false;
     fnt_container winfonts;
-    cleartty_status status = font_collect_winfont(allocator,asset->bytes,&winfonts);
+    status = font_collect_winfont(allocator,asset->bytes,&winfonts);
     if (status != CLEARTTY_OK) return status;
-    status = font_prepare_bdf(allocator,asset->bytes,&bdf_backend);
-    if (status != CLEARTTY_OK) return status;
-    const FT_Byte *decoder_bytes = winfonts.count ? (const FT_Byte *)winfonts.fonts[0].bytes.data : (const FT_Byte *)(bdf_backend.bytes.data != NULL ? bdf_backend.bytes.data : asset->bytes.data);
-    size_t decoder_length = winfonts.count ? winfonts.fonts[0].bytes.len : bdf_backend.bytes.data != NULL ? bdf_backend.bytes.len : asset->bytes.len;
+    const vstr first = winfonts.count ? winfonts.fonts[0].bytes : asset->bytes;
+    const FT_Byte *decoder_bytes = (const FT_Byte *)first.data;
+    size_t decoder_length = first.len;
     status = CLEARTTY_INVALID_DATA;
     error = FT_New_Library(&memory.memory, &library);
     if (error != 0) { status = error == FT_Err_Out_Of_Memory ? CLEARTTY_OUT_OF_MEMORY : CLEARTTY_DEPENDENCY_ERROR; goto cleanup; }
@@ -50,34 +52,14 @@ cleartty_status font_asset_select(stl_allocator allocator, cleartty_font_asset *
     count = winfonts.count ? (FT_Long)winfonts.count : base->num_faces;
     if (count <= 0) goto cleanup;
     if (count > FONT_ASSET_MAX_FACES) { status = CLEARTTY_CAPACITY_EXCEEDED; goto cleanup; }
-    if (query->match == FONT_FACE_POSTSCRIPT && query->index != UINT32_MAX && query->index >= (uint32_t)count) goto cleanup;
-    if (name_table.len != 0u) {
-        void *storage = NULL;
-        status = array_allocate(allocator, name_table.len, 1u, &storage, &candidate_bytes);
-        if (status != CLEARTTY_OK) goto cleanup;
-        candidate_name = storage; status = CLEARTTY_INVALID_DATA;
-    }
     for (index = 0; index < count; ++index) {
         uint32_t weight, distance;
         bool match;
-        if (query->match == FONT_FACE_POSTSCRIPT && query->index != UINT32_MAX && (uint32_t)index != query->index) continue;
         const FT_Byte *selected_bytes = winfonts.count ? (const FT_Byte *)winfonts.fonts[index].bytes.data : decoder_bytes;
         size_t selected_length = winfonts.count ? winfonts.fonts[index].bytes.len : decoder_length;
         error = FT_New_Memory_Face(library, selected_bytes, (FT_Long)selected_length, winfonts.count ? 0 : index, &face);
         if (error != 0) { if (error == FT_Err_Out_Of_Memory) status = CLEARTTY_OUT_OF_MEMORY; goto cleanup; }
         if (memory.failure != CLEARTTY_OK) goto cleanup;
-        if (query->match == FONT_FACE_POSTSCRIPT) {
-            const char *name = FT_Get_Postscript_Name(face);
-            if (name == NULL || !vstr_eq(vstr_from_cstr(name), query->identity)) {
-                (void)FT_Done_Face(face); face = NULL;
-                continue;
-            }
-            if (postscript_seen || !FT_IS_SFNT(face) || !FT_IS_SCALABLE(face) ||
-                (face->style_flags & FT_STYLE_FLAG_ITALIC)) {
-                status = CLEARTTY_INVALID_DATA; goto cleanup;
-            }
-            postscript_seen = true;
-        }
         const char *format = FT_Get_Font_Format(face);
         if (format && strcmp(format,"PCF") == 0) {
             font_charset charset = {0}; status = font_pcf_charset(allocator,face,&charset); if (status != CLEARTTY_OK) goto cleanup;
@@ -86,21 +68,9 @@ cleartty_status font_asset_select(stl_allocator allocator, cleartty_font_asset *
         match = FT_IS_SCALABLE(face) != 0 || ((FT_IS_SFNT(face) || font_is_legacy(face)) && FT_HAS_FIXED_SIZES(face));
         weight = font_physical_weight(face);
         if (weight == 0u) goto cleanup;
-        if (name_table.len != 0u) {
-            FT_ULong length = 0u;
-            /* GDI can expose a variable wght instance while its unmodified
-             * OS/2 table still reports the physical default. The exact name
-             * table admits the collection face; the font owner applies axes. */
-            match = match && (weight == requested || FT_HAS_MULTIPLE_MASTERS(face)) &&
-                FT_Load_Sfnt_Table(face, FT_MAKE_TAG('n','a','m','e'), 0, NULL, &length) == 0 && length == name_table.len;
-            if (match) match = FT_Load_Sfnt_Table(face, FT_MAKE_TAG('n','a','m','e'), 0,
-                (FT_Byte *)candidate_name, &length) == 0 && length == name_table.len &&
-                memcmp(candidate_name, name_table.data, length) == 0;
-        } else if (query->match == FONT_FACE_FILE) {
-            match = match && face->family_name != NULL && base->family_name != NULL &&
-                vstr_ieq(vstr_from_cstr(face->family_name), vstr_from_cstr(base->family_name)) &&
-                (face->style_flags & FT_STYLE_FLAG_ITALIC) == (base->style_flags & FT_STYLE_FLAG_ITALIC);
-        }
+        match = match && face->family_name != NULL && base->family_name != NULL &&
+            vstr_ieq(vstr_from_cstr(face->family_name), vstr_from_cstr(base->family_name)) &&
+            (face->style_flags & FT_STYLE_FLAG_ITALIC) == (base->style_flags & FT_STYLE_FLAG_ITALIC);
         if (memory.failure != CLEARTTY_OK) goto cleanup;
         if (weight != requested && !FT_HAS_MULTIPLE_MASTERS(face)) match = false;
         bool bitmap = !FT_IS_SCALABLE(face) || FT_HAS_SBIX(face);
@@ -121,10 +91,8 @@ cleartty_status font_asset_select(stl_allocator allocator, cleartty_font_asset *
     asset->face_index = best_index; asset->weight = best_weight;
     status = CLEARTTY_OK;
 cleanup:
-    if (candidate_name != NULL) allocator.deallocate(allocator.context, candidate_name, candidate_bytes);
     if (face != NULL) (void)FT_Done_Face(face);
     if (base != NULL) (void)FT_Done_Face(base);
-    font_source_close(&bdf_backend);
     if (library != NULL) (void)FT_Done_Library(library);
     if (memory.bytes != 0u) abort();
     if (memory.failure != CLEARTTY_OK) status = memory.failure;

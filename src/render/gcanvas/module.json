@@ -25,10 +25,11 @@
         ]
       },
       "private": {
+        "includeDirs": ["$root/build/dependencies/gview-0.0.17/gcanvas/src"],
         "deps": [
           "cleartty_render",
           "cleartty_font",
-          "cleartty_native_font_file"
+          "cleartty_files"
         ]
       }
     },
@@ -75,6 +76,29 @@
         {
           "when": {"os": "macos", "arch": "arm64"},
           "provider": {"path": "${envPath:GCANVAS_ROOT}/macos-clang-arm64/share/slate/gcanvas_freetype/cleartty-pkg.json"}
+        }
+      ]
+    },
+    "gcanvas_sdk_discovery": {
+      "when": {
+        "config": "gcanvas"
+      },
+      "variants": [
+        {
+          "when": {"os": "windows", "arch": "x64"},
+          "provider": {"path": "${envPath:GCANVAS_ROOT}/windows-llvm-mingw-x64/share/slate/gcanvas_font_discovery/pkg.json"}
+        },
+        {
+          "when": {"os": "linux", "arch": "x64"},
+          "provider": {"path": "${envPath:GCANVAS_ROOT}/linux-clang-x64/share/slate/gcanvas_font_discovery/pkg.json"}
+        },
+        {
+          "when": {"os": "linux", "arch": "arm64"},
+          "provider": {"path": "${envPath:GCANVAS_ROOT}/linux-clang-arm64/share/slate/gcanvas_font_discovery/pkg.json"}
+        },
+        {
+          "when": {"os": "macos", "arch": "arm64"},
+          "provider": {"path": "${envPath:GCANVAS_ROOT}/macos-clang-arm64/share/slate/gcanvas_font_discovery/pkg.json"}
         }
       ]
     }

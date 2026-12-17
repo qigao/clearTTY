@@ -31,15 +31,15 @@ suite("native browse selection owner") {
         io = (cleartty_termio){0}; memory = (allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
         state = (cleartty_browse_state){.cursor={{23u,42u},42u,true}};
         snapshot = (cleartty_render_state){0};
-        InitializeCriticalSection(&io.terminal_lock);
+        check_equal(mtx_init(&io.terminal_lock, mtx_recursive), thrd_success);
         check_equal(cleartty_terminal_init_with_history(allocation_probe_allocator(&memory),&io.terminal,4u,8u,3u),CLEARTTY_OK);
         io.damage_event = CreateEventW(NULL,FALSE,FALSE,NULL); check_not_null(io.damage_event);
-        io.lifecycle = TERMIO_RUNNING;
+        state_exchange(&io.lifecycle, TERMIO_RUNNING);
     }
     after_each() {
         if (io.damage_event != NULL) check_true(CloseHandle(io.damage_event) != 0);
         cleartty_render_state_destroy(&snapshot); cleartty_preedit_destroy(io.preedit);
-        cleartty_terminal_destroy(&io.terminal); DeleteCriticalSection(&io.terminal_lock);
+        cleartty_terminal_destroy(&io.terminal); mtx_destroy(&io.terminal_lock);
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
     it("observes without waking and idempotently enters and leaves without allocation") {
@@ -198,7 +198,7 @@ suite("native browse selection owner") {
         check_equal(browse_test_move(&io,CLEARTTY_TEXT_LEFT,1u,&state),CLEARTTY_INVALID_STATE);
         check_equal(browse_test_select(&io,CLEARTTY_SELECT_WORD,&state),CLEARTTY_INVALID_STATE);
         check_equal(browse_test_op(&io,CLEARTTY_BROWSE_CLEAR,&state),CLEARTTY_INVALID_STATE);
-        io.lifecycle = TERMIO_STOPPED;
+        state_exchange(&io.lifecycle, TERMIO_STOPPED);
         check_equal(browse_test_op(&io,CLEARTTY_BROWSE_GET,&state),CLEARTTY_INVALID_STATE);
         check_equal(state.cursor.point.row,23u); check_false(io.terminal.screen._browse.active);
         check_equal(WaitForSingleObject(io.damage_event,0u),(DWORD)WAIT_TIMEOUT);

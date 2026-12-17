@@ -18,6 +18,7 @@
       },
       "private": {
         "deps": [
+          "cleartty_native_config_file",
           "cleartty_warnings"
         ],
         "libs": [
@@ -42,6 +43,7 @@
       },
       "private": {
         "deps": [
+          "release_link",
           "cleartty_platform",
           "cleartty_warnings"
         ],
@@ -88,6 +90,7 @@
       },
       "private": {
         "deps": [
+          "release_link",
           "cleartty_app_settings",
           "salts_unicode",
           "cleartty_warnings"

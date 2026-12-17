@@ -18,14 +18,14 @@ suite("native OSC133 semantic actions") {
     static size_t length;
     before_each() {
         io = (cleartty_termio){0}; memory = (allocation_probe){.limit = SIZE_MAX,.failure = STL_OUT_OF_MEMORY};
-        InitializeCriticalSection(&io.terminal_lock);
+        check_equal(mtx_init(&io.terminal_lock, mtx_recursive), thrd_success);
         check_equal(cleartty_terminal_init_with_history(allocation_probe_allocator(&memory),&io.terminal,4u,12u,4u),CLEARTTY_OK);
         io.damage_event = CreateEventW(NULL,FALSE,FALSE,NULL); check_not_null(io.damage_event);
-        io.lifecycle = TERMIO_RUNNING;
+        state_exchange(&io.lifecycle, TERMIO_RUNNING);
     }
     after_each() {
         if (io.damage_event != NULL) check_true(CloseHandle(io.damage_event) != 0);
-        cleartty_terminal_destroy(&io.terminal); DeleteCriticalSection(&io.terminal_lock);
+        cleartty_terminal_destroy(&io.terminal); mtx_destroy(&io.terminal_lock);
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
     it("keeps an absent query inert and does not wake or allocate") {
@@ -74,9 +74,9 @@ suite("native OSC133 semantic actions") {
         bool changed = true;
         check_equal(cleartty_termio_shell_action(NULL,true,true,&changed),CLEARTTY_INVALID_ARGUMENT);
         check_equal(cleartty_termio_shell_action(&io,true,true,NULL),CLEARTTY_INVALID_ARGUMENT);
-        io.lifecycle = TERMIO_STOPPED;
+        state_exchange(&io.lifecycle, TERMIO_STOPPED);
         check_equal(cleartty_termio_shell_action(&io,true,true,&changed),CLEARTTY_INVALID_STATE); check_true(changed);
-        io.lifecycle = TERMIO_RUNNING; io.terminal.screen.semantic_marks[0] = 0x80u;
+        state_exchange(&io.lifecycle, TERMIO_RUNNING); io.terminal.screen.semantic_marks[0] = 0x80u;
         check_equal(cleartty_termio_shell_action(&io,true,true,&changed),CLEARTTY_INVALID_STATE); check_true(changed);
         check_false(io.selected.selection.active);
     }

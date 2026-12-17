@@ -48,6 +48,14 @@ enum {
  * The shell and directory strings are borrowed through open only. */
 CLEARTTY_EMBED_API const char *cleartty_embed_open(cleartty_embedded_terminal **out, const char *shell,
     const char *directory, uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height);
+#ifdef _WIN32
+/* Receive borrowed ConPTY bytes on the reader thread. The callback must
+ * return promptly. Its context must live through cleartty_embed_close. */
+CLEARTTY_EMBED_API const char *cleartty_embed_open_observed(cleartty_embedded_terminal **out,
+    const char *shell, const char *directory, uint16_t cols, uint16_t rows,
+    uint32_t cell_width, uint32_t cell_height,
+    void (*output)(void *, const char *, size_t), void *context);
+#endif
 CLEARTTY_EMBED_API void cleartty_embed_close(cleartty_embedded_terminal *terminal);
 CLEARTTY_EMBED_API const char *cleartty_embed_resize(cleartty_embedded_terminal *terminal, uint16_t cols, uint16_t rows);
 /* The snapshot and its cells are valid through the next snapshot, resize or close. */
@@ -61,6 +69,14 @@ CLEARTTY_EMBED_API const char *cleartty_embed_text(cleartty_embedded_terminal *t
  * Text and C0 controls are delivered through cleartty_embed_text. */
 CLEARTTY_EMBED_API const char *cleartty_embed_key(cleartty_embedded_terminal *terminal, uint32_t key, uint32_t mods);
 CLEARTTY_EMBED_API const char *cleartty_embed_paste(cleartty_embedded_terminal *terminal, char *bytes, size_t size);
+enum {
+    CLEARTTY_EMBED_MOUSE_PRESS, CLEARTTY_EMBED_MOUSE_RELEASE,
+    CLEARTTY_EMBED_MOUSE_MOVE, CLEARTTY_EMBED_MOUSE_WHEEL
+};
+/* Zero-based cell. Buttons are left/middle/right/none (0..3), wheel up/down (0/1).
+ * On success, sent=false leaves the gesture to the embedding UI. */
+CLEARTTY_EMBED_API const char *cleartty_embed_mouse(cleartty_embedded_terminal *terminal,
+    uint32_t kind, uint32_t button, uint32_t row, uint32_t col, uint32_t mods, bool *sent);
 CLEARTTY_EMBED_API const char *cleartty_embed_scroll(cleartty_embedded_terminal *terminal, int64_t rows);
 CLEARTTY_EMBED_API const char *cleartty_embed_select(cleartty_embedded_terminal *terminal, uint32_t row, uint32_t col);
 CLEARTTY_EMBED_API const char *cleartty_embed_drag(cleartty_embedded_terminal *terminal, uint32_t row, uint32_t col,

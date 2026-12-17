@@ -76,9 +76,9 @@ suite("real ConPTY synchronized output") {
         volatile LONG replies = 0;
         check_equal(cleartty_termio_enqueue_input(io,(const uint8_t *)"g",1u),CLEARTTY_OK);
         check_equal(sync_output_wait_title(io,"sync-held"),CLEARTTY_OK);
-        EnterCriticalSection(&io->terminal_lock);
+        termio_lock(&io->terminal_lock);
         cleartty_status bound = cleartty_vt_parser_set_reply(&io->terminal.parser,(void *)&replies,sync_output_refuse_reply);
-        LeaveCriticalSection(&io->terminal_lock);
+        termio_unlock(&io->terminal_lock);
         check_equal(bound,CLEARTTY_OK);
         check_equal(cleartty_termio_enqueue_input(io,(const uint8_t *)"q",1u),CLEARTTY_OK);
         ULONGLONG until = GetTickCount64()+3000u;
@@ -89,9 +89,9 @@ suite("real ConPTY synchronized output") {
             Sleep(2u);
         } while (GetTickCount64() < until);
         check_equal(status,CLEARTTY_IO_ERROR);
-        EnterCriticalSection(&io->terminal_lock);
+        termio_lock(&io->terminal_lock);
         bool held = cleartty_screen_synchronized_output(&io->terminal.screen);
-        LeaveCriticalSection(&io->terminal_lock);
+        termio_unlock(&io->terminal_lock);
         check_false(held);
         size_t copied;
         check_equal(cleartty_termio_sync_render_state(io,&state,&copied),CLEARTTY_OK);

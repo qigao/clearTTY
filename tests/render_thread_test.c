@@ -243,15 +243,17 @@ suite("native worker notification failure") {
         check_true(wait_for_ready_copy(io));
         worker = calloc(1u, sizeof(*worker)); check_not_null(worker);
         worker->allocator = cleartty_heap_allocator();
-        worker->requests.source = io; worker->enter_status = CLEARTTY_INVALID_STATE;
-        worker->force_redraw = 1;
+        worker->requests.source = io;
+        render_init_state(worker);
+        worker->finished_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+        check_not_null(worker->finished_event);
         check_equal(cleartty_render_scene_init(cleartty_heap_allocator(), &worker->scene,
             cleartty_native_render_source_backend(worker), io), CLEARTTY_OK);
         check_equal(cleartty_render_pipeline_init(cleartty_heap_allocator(), &worker->pipeline, &backend, 24u, 80u), CLEARTTY_OK);
     }
     after_each() {
         if (worker != NULL && worker->thread == NULL)
-            InterlockedExchange(&worker->lifecycle, CLEARTTY_RENDER_WORKER_STOPPED);
+            state_exchange(&worker->lifecycle, CLEARTTY_RENDER_WORKER_STOPPED);
         cleartty_render_thread_destroy(worker); worker = NULL;
         cleartty_termio_destroy(io); io = NULL;
     }
@@ -261,9 +263,7 @@ suite("native worker notification failure") {
         worker->ready_event = CreateSemaphoreW(NULL, 0, 1, NULL);
         worker->presented_event = CreateEventW(NULL, FALSE, FALSE, NULL);
         check_not_null(worker->ready_event); check_not_null(worker->presented_event);
-        worker->lifecycle = CLEARTTY_RENDER_WORKER_RUNNING;
-        worker->thread = CreateThread(NULL, 0u, render_thread_main, worker, 0u, NULL);
-        check_not_null(worker->thread);
+        check_equal(thrd_create(&worker->thread, render_thread_main, worker), thrd_success);
         check_equal(render_native_wait_startup(worker), CLEARTTY_DEPENDENCY_ERROR);
         check_equal(cleartty_render_thread_stop(worker), CLEARTTY_OK); check_null(worker->thread);
         check_true(worker->worker.started); check_false(worker->worker.ready);
@@ -282,9 +282,7 @@ suite("native worker notification failure") {
             worker->next_change.layout = (cleartty_render_layout){.cols = 80u, .rows = 24u, .count = 1u};
             worker->next_change.layout.panes[0] = (cleartty_render_pane){io, 0u, 0u, 80u, 24u};
         }
-        worker->lifecycle = CLEARTTY_RENDER_WORKER_RUNNING;
-        worker->thread = CreateThread(NULL, 0u, render_thread_main, worker, 0u, NULL);
-        check_not_null(worker->thread);
+        check_equal(thrd_create(&worker->thread, render_thread_main, worker), thrd_success);
         check_equal(render_native_wait_startup(worker), cold != 0u ? CLEARTTY_DEPENDENCY_ERROR : CLEARTTY_OK);
         check_equal(cleartty_render_thread_wait_presented(worker, UINT64_MAX, 5000u), CLEARTTY_DEPENDENCY_ERROR);
         check_equal(cleartty_render_thread_stop(worker), CLEARTTY_OK); check_null(worker->thread);
@@ -352,7 +350,7 @@ suite("persistent render worker reconfiguration") {
             cleartty_render_request_backend_bind(thread, &table), &thread->pipeline.backend,
             &change, &after), completion != 0u ? CLEARTTY_IO_ERROR : CLEARTTY_DEPENDENCY_ERROR);
         check_equal(after, UINT64_C(987654)); check_null(thread->thread);
-        check_equal(InterlockedCompareExchange(&thread->lifecycle, 0, 0), (LONG)CLEARTTY_RENDER_WORKER_STOPPED);
+        check_equal(state_load(&thread->lifecycle), (LONG)CLEARTTY_RENDER_WORKER_STOPPED);
         check_equal((void *)thread->scene.source, (void *)other); /* Real apply completed before the injected error. */
         check_equal((void *)thread->requests.source, (void *)termio); check_false(thread->requests.layout);
         check_false(thread->requests.active); check_equal(probes[0].exit_count, (size_t)1u);
@@ -378,7 +376,7 @@ suite("persistent render worker reconfiguration") {
     }
     it("rejects redraw on a recorded error before native stopped publication") {
         check_true(wait_for_ready_copy(termio)); check_true(wait_for_render_quiet(thread, 40u));
-        check_equal(InterlockedCompareExchange(&thread->lifecycle, 0, 0), (LONG)CLEARTTY_RENDER_WORKER_RUNNING);
+        check_equal(state_load(&thread->lifecycle), (LONG)CLEARTTY_RENDER_WORKER_RUNNING);
         render_thread_fail(thread, CLEARTTY_IO_ERROR); /* Existing atomic first-error authority. */
         uint64_t after = UINT64_C(987654);
         check_equal(cleartty_render_thread_request_frame(thread, &after), CLEARTTY_IO_ERROR);

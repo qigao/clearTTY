@@ -425,8 +425,8 @@ suite("gCanvas tabs and panes") {
             context.draw_frame();
             const auto pixels = context.read_pixels();
             check_equal(pixels.size(), static_cast<size_t>(width * height * 4));
-            const auto bar = static_cast<size_t>(((height - 1 - y) * width + 400) * 4);
-            const auto content = static_cast<size_t>(((y - 1) * width + 400) * 4);
+            const auto bar = static_cast<size_t>((y * width + 400) * 4);
+            const auto content = static_cast<size_t>(((height - y) * width + 400) * 4);
             check_equal(pixels[bar], uint8_t{27});
             check_equal(pixels[content], uint8_t{0});
             context.present_frame();
@@ -440,24 +440,18 @@ suite("gCanvas tabs and panes") {
         config.native_pixel_size = true;
         window = gcanvas::Window::create(config);
         auto& context = window->create_context();
-        auto* native = glfwGetCurrentContext();
-        cleartty::TerminalView view(context, "tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, false, false,
-            nullptr, false, native);
         config.width = width * 2;
         config.height = height * 2;
         auto other = gcanvas::Window::create(config);
         auto& other_context = other->create_context();
 
-        // A resize for the second window can arrive while the first window's OpenGL context is current.
-        glfwMakeContextCurrent(native);
         other_context.resize_context(config.width, config.height);
-        view.prepare_frame();
         context.set_clear_color({0, 0, 0});
         const auto region = cleartty::tab_bar_region(height, true, true);
         tabs->draw_bar(context, width, region.top, region.height, {}, {});
         context.draw_frame();
         const auto pixels = context.read_pixels();
-        const auto red = [&](int x, int y) { return pixels[((height - 1 - y) * width + x) * 4]; };
+        const auto red = [&](int x, int y) { return pixels[(y * width + x) * 4]; };
         check_equal(red(260, region.top - 4), uint8_t{0});
         check_equal(red(260, region.top + 4), uint8_t{27});
         context.present_frame();
@@ -480,7 +474,7 @@ suite("gCanvas tabs and panes") {
         bool ink = false;
         for (int y = 9; y < 24; ++y) {
             for (int x = 120; x < 133; ++x) {
-                const auto offset = static_cast<size_t>(((height - 1 - y) * width + x) * 4);
+                const auto offset = static_cast<size_t>((y * width + x) * 4);
                 ink |= pixels[offset] > 160;
             }
         }
@@ -920,7 +914,7 @@ suite("gCanvas tabs and panes") {
         context.draw_frame();
         const auto pixels = context.read_pixels();
         check_equal(pixels.size(), size_t{width * height * 4});
-        const auto sample = static_cast<size_t>(((height - 1 - 263) * width + 450) * 4);
+        const auto sample = static_cast<size_t>((263 * width + 450) * 4);
         check_equal(pixels[sample], uint8_t{0x24});
         check_equal(pixels[sample + 1], uint8_t{0x3b});
         check_equal(pixels[sample + 2], uint8_t{0x52});
@@ -1019,7 +1013,7 @@ suite("gCanvas tabs and panes") {
         config.visible = false;
         window = gcanvas::Window::create(config);
         window->create_context();
-        const auto hwnd = glfwGetWin32Window(glfwGetCurrentContext());
+        const auto hwnd = glfwGetWin32Window(cleartty::desktop_window(*window));
         check_not_null(hwnd);
         const auto menu = GetSystemMenu(hwnd, FALSE);
         check_not_null(menu);
@@ -1027,7 +1021,7 @@ suite("gCanvas tabs and panes") {
         UINT command = 0;
         {
             cleartty::SettingsMenuHook settings;
-            check_true(settings.attach_title_menu());
+            check_true(settings.attach_title_menu(cleartty::desktop_window(*window)));
             check_equal(GetMenuItemCount(menu), count + 1);
             for (int position = 0; position < count + 1; ++position) {
                 wchar_t label[64]{};
@@ -1074,7 +1068,7 @@ suite("gCanvas tabs and panes") {
         // Readback is bottom-up in the native pixel viewport.
         const auto pixels = context.read_pixels();
         check_equal(pixels.size(), static_cast<size_t>(width * height * 4));
-        const auto red_at = [&](int x, int y) { return pixels[static_cast<size_t>(((height - 1 - y) * width + x) * 4)]; };
+        const auto red_at = [&](int x, int y) { return pixels[static_cast<size_t>((y * width + x) * 4)]; };
         check_equal(red_at(13, 9), uint8_t{0xc0});
         check_equal(red_at(13, 8 + view.cell_height() - 1), uint8_t{0x27});
         check_equal(red_at(65, 36), uint8_t{0x20});
@@ -1148,7 +1142,7 @@ suite("gCanvas tabs and panes") {
                 const float bottom = (1.0f - fx) * coverage(ix, iy + 1) + fx * coverage(ix + 1, iy + 1);
                 const int linear = static_cast<int>(std::lround((1.0f - fy) * top + fy * bottom));
                 const int nearest = static_cast<int>(coverage(ix + (fx >= 0.5f), iy + (fy >= 0.5f)));
-                const int actual = pixels[static_cast<size_t>(((height - 1 - y) * width + x) * 4)];
+                const int actual = pixels[static_cast<size_t>((y * width + x) * 4)];
                 antialiased |= nearest > 0 && nearest < 255;
                 worst_error = std::max(worst_error, std::abs(actual - linear));
                 difference_from_nearest = std::max(difference_from_nearest, std::abs(nearest - linear));
@@ -1183,11 +1177,11 @@ suite("gCanvas tabs and panes") {
             context.draw_frame();
             const auto pixels = context.read_pixels();
             const int width = context.get_width(), height = context.get_height();
-            check_equal(pixels[static_cast<size_t>((height - 1) * width * 4)], uint8_t{0xf0});
+            check_equal(pixels[0], uint8_t{0xf0});
             bool dark_ink = false;
             for (int y = 1; y < view.cell_height(); ++y) {
                 for (int x = 1; x < view.cell_width(); ++x) {
-                    const auto offset = static_cast<size_t>(((height - 1 - y) * width + x) * 4);
+                    const auto offset = static_cast<size_t>((y * width + x) * 4);
                     dark_ink |= pixels[offset] < 100;
                 }
             }
@@ -1234,16 +1228,14 @@ suite("gCanvas tabs and panes") {
         snapshot.cells = cells.data();
         snapshot.background_color = 0x000000ffu;
         for (bool mtsdf : {false, true}) {
-            auto* native = glfwGetCurrentContext();
             cleartty::TerminalView view(context, nullptr, loaded.font_pixels, false, true,
-                loaded.configured_font, mtsdf, native);
+                loaded.configured_font, mtsdf);
             std::unique_ptr<gcanvas::Window> other;
             if (mtsdf) {
                 other = gcanvas::Window::create(config);
                 other->create_context().present_frame();
             }
             const int cell_width = view.cell_width(), cell_height = view.cell_height();
-            view.prepare_frame();
             view.draw(snapshot, false, cleartty::SmokeCheck::None, {0, 0, cell_width * 6, cell_height}, 0);
             context.draw_frame();
             const auto pixels = context.read_pixels();
@@ -1251,7 +1243,7 @@ suite("gCanvas tabs and panes") {
                 bool ink = false;
                 for (int y = 0; y < cell_height; ++y) {
                     for (int x = span.first * cell_width; x < span.second * cell_width; ++x) {
-                        const auto offset = static_cast<size_t>(((context.get_height() - 1 - y) *
+                        const auto offset = static_cast<size_t>((y *
                             context.get_width() + x) * 4);
                         ink |= pixels[offset] > 48;
                     }
@@ -1429,7 +1421,18 @@ suite("gCanvas terminal scrollback") {
         check_true(history_shows(*writer, U"row-199999", 40));
         writer->leave();
         check_false(writer->active());
-        writer.reset();
+        // Abandon an in-flight read and queue more output. The old page
+        // must never replace the result of the next request.
+        writer->scroll(1);
+        check_true(writer->active());
+        writer->leave();
+        constexpr std::string_view tail = "after-reopen\n";
+        sink->append(sink->context, tail.data(), tail.size());
+        writer->scroll(1);
+        check_true(history_shows(*writer, U"after-reopen", 40));
+        writer->leave();
+        writer->scroll(1);
+        writer.reset(); // The worker may still own the suspended page.
         {
             cleartty::Tabs second(settings, true);
             check_null(second.open(20, 4, 8, 16));
@@ -1441,7 +1444,8 @@ suite("gCanvas terminal scrollback") {
         check_true(history_shows(*reader, U"L8"));
         check_false(snapshot_contains(reader->frame(80, 10, 1), U"row-199999"));
         reader->previous();
-        check_true(history_shows(*reader, U"row-199999"));
+        check_true(history_shows(*reader, U"after-reopen"));
+        check_true(snapshot_contains(reader->frame(80, 10, 1), U"row-199999"));
         // A session that started first but ended last is the latest archive.
         reader->leave();
         constexpr std::string_view output = u8"\u5f52\u6863\nclosed-last\n";

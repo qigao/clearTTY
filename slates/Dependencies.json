@@ -1,5 +1,12 @@
 {
   "targets": {
+    "release_link": {
+      "kind": "header_only",
+      "variants": [{
+        "when": {"os": "windows", "driver": "llvm-mingw", "features": "release-link"},
+        "public": {"linkFlags": ["-Wl,--strip-all"]}
+      }]
+    },
     "gcanvas_freetype": {
       "when": {"config": "embed", "os": "windows"},
       "provider": {"path": "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_freetype/pkg.json"}

@@ -6,7 +6,7 @@
       "sources": {"files": ["embedded_terminal.c", "terminal.c"]},
       "public": {"includeDirs": ["$root/include"]},
       "private": {
-        "deps": ["cleartty_control", "cleartty_render", "salts_unicode", "cleartty_warnings"],
+        "deps": ["release_link", "cleartty_control", "cleartty_render", "salts_unicode", "cleartty_warnings"],
         "defines": {"CLEARTTY_BUILD_EMBEDDED_TERMINAL": null}
       },
       "variants": [
@@ -27,7 +27,7 @@
       "kind": "executable",
       "when": {"os": "windows", "config": "gcanvas"},
       "sources": {"files": ["explorer_win32.cpp"]},
-      "private": {"libs": ["c++", "user32"], "linkFlags": ["-municode", "-mwindows"]},
+      "private": {"deps": ["release_link"], "libs": ["c++", "user32"], "linkFlags": ["-municode", "-mwindows"]},
       "install": {}
     },
     "cleartty": {
@@ -191,6 +191,7 @@
       },
       "private": {
         "deps": [
+          "release_link",
           "cleartty_control",
           "cleartty_native_config_file",
           "cleartty_gcanvas_render",

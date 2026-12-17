@@ -11,7 +11,7 @@ typedef struct powershell_observation {
 
 static powershell_observation observe_shell(cleartty_termio *io) {
     powershell_observation result = {0};
-    EnterCriticalSection(&io->terminal_lock);
+    termio_lock(&io->terminal_lock);
     const cleartty_screen *screen = &io->terminal.screen;
     result.state = screen->shell_state[0];
     for (uint32_t row = 0u; row < screen->history_count+screen->rows; ++row) {
@@ -24,7 +24,7 @@ static powershell_observation observe_shell(cleartty_termio *io) {
             if ((marks[col] & CLEARTTY_SEMANTIC_INPUT) != 0u) ++result.inputs;
         }
     }
-    LeaveCriticalSection(&io->terminal_lock);
+    termio_unlock(&io->terminal_lock);
     return result;
 }
 
@@ -39,9 +39,9 @@ static cleartty_status wait_prompt(cleartty_termio *io, uint32_t commands, uint3
         if (polled != CLEARTTY_TIMEOUT) return polled;
         if (GetTickCount64() >= deadline) {
             char buffer[16384]; size_t length;
-            EnterCriticalSection(&io->terminal_lock);
+            termio_lock(&io->terminal_lock);
             cleartty_status copied = cleartty_screen_copy_transcript(&io->terminal.screen,buffer,sizeof(buffer),&length);
-            LeaveCriticalSection(&io->terminal_lock);
+            termio_unlock(&io->terminal_lock);
             info("Timed out: phase=%u C=%u B=%u expected C>=%u B>=%u",(unsigned)result.state.phase,
                 result.commands,result.inputs,commands,inputs);
             if (copied == CLEARTTY_OK) info("Actual terminal transcript: %s",buffer);
@@ -75,9 +75,9 @@ static cleartty_status wait_text(cleartty_termio *io, const char *expected) {
     char buffer[16384];
     for (;;) {
         size_t length;
-        EnterCriticalSection(&io->terminal_lock);
+        termio_lock(&io->terminal_lock);
         cleartty_status status = cleartty_screen_copy_transcript(&io->terminal.screen,buffer,sizeof(buffer),&length);
-        LeaveCriticalSection(&io->terminal_lock);
+        termio_unlock(&io->terminal_lock);
         if (status != CLEARTTY_OK) return status;
         if (strstr(buffer,expected) != NULL) return CLEARTTY_OK;
         if (GetTickCount64() >= deadline) return CLEARTTY_TIMEOUT;

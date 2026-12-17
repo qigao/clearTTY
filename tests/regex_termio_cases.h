@@ -9,15 +9,15 @@ suite("native regex capture transport") {
     const uint32_t pattern[] = {'(','H','[','0','-','9',']',')'};
     before_each() {
         memory = (allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
-        io = (cleartty_termio){.screen_namespace=7u,.lifecycle=TERMIO_RUNNING};
-        io.allocator = allocation_probe_allocator(&memory); InitializeCriticalSection(&io.terminal_lock);
+        io = (cleartty_termio){.screen_namespace=7u,.lifecycle={.value=TERMIO_RUNNING}};
+        io.allocator = allocation_probe_allocator(&memory); check_equal(mtx_init(&io.terminal_lock, mtx_recursive), thrd_success);
         check_equal(cleartty_terminal_init_with_history(io.allocator,&io.terminal,3u,8u,4u),CLEARTTY_OK);
         capture_request = (cleartty_regex_capture_request){.pattern=pattern,.length=8u,.limits={8u,65536u,4096u,1024u*1024u}};
         current_request = (cleartty_regex_current_request){.state={.current=true,.match={.capture_count=42u}}};
     }
     after_each() {
         cleartty_regex_snapshot_destroy(capture_request.snapshot);
-        cleartty_terminal_destroy(&io.terminal); DeleteCriticalSection(&io.terminal_lock);
+        cleartty_terminal_destroy(&io.terminal); mtx_destroy(&io.terminal_lock);
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
     it("captures the locked viewport including browsed history with original selected storage") {
@@ -71,7 +71,7 @@ suite("native regex capture transport") {
         check_equal(cleartty_termio_regex_current(&io,&current_request),CLEARTTY_INVALID_ARGUMENT);
         current_request.index = 0u; current_request.namespace_id = 0u;
         check_equal(cleartty_termio_regex_current(&io,&current_request),CLEARTTY_INVALID_ARGUMENT);
-        current_request.namespace_id = capture_request.namespace_id; io.lifecycle = TERMIO_STOPPED;
+        current_request.namespace_id = capture_request.namespace_id; state_exchange(&io.lifecycle, TERMIO_STOPPED);
         check_equal(cleartty_termio_regex_current(&io,&current_request),CLEARTTY_INVALID_STATE);
         check_equal(current_request.state.match.capture_count,(size_t)42u);
         cleartty_regex_snapshot_destroy(capture_request.snapshot); capture_request.snapshot = NULL; capture_request.namespace_id = 0u;

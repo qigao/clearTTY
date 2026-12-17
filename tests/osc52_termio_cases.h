@@ -108,11 +108,11 @@ suite("native bounded OSC52 ownership") {
         check_equal(cleartty_termio_stop(io),CLEARTTY_OK);
         /* A quiescent private fixture marks service enabled without restarting
          * joined workers. The queue/input ring are still the actual owners. */
-        io->lifecycle = TERMIO_RUNNING; io->reader_status = CLEARTTY_OK;
+        state_exchange(&io->lifecycle, TERMIO_RUNNING); io->reader_status = CLEARTTY_OK;
         check_equal(cleartty_vt_parser_set_clipboard(&io->terminal.parser,CLEARTTY_OSC52_READ|CLEARTTY_OSC52_WRITE,io,termio_clipboard),CLEARTTY_OK);
     }
     after_each() {
-        if (io != NULL) { io->lifecycle = TERMIO_STOPPED; cleartty_termio_destroy(io); io = NULL; }
+        if (io != NULL) { state_exchange(&io->lifecycle, TERMIO_STOPPED); cleartty_termio_destroy(io); io = NULL; }
         tstr_free(p.written); p.written = NULL; tstr_free(text); cleartty_owned_bytes_destroy(&frame); text = NULL;
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
@@ -247,7 +247,7 @@ suite("native bounded OSC52 ownership") {
         for (size_t i = 0u; i < count; ++i) check_equal(bytes[i],(uint8_t)'X');
     }
     it("rejects an incompatible synchronous-input owner before accessing native clipboard text") {
-        io->input_mode = 1;
+        state_exchange(&io->input_mode, 1);
         check_equal(osc52_io_feed(io,"\x1b]52;c;?\x07"),CLEARTTY_OK);
         check_equal(cleartty_termio_service_clipboard(io,&port),CLEARTTY_INVALID_STATE);
         check_equal(p.reads,0u); check_equal(p.writes,0u); check_equal(io->clipboard.bytes,(size_t)0u);
@@ -257,7 +257,7 @@ suite("native bounded OSC52 ownership") {
         check_equal(osc52_io_feed(io,"\x1b]52;c;QQ==\x07\x1b]52;c;?\x07"),CLEARTTY_OK);
         io->reader_status = CLEARTTY_CLOSED;
         check_equal(cleartty_termio_service_clipboard(io,&port),CLEARTTY_OK); check_equal(p.writes,0u); check_equal(p.reads,0u);
-        check_greater(io->clipboard.bytes,(size_t)0u); io->lifecycle = TERMIO_STOPPED;
+        check_greater(io->clipboard.bytes,(size_t)0u); state_exchange(&io->lifecycle, TERMIO_STOPPED);
         check_equal(cleartty_termio_service_clipboard(io,&port),CLEARTTY_INVALID_STATE);
         cleartty_termio_destroy(io); io = NULL; check_equal(memory.used,(size_t)0u);
         check_equal(p.reads,0u); check_equal(p.writes,0u);

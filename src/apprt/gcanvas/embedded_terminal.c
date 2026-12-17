@@ -9,11 +9,12 @@ _Static_assert((unsigned)CLEARTTY_EMBED_SHIFT == (unsigned)CLEARTTY_MOD_SHIFT &&
                (unsigned)CLEARTTY_EMBED_PASTE_LIMIT == (unsigned)CLEARTTY_INPUT_MAX_TEXT_BYTES,
                "embedding constants must match the input adapter");
 
-const char *cleartty_embed_open(cleartty_embedded_terminal **out, const char *shell, const char *directory,
-    uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height) {
+static const char *open_terminal(cleartty_embedded_terminal **out, const char *shell, const char *directory,
+    uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height,
+    void (*output)(void *, const char *, size_t), void *context) {
     if (out == NULL || shell == NULL || *shell == '\0')
         return cleartty_status_string(CLEARTTY_INVALID_ARGUMENT);
-    canvas_launch launch = {.directory = directory};
+    canvas_launch launch = {.directory = directory, .output = output, .output_context = context};
 #ifdef _WIN32
     launch.command_line = shell;
 #else
@@ -22,6 +23,19 @@ const char *cleartty_embed_open(cleartty_embedded_terminal **out, const char *sh
 #endif
     return canvas_terminal_open(out, &launch, cols, rows, cell_width, cell_height);
 }
+
+const char *cleartty_embed_open(cleartty_embedded_terminal **out, const char *shell, const char *directory,
+    uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height) {
+    return open_terminal(out, shell, directory, cols, rows, cell_width, cell_height, NULL, NULL);
+}
+
+#ifdef _WIN32
+const char *cleartty_embed_open_observed(cleartty_embedded_terminal **out, const char *shell,
+    const char *directory, uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height,
+    void (*output)(void *, const char *, size_t), void *context) {
+    return open_terminal(out, shell, directory, cols, rows, cell_width, cell_height, output, context);
+}
+#endif
 
 void cleartty_embed_close(cleartty_embedded_terminal *terminal) {
     canvas_terminal_close(terminal);
@@ -78,6 +92,19 @@ const char *cleartty_embed_key(cleartty_embedded_terminal *terminal, uint32_t ke
 
 const char *cleartty_embed_paste(cleartty_embedded_terminal *terminal, char *bytes, size_t size) {
     return canvas_terminal_paste(terminal, bytes, size);
+}
+
+_Static_assert((unsigned)CLEARTTY_EMBED_MOUSE_PRESS == (unsigned)CLEARTTY_MOUSE_PRESS &&
+               (unsigned)CLEARTTY_EMBED_MOUSE_RELEASE == (unsigned)CLEARTTY_MOUSE_RELEASE &&
+               (unsigned)CLEARTTY_EMBED_MOUSE_MOVE == (unsigned)CLEARTTY_MOUSE_MOVE &&
+               (unsigned)CLEARTTY_EMBED_MOUSE_WHEEL == (unsigned)CLEARTTY_MOUSE_WHEEL,
+               "embedding mouse kinds must match the input adapter");
+
+const char *cleartty_embed_mouse(cleartty_embedded_terminal *terminal, uint32_t kind,
+    uint32_t button, uint32_t row, uint32_t col, uint32_t mods, bool *sent) {
+    if (!terminal || !sent) return cleartty_status_string(CLEARTTY_INVALID_ARGUMENT);
+    *sent = false;
+    return canvas_terminal_mouse(terminal, kind, button, row, col, mods, sent);
 }
 
 const char *cleartty_embed_scroll(cleartty_embedded_terminal *terminal, int64_t rows) {

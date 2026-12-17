@@ -3,7 +3,7 @@
 
 #include <cleartty/render_state.h>
 #include <gcanvas/context.hpp>
-#include <chrono>
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <new>
@@ -134,15 +134,28 @@ const char* Tabs::scroll(canvas_terminal* terminal, int64_t distance) {
     return canvas_terminal_scroll_view(terminal, distance);
 }
 
+int Tabs::Pane::prepare_resize(void* context) noexcept {
+    auto& pane = *static_cast<Pane*>(context);
+    pane.resize_error = canvas_terminal_prepare_resize(pane.terminal, pane.resize_cols, pane.resize_rows);
+    if (atomic32_store(&pane.resize_ready, 1, SALTS_MEMORY_RELEASE) != SALTS_OK) std::abort();
+    return 0;
+}
+
+void Tabs::Pane::join_resize() {
+    int result;
+    if (thrd_join(resize, &result) != thrd_success) std::abort();
+    resize = nullptr;
+}
+
 Tabs::Pane::~Pane() {
-    if (resize.valid()) resize.wait();
+    if (resize) join_resize();
     canvas_terminal_close(terminal);
 }
 
 bool Tabs::grid_ready(size_t index, uint32_t slot, uint16_t cols, uint16_t rows) const {
     const auto& owner = *tabs_[index].panes[slot];
     const auto* current = canvas_terminal_published(owner.terminal);
-    return !owner.resize.valid() && current->cols == cols && current->rows == rows;
+    return !owner.resize && current->cols == cols && current->rows == rows;
 }
 
 const char* Tabs::frame(size_t index, uint32_t slot, uint16_t cols, uint16_t rows, double now,
@@ -158,9 +171,12 @@ const char* Tabs::frame(size_t index, uint32_t slot, uint16_t cols, uint16_t row
     // the scene on the window thread while that worker owns it.
     const auto* current = canvas_terminal_published(terminal);
     *snapshot = current;
-    if (owner.resize.valid()) {
-        if (owner.resize.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
-        if (const char* error = owner.resize.get()) return error;
+    if (owner.resize) {
+        uint32_t ready = 0;
+        if (atomic32_load(&owner.resize_ready, SALTS_MEMORY_ACQUIRE, &ready) != SALTS_OK) std::abort();
+        if (!ready) return nullptr;
+        owner.join_resize();
+        if (owner.resize_error) return owner.resize_error;
         canvas_terminal_publish_resize(terminal);
         return nullptr;
     }
@@ -171,8 +187,17 @@ const char* Tabs::frame(size_t index, uint32_t slot, uint16_t cols, uint16_t row
     if (!current->has_snapshot) {
         if (const char* error = canvas_terminal_snapshot(terminal, snapshot)) return error;
     }
-    if (now >= owner.due)
-        owner.resize = std::async(std::launch::async, canvas_terminal_prepare_resize, terminal, cols, rows);
+    if (now >= owner.due) {
+        // The live viewport can keep changing while the worker owns this request.
+        owner.resize_cols = cols;
+        owner.resize_rows = rows;
+        if (atomic32_init(&owner.resize_ready, 0) != SALTS_OK) std::abort();
+        thrd_t worker{};
+        const int rc = thrd_create(&worker, Pane::prepare_resize, &owner);
+        if (rc != thrd_success)
+            return cleartty_status_string(rc == thrd_nomem ? CLEARTTY_OUT_OF_MEMORY : CLEARTTY_DEPENDENCY_ERROR);
+        owner.resize = worker;
+    }
     return nullptr;
 }
 

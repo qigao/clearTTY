@@ -8,8 +8,8 @@ import tempfile
 
 
 REPOSITORY = "https://github.com/qigao/gView.git"
-TAG = "v0.0.15"
-COMMIT = "b5004885c288a8d396606eaaa7e674be5ff22042"
+TAG = "v0.0.17"
+COMMIT = "70b0e90913303a43113f6ad717af38ceb16858da"
 
 
 def git_output(source, *args):

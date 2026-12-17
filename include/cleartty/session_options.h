@@ -16,6 +16,14 @@ typedef struct cleartty_session_posix_launch {
     char *const *envp; /* NUL-terminated vector; {NULL} is explicit empty. */
 } cleartty_session_posix_launch;
 
+/* Optional Windows PTY observer. Called from the reader thread before VT
+ * parsing. Bytes are borrowed for the call. Do not block or reenter TermIO.
+ * The context must remain valid until the session has been destroyed. */
+typedef struct cleartty_output_sink {
+    void *context;
+    void (*write)(void *context, const char *bytes, size_t size);
+} cleartty_output_sink;
+
 typedef struct cleartty_session_options {
     uint16_t cols, rows;
     vstr command_line, directory; /* POSIX command_line must be empty; directory is empty or absolute. */
@@ -29,6 +37,7 @@ typedef struct cleartty_session_options {
     cleartty_session_launch_kind launch_kind;
     cleartty_session_posix_launch posix; /* Zero in the WIN32 representation. */
     cleartty_history_sink history_sink; /* Windows: optional, context lives through TermIO destruction. */
+    cleartty_output_sink output_sink;
 } cleartty_session_options;
 
 /* Pure scalar/view admission: nonzero supported grid/metrics, bounded history/

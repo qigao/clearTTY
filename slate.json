@@ -31,7 +31,8 @@
   ],
   "defaultPreset": "gcanvas",
   "presets": {
-    "release": {
+    "release-base": {
+      "hidden": true,
       "config": "release",
       "targetPlatform": "windows-x64",
       "cStd": "c11",
@@ -58,6 +59,7 @@
         ]
       }
     },
+    "release": { "inherits": "release-base", "features": ["release-link"] },
     "release-mingw": {
       "inherits": "release",
       "toolchain": "llvm-mingw-x64"
@@ -67,7 +69,8 @@
       "config": "embed"
     },
     "release-mingw-asan": {
-      "inherits": "release-mingw",
+      "inherits": "release-base",
+      "toolchain": "llvm-mingw-x64",
       "options": {
         "sanitizers": "address",
         "debugInfo": "full"
@@ -112,6 +115,7 @@
     },
     "gcanvas": {
       "config": "gcanvas",
+      "features": ["release-link"],
       "cStd": "c11",
       "cxxStd": "c++17",
       "compilePoolDepth": 4,
@@ -155,7 +159,7 @@
       "program": "python",
       "args": [
         "$root/tools/restore_gcanvas.py",
-        "$root/build/dependencies/gview-0.0.15"
+        "$root/build/dependencies/gview-0.0.17"
       ],
       "description": "Restore the pinned gView source release"
     },

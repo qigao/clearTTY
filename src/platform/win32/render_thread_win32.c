@@ -1,3 +1,4 @@
+#include "../../common/worker_atomic.h"
 #include <cleartty/render_thread.h>
 #include <cleartty/render_source_native.h>
 #include <cleartty/render_pipeline.h>
@@ -6,6 +7,7 @@
 #include <cleartty/render_barrier.h>
 #include "../../common/allocation_internal.h"
 
+#include <threads/threads.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <windows.h>
@@ -23,23 +25,37 @@ struct cleartty_render_thread {
     cleartty_render_pipeline pipeline;
     cleartty_render_worker worker;
     uint32_t clear_rgba;
-    HANDLE thread;
+    thrd_t thread;
+    HANDLE finished_event;
     HANDLE ready_event;
     HANDLE presented_event;
-    volatile LONG lifecycle;
-    volatile LONG force_redraw;
-    volatile LONG enter_status;
-    volatile LONG status;
+    worker_state lifecycle;
+    worker_state force_redraw;
+    worker_state enter_status;
+    worker_state status;
     /* Single GUI controller publishes one request; worker commits and signals
      * ready_event. The blocking caller keeps both borrowed contexts alive. */
     cleartty_render_change next_change;
-    volatile LONG reconfigure_pending;
-    volatile LONG reconfigure_status;
-    volatile LONG64 reconfigure_after_frame;
-    volatile LONG64 wake_count;
-    volatile LONG64 frames_presented;
-    volatile LONG64 rows_rebuilt;
+    worker_state reconfigure_pending;
+    worker_state reconfigure_status;
+    worker_count reconfigure_after_frame;
+    worker_count wake_count;
+    worker_count frames_presented;
+    worker_count rows_rebuilt;
 };
+
+static void render_init_state(cleartty_render_thread *thread) {
+    state_init(&thread->enter_status, CLEARTTY_INVALID_STATE);
+    state_init(&thread->status, CLEARTTY_OK);
+    state_init(&thread->force_redraw, 1);
+    state_init(&thread->lifecycle, CLEARTTY_RENDER_WORKER_RUNNING);
+    state_init(&thread->reconfigure_pending, RECONFIG_IDLE);
+    state_init(&thread->reconfigure_status, CLEARTTY_INVALID_STATE);
+    count_init(&thread->reconfigure_after_frame);
+    count_init(&thread->wake_count);
+    count_init(&thread->frames_presented);
+    count_init(&thread->rows_rebuilt);
+}
 
 static void render_thread_release_handle(HANDLE handle) {
     if (!CloseHandle(handle)) abort();
@@ -47,43 +63,42 @@ static void render_thread_release_handle(HANDLE handle) {
 
 static void render_thread_fail(cleartty_render_thread *thread,
                                    cleartty_status status) {
-    InterlockedCompareExchange(&thread->status, (LONG)status, (LONG)CLEARTTY_OK);
+    state_cas(&thread->status, (LONG)CLEARTTY_OK, (LONG)status);
 }
 
 static bool render_native_running(void *self) {
     cleartty_render_thread *thread = self;
-    return InterlockedCompareExchange(&thread->lifecycle, 0, 0) == CLEARTTY_RENDER_WORKER_RUNNING;
+    return state_load(&thread->lifecycle) == CLEARTTY_RENDER_WORKER_RUNNING;
 }
 static bool render_native_take(void *self, cleartty_render_worker_change *out) {
     cleartty_render_thread *thread = self;
-    if (InterlockedCompareExchange(&thread->reconfigure_pending,
-        RECONFIG_TAKEN, RECONFIG_PENDING) != RECONFIG_PENDING) return false;
+    if (state_cas(&thread->reconfigure_pending, RECONFIG_PENDING, RECONFIG_TAKEN) != RECONFIG_PENDING) return false;
     out->change = thread->next_change;
-    out->after_frame = (uint64_t)InterlockedCompareExchange64(&thread->frames_presented, 0, 0);
+    out->after_frame = (uint64_t)count_load(&thread->frames_presented);
     return true;
 }
 static cleartty_status render_native_ack(void *self, cleartty_status status, uint64_t after_frame) {
     cleartty_render_thread *thread = self;
-    InterlockedExchange64(&thread->reconfigure_after_frame, (LONG64)after_frame);
-    InterlockedExchange(&thread->reconfigure_status, (LONG)status);
-    InterlockedExchange(&thread->reconfigure_pending, RECONFIG_IDLE);
+    count_store(&thread->reconfigure_after_frame, after_frame);
+    state_exchange(&thread->reconfigure_status, (LONG)status);
+    state_exchange(&thread->reconfigure_pending, RECONFIG_IDLE);
     return SetEvent(thread->ready_event) ? CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
 }
 static void render_native_redraw(void *self) {
-    cleartty_render_thread *thread = self; InterlockedExchange(&thread->force_redraw, 1);
+    cleartty_render_thread *thread = self; state_exchange(&thread->force_redraw, 1);
 }
 static bool render_native_take_redraw(void *self) {
-    cleartty_render_thread *thread = self; return InterlockedExchange(&thread->force_redraw, 0) != 0;
+    cleartty_render_thread *thread = self; return state_exchange(&thread->force_redraw, 0) != 0;
 }
 static cleartty_status render_native_presented(void *self, const cleartty_render_frame_result *frame) {
     cleartty_render_thread *thread = self;
-    (void)InterlockedIncrement64(&thread->frames_presented);
-    (void)InterlockedAdd64(&thread->rows_rebuilt, (LONG64)frame->rows_rebuilt);
+    count_add(&thread->frames_presented, 1u);
+    count_add(&thread->rows_rebuilt, frame->rows_rebuilt);
     return SetEvent(thread->presented_event) ? CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
 }
 static cleartty_status render_native_ready(void *self, cleartty_status status) {
     cleartty_render_thread *thread = self;
-    InterlockedExchange(&thread->enter_status, (LONG)status);
+    state_exchange(&thread->enter_status, (LONG)status);
     return SetEvent(thread->ready_event) ? CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
 }
 static cleartty_status render_native_damage_wait(void *self, uint32_t wait_ms) {
@@ -95,7 +110,7 @@ static cleartty_status render_native_damage_wait(void *self, uint32_t wait_ms) {
             sources[i] = thread->scene.layout.panes[i].termio;
         status = cleartty_termio_wait_any_damage(sources, thread->scene.layout.count, wait_ms);
     } else status = cleartty_termio_wait_damage(thread->scene.source, wait_ms);
-    if (status == CLEARTTY_OK) (void)InterlockedIncrement64(&thread->wake_count);
+    if (status == CLEARTTY_OK) count_add(&thread->wake_count, 1u);
     return status;
 }
 static void render_native_fail(void *self, cleartty_status status) {
@@ -107,12 +122,11 @@ static void render_native_finish(void *self, cleartty_status startup_status, cle
      * complete; only joining the handle proves final publication/termination.
      * Do not use controller-owned STOPPING for natural exit: a simultaneous
      * stop must join, not reject another controller's presumed active drive. */
-    InterlockedExchange(&thread->lifecycle, CLEARTTY_RENDER_WORKER_STOPPED);
-    InterlockedExchange(&thread->enter_status, (LONG)startup_status);
-    if (InterlockedExchange(&thread->reconfigure_pending, RECONFIG_IDLE) != RECONFIG_IDLE)
-        InterlockedExchange(&thread->reconfigure_status, (LONG)pending_status);
-    /* Every waiter also observes the worker handle. No terminal re-signal or
-     * retry of a failed ready/ACK/frame event publication is needed. */
+    state_exchange(&thread->lifecycle, CLEARTTY_RENDER_WORKER_STOPPED);
+    state_exchange(&thread->enter_status, (LONG)startup_status);
+    if (state_exchange(&thread->reconfigure_pending, RECONFIG_IDLE) != RECONFIG_IDLE)
+        state_exchange(&thread->reconfigure_status, (LONG)pending_status);
+    /* The entry point signals finished_event after all final publications. */
 }
 CMETA_IMPLEMENTS(cleartty_render_worker_backend, render_native_worker, 0u,
     .running = render_native_running, .take = render_native_take,
@@ -121,24 +135,25 @@ CMETA_IMPLEMENTS(cleartty_render_worker_backend, render_native_worker, 0u,
     .ready = render_native_ready, .wait = render_native_damage_wait,
     .fail = render_native_fail, .finish = render_native_finish);
 
-static DWORD WINAPI render_thread_main(void *context) {
+static int render_thread_main(void *context) {
     cleartty_render_thread *thread = context;
     (void)cleartty_render_worker_run(&thread->worker, &thread->pipeline, &thread->scene,
         thread->requests.layout ? &thread->next_change.layout : NULL, thread->clear_rgba,
         render_native_worker_as_cleartty_render_worker_backend(thread));
     if (!thread->worker.started) abort(); /* Native construction must admit a complete drive. */
-    return 0u;
+    if (!SetEvent(thread->finished_event)) abort();
+    return 0;
 }
 
 static cleartty_status render_native_wait_startup(cleartty_render_thread *thread) {
-    HANDLE waits[2] = {thread->ready_event, thread->thread};
+    HANDLE waits[2] = {thread->ready_event, thread->finished_event};
     DWORD result = WaitForMultipleObjects(2u, waits, FALSE, INFINITE);
     if (result == WAIT_OBJECT_0 + 1u) {
         cleartty_status status = cleartty_render_thread_last_status(thread);
         return status == CLEARTTY_OK ? CLEARTTY_INVALID_STATE : status;
     }
     if (result != WAIT_OBJECT_0) return CLEARTTY_DEPENDENCY_ERROR;
-    return (cleartty_status)InterlockedCompareExchange(&thread->enter_status, 0, 0);
+    return (cleartty_status)state_load(&thread->enter_status);
 }
 
 static cleartty_status render_thread_create_impl(stl_allocator allocator, cleartty_termio *termio,const cleartty_render_layout *layout,
@@ -173,23 +188,19 @@ static cleartty_status render_thread_create_impl(stl_allocator allocator, cleart
         thread->requests.layout = true;
     }
     thread->clear_rgba = clear_rgba;
-    thread->enter_status = CLEARTTY_INVALID_STATE;
-    thread->status = CLEARTTY_OK;
-    thread->force_redraw = 1;
+    render_init_state(thread);
     status = cleartty_render_pipeline_init(allocator, &thread->pipeline, backend, rows, cols);
     if (status != CLEARTTY_OK) goto cleanup;
     thread->ready_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     thread->presented_event = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (thread->ready_event == NULL || thread->presented_event == NULL) {
+    thread->finished_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!thread->ready_event || !thread->presented_event || !thread->finished_event) {
         status = CLEARTTY_DEPENDENCY_ERROR;
         goto cleanup;
     }
-    thread->lifecycle = CLEARTTY_RENDER_WORKER_RUNNING;
-    thread->thread = CreateThread(NULL, 0u, render_thread_main, thread,
-                                  0u, NULL);
-    if (thread->thread == NULL) {
-        status = CLEARTTY_DEPENDENCY_ERROR;
-        thread->lifecycle = CLEARTTY_RENDER_WORKER_STOPPED;
+    const int created = thrd_create(&thread->thread, render_thread_main, thread);
+    if (created != thrd_success) {
+        status = created == thrd_nomem ? CLEARTTY_OUT_OF_MEMORY : CLEARTTY_DEPENDENCY_ERROR;
         goto cleanup;
     }
     status = render_native_wait_startup(thread);
@@ -203,6 +214,7 @@ cleanup:
     if (thread->presented_event != NULL)
         render_thread_release_handle(thread->presented_event);
     if (thread->ready_event != NULL) render_thread_release_handle(thread->ready_event);
+    if (thread->finished_event != NULL) render_thread_release_handle(thread->finished_event);
     cleartty_render_pipeline_destroy(&thread->pipeline);
     cleartty_render_scene_destroy(&thread->scene);
     allocator.deallocate(allocator.context, thread, sizeof(*thread));
@@ -222,13 +234,13 @@ static cleartty_status render_thread_stop_impl(cleartty_render_thread *thread, c
 
 static cleartty_status render_native_publish(void *self, const cleartty_render_change *change) {
     cleartty_render_thread *thread = self;
-    if (InterlockedCompareExchange(&thread->lifecycle, 0, 0) != CLEARTTY_RENDER_WORKER_RUNNING ||
-        InterlockedCompareExchange(&thread->reconfigure_pending, 0, 0) != RECONFIG_IDLE)
+    if (state_load(&thread->lifecycle) != CLEARTTY_RENDER_WORKER_RUNNING ||
+        state_load(&thread->reconfigure_pending) != RECONFIG_IDLE)
         return CLEARTTY_INVALID_STATE;
     if (!ResetEvent(thread->ready_event)) return CLEARTTY_DEPENDENCY_ERROR;
     thread->next_change = *change;
-    InterlockedExchange(&thread->reconfigure_status, CLEARTTY_INVALID_STATE);
-    InterlockedExchange(&thread->reconfigure_pending, RECONFIG_PENDING);
+    state_exchange(&thread->reconfigure_status, CLEARTTY_INVALID_STATE);
+    state_exchange(&thread->reconfigure_pending, RECONFIG_PENDING);
     return CLEARTTY_OK;
 }
 static cleartty_status render_native_wake(void *self) {
@@ -237,20 +249,19 @@ static cleartty_status render_native_wake(void *self) {
 }
 static bool render_native_cancel(void *self) {
     cleartty_render_thread *thread = self;
-    return InterlockedCompareExchange(&thread->reconfigure_pending,
-        RECONFIG_IDLE, RECONFIG_PENDING) == RECONFIG_PENDING;
+    return state_cas(&thread->reconfigure_pending, RECONFIG_PENDING, RECONFIG_IDLE) == RECONFIG_PENDING;
 }
 static cleartty_status render_native_wait(void *self, cleartty_render_ack *out) {
     cleartty_render_thread *thread = self;
-    HANDLE waits[2] = {thread->ready_event, thread->thread};
+    HANDLE waits[2] = {thread->ready_event, thread->finished_event};
     DWORD result = WaitForMultipleObjects(2u, waits, FALSE, INFINITE);
     if (result == WAIT_OBJECT_0 + 1u) {
         cleartty_status status = cleartty_render_thread_last_status(thread);
         return status == CLEARTTY_OK ? CLEARTTY_INVALID_STATE : status;
     }
     if (result != WAIT_OBJECT_0) return CLEARTTY_DEPENDENCY_ERROR;
-    out->status = (cleartty_status)InterlockedCompareExchange(&thread->reconfigure_status, 0, 0);
-    out->after_frame = (uint64_t)InterlockedCompareExchange64(&thread->reconfigure_after_frame, 0, 0);
+    out->status = (cleartty_status)state_load(&thread->reconfigure_status);
+    out->after_frame = (uint64_t)count_load(&thread->reconfigure_after_frame);
     return CLEARTTY_OK;
 }
 static void render_native_quiesce(void *self, const cleartty_render_change *change) {
@@ -279,8 +290,8 @@ static cleartty_status render_thread_change(cleartty_render_thread *thread,
         cols == 0u || rows == 0u || cols > 4096u || rows > 4096u ||
         (backend != NULL && cleartty_render_thread_backend_validate(backend) != CLEARTTY_OK))
         return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&thread->lifecycle, 0, 0) != CLEARTTY_RENDER_WORKER_RUNNING ||
-        InterlockedCompareExchange(&thread->reconfigure_pending, 0, 0) != RECONFIG_IDLE)
+    if (state_load(&thread->lifecycle) != CLEARTTY_RENDER_WORKER_RUNNING ||
+        state_load(&thread->reconfigure_pending) != RECONFIG_IDLE)
         return CLEARTTY_INVALID_STATE;
     cleartty_render_change change = {0};
     change.kind = layout != NULL ? (update ? CLEARTTY_RENDER_CHANGE_LAYOUT_RESOURCES : CLEARTTY_RENDER_CHANGE_LAYOUT) :
@@ -338,9 +349,9 @@ cleartty_status cleartty_render_thread_update(cleartty_render_thread *thread, ui
 
 static cleartty_status render_native_observe(void *self, cleartty_render_observation *out) {
     cleartty_render_thread *thread = self;
-    out->frames = (uint64_t)InterlockedCompareExchange64(&thread->frames_presented, 0, 0);
-    out->failure = (cleartty_status)InterlockedCompareExchange(&thread->status, 0, 0);
-    out->phase = (cleartty_render_worker_phase)InterlockedCompareExchange(&thread->lifecycle, 0, 0);
+    out->frames = (uint64_t)count_load(&thread->frames_presented);
+    out->failure = (cleartty_status)state_load(&thread->status);
+    out->phase = (cleartty_render_worker_phase)state_load(&thread->lifecycle);
     return CLEARTTY_OK;
 }
 static cleartty_status render_native_clock(void *self, uint64_t *out_ms) {
@@ -348,7 +359,7 @@ static cleartty_status render_native_clock(void *self, uint64_t *out_ms) {
 }
 static cleartty_status render_native_barrier_wait(void *self, uint32_t timeout_ms) {
     cleartty_render_thread *thread = self;
-    HANDLE waits[2] = {thread->presented_event, thread->thread};
+    HANDLE waits[2] = {thread->presented_event, thread->finished_event};
     DWORD result = WaitForMultipleObjects(2u, waits, FALSE, timeout_ms);
     if (result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1u) return CLEARTTY_OK;
     return result == WAIT_TIMEOUT ? CLEARTTY_TIMEOUT : CLEARTTY_DEPENDENCY_ERROR;
@@ -375,18 +386,15 @@ cleartty_status cleartty_render_thread_wait_presented(cleartty_render_thread *th
 
 cleartty_status cleartty_render_thread_last_status(cleartty_render_thread *thread) {
     if (thread == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    return (cleartty_status)InterlockedCompareExchange(&thread->status, 0, 0);
+    return (cleartty_status)state_load(&thread->status);
 }
 
 cleartty_status cleartty_render_thread_get_stats(cleartty_render_thread *thread,
                                        cleartty_render_thread_stats *out_stats) {
     if (thread == NULL || out_stats == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    out_stats->wake_count = (uint64_t)InterlockedCompareExchange64(
-        &thread->wake_count, 0, 0);
-    out_stats->frames_presented = (uint64_t)InterlockedCompareExchange64(
-        &thread->frames_presented, 0, 0);
-    out_stats->rows_rebuilt = (uint64_t)InterlockedCompareExchange64(
-        &thread->rows_rebuilt, 0, 0);
+    out_stats->wake_count = (uint64_t)count_load(&thread->wake_count);
+    out_stats->frames_presented = (uint64_t)count_load(&thread->frames_presented);
+    out_stats->rows_rebuilt = (uint64_t)count_load(&thread->rows_rebuilt);
     return CLEARTTY_OK;
 }
 
@@ -396,8 +404,7 @@ typedef struct render_native_stop_context {
 } render_native_stop_context;
 static cleartty_status render_native_stop_fence(void *self, cleartty_render_worker_phase *previous) {
     render_native_stop_context *context = self;
-    *previous = (cleartty_render_worker_phase)InterlockedCompareExchange(&context->thread->lifecycle,
-        CLEARTTY_RENDER_WORKER_STOPPING, CLEARTTY_RENDER_WORKER_RUNNING);
+    *previous = (cleartty_render_worker_phase)state_cas(&context->thread->lifecycle, CLEARTTY_RENDER_WORKER_RUNNING, CLEARTTY_RENDER_WORKER_STOPPING);
     return CLEARTTY_OK;
 }
 static cleartty_status render_native_stop_wake(void *self) {
@@ -410,16 +417,14 @@ static cleartty_status render_native_stop_wake(void *self) {
 }
 static cleartty_status render_native_stop_join(void *self) {
     render_native_stop_context *context = self;
-    if (context->thread->thread == NULL) return CLEARTTY_OK; /* Successfully retired handle. */
-    return WaitForSingleObject(context->thread->thread, INFINITE) == WAIT_OBJECT_0 ?
+    if (!context->thread->thread) return CLEARTTY_OK;
+    int result;
+    return thrd_join(context->thread->thread, &result) == thrd_success ?
         CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
 }
 static void render_native_stop_retire(void *self) {
     render_native_stop_context *context = self;
-    if (context->thread->thread != NULL) {
-        render_thread_release_handle(context->thread->thread);
-        context->thread->thread = NULL;
-    }
+    context->thread->thread = NULL; /* thrd_join released the worker. */
 }
 CMETA_IMPLEMENTS(cleartty_render_stop_backend, render_native_stop, 0u,
     .fence = render_native_stop_fence, .wake = render_native_stop_wake,
@@ -441,6 +446,7 @@ void cleartty_render_thread_destroy(cleartty_render_thread *thread) {
     if (thread->presented_event != NULL)
         render_thread_release_handle(thread->presented_event);
     if (thread->ready_event != NULL) render_thread_release_handle(thread->ready_event);
+    if (thread->finished_event != NULL) render_thread_release_handle(thread->finished_event);
     cleartty_render_pipeline_destroy(&thread->pipeline);
     stl_allocator allocator = thread->allocator;
     allocator.deallocate(allocator.context, thread, sizeof(*thread));

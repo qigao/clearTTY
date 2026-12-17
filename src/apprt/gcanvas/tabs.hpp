@@ -5,7 +5,7 @@
 #include "history_win32.hpp"
 #include "tab_name.hpp"
 #include <array>
-#include <future>
+#include <threads/threads.h>
 #include <memory>
 #include <optional>
 #include <string>
@@ -134,7 +134,12 @@ private:
     // Keep the terminal and its in-flight resize together across tab moves.
     struct Pane {
         canvas_terminal* terminal = nullptr;
-        std::future<const char*> resize;
+        thrd_t resize = nullptr;
+        atomic32 resize_ready{};
+        const char* resize_error = nullptr;
+        uint16_t resize_cols = 0, resize_rows = 0;
+        static int prepare_resize(void* context) noexcept;
+        void join_resize();
         uint16_t requested_cols = 0, requested_rows = 0;
         double due = 0;
 #ifdef _WIN32

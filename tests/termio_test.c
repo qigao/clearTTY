@@ -36,12 +36,12 @@ static cleartty_status resize_observe_native(cleartty_pty *pty, uint16_t cols, u
     ++resize_observation.calls;
     cleartty_termio *io = resize_observation.io;
     if (io == NULL) return cleartty_pty_resize(pty,cols,rows);
-    EnterCriticalSection(&io->terminal_lock);
+    termio_lock(&io->terminal_lock);
     resize_observation.published_before_native = io->terminal.screen.rows == rows &&
         io->terminal.screen.cols == cols;
     if (resize_observation.preceding_failure != CLEARTTY_OK)
         io->reader_status = resize_observation.preceding_failure;
-    LeaveCriticalSection(&io->terminal_lock);
+    termio_unlock(&io->terminal_lock);
     if (resize_observation.failure != CLEARTTY_OK) return resize_observation.failure;
     cleartty_status status = cleartty_pty_resize(pty,cols,rows);
     if (status != CLEARTTY_OK || resize_observation.marker == NULL) return status;
@@ -49,7 +49,7 @@ static cleartty_status resize_observe_native(cleartty_pty *pty, uint16_t cols, u
     size_t length = strlen(resize_observation.marker);
     do {
         bool matched = true;
-        EnterCriticalSection(&io->terminal_lock);
+        termio_lock(&io->terminal_lock);
         const cleartty_screen *screen = &io->terminal.screen;
         if (resize_observation.marker_row >= screen->rows ||
             resize_observation.marker_col >= screen->cols ||
@@ -59,7 +59,7 @@ static cleartty_status resize_observe_native(cleartty_pty *pty, uint16_t cols, u
                 resize_observation.marker_col+i];
             if (cell->codepoint != (uint32_t)(unsigned char)resize_observation.marker[i]) matched = false;
         }
-        LeaveCriticalSection(&io->terminal_lock);
+        termio_unlock(&io->terminal_lock);
         if (matched) { resize_observation.parsed_before_return = true; return CLEARTTY_OK; }
         Sleep(1u);
     } while (GetTickCount64() < deadline);
@@ -74,17 +74,17 @@ suite("unchanged native terminal dimensions") {
         io = (cleartty_termio){0}; resize_observation = (resize_native_observation){0};
         memory = (allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
         io.allocator = allocation_probe_allocator(&memory);
-        InitializeCriticalSection(&io.terminal_lock); lock_live = true;
+        check_equal(mtx_init(&io.terminal_lock, mtx_recursive), thrd_success); lock_live = true;
         cleartty_status status = cleartty_terminal_init_with_history(io.allocator,&io.terminal,3u,8u,4u);
         terminal_live = status == CLEARTTY_OK; check_equal(status,CLEARTTY_OK);
-        io.lifecycle = TERMIO_RUNNING; io.reader_status = CLEARTTY_OK; io.screen_namespace = UINT64_MAX;
+        state_exchange(&io.lifecycle, TERMIO_RUNNING); io.reader_status = CLEARTTY_OK; io.screen_namespace = UINT64_MAX;
         io.damage_event = CreateEventW(NULL,FALSE,FALSE,NULL); check_not_null(io.damage_event);
     }
     after_each() {
         resize_observation.io = NULL;
         if (io.damage_event != NULL) { check_true(CloseHandle(io.damage_event) != 0); io.damage_event = NULL; }
         if (terminal_live) { cleartty_terminal_destroy(&io.terminal); terminal_live = false; }
-        if (lock_live) { DeleteCriticalSection(&io.terminal_lock); lock_live = false; }
+        if (lock_live) { mtx_destroy(&io.terminal_lock); lock_live = false; }
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
     for (unsigned closed = 0u; closed < 2u; ++closed) {
@@ -119,9 +119,9 @@ suite("unchanged native terminal dimensions") {
 }
 
 static cleartty_status frozen_title_feed(cleartty_termio *io,const char *text) {
-    EnterCriticalSection(&io->terminal_lock);
+    termio_lock(&io->terminal_lock);
     cleartty_status status=cleartty_terminal_feed(&io->terminal,(const uint8_t *)text,strlen(text));
-    LeaveCriticalSection(&io->terminal_lock); return status;
+    termio_unlock(&io->terminal_lock); return status;
 }
 suite("frozen selected terminal title") {
     static cleartty_termio io;
@@ -131,7 +131,7 @@ suite("frozen selected terminal title") {
     before_each() {
         io=(cleartty_termio){0}; memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
         io.allocator=allocation_probe_allocator(&memory);
-        InitializeCriticalSection(&io.terminal_lock); lock_live=true;
+        check_equal(mtx_init(&io.terminal_lock, mtx_recursive), thrd_success); lock_live=true;
         cleartty_status status=cleartty_terminal_init(cleartty_heap_allocator(),&io.terminal,3u,8u);
         terminal_live=status==CLEARTTY_OK; check_equal(status,CLEARTTY_OK);
         check_equal(vec_alloc_new_bytes(1u,_Alignof(unsigned char),CLEARTTY_VT_MAX_TITLE_BYTES+1u,&io.allocator,&io.title),STL_OK);
@@ -144,7 +144,7 @@ suite("frozen selected terminal title") {
     after_each() {
         vec_alloc_destroy(io.title); io.title=NULL;
         if (terminal_live) { cleartty_terminal_destroy(&io.terminal); terminal_live=false; }
-        if (lock_live) { DeleteCriticalSection(&io.terminal_lock); lock_live=false; }
+        if (lock_live) { mtx_destroy(&io.terminal_lock); lock_live=false; }
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
     }
     it("starts with empty generation0 and publishes an empty first title once without allocating") {
@@ -220,7 +220,7 @@ suite("selected transcript snapshot ownership") {
     static cleartty_owned_bytes text;
     before_each() {
         io=(cleartty_termio){0}; memory=(allocation_probe){.limit=SIZE_MAX,.failure=STL_OUT_OF_MEMORY};
-        InitializeCriticalSection(&io.terminal_lock); lock_live=true;
+        check_equal(mtx_init(&io.terminal_lock, mtx_recursive), thrd_success); lock_live=true;
         cleartty_status status=cleartty_terminal_init_with_history(cleartty_heap_allocator(),&io.terminal,3u,8u,8u);
         terminal_live=status==CLEARTTY_OK; check_equal(status,CLEARTTY_OK); io.reader_status=CLEARTTY_OK;
     }
@@ -228,7 +228,7 @@ suite("selected transcript snapshot ownership") {
         cleartty_owned_bytes_destroy(&text);
         check_equal(memory.used,(size_t)0u); check_equal(memory.live,(size_t)0u);
         if (terminal_live) { cleartty_terminal_destroy(&io.terminal); terminal_live=false; }
-        if (lock_live) { DeleteCriticalSection(&io.terminal_lock); lock_live=false; }
+        if (lock_live) { mtx_destroy(&io.terminal_lock); lock_live=false; }
     }
     it("exports whole Unicode graphemes across history soft wraps and active alternate with one selected block") {
         static const char input[]="abcdefghijklmnopqrst\r\n\xe4\xb8\xad" "e\xcc\x81\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb\r\n\x1b[?1049h\x1b[HALT\r\n";
@@ -292,7 +292,7 @@ suite("selected transcript snapshot ownership") {
         check_equal(cleartty_terminal_feed(&io.terminal,(const uint8_t *)input,sizeof(input)-1u),CLEARTTY_OK);
         check_equal(cleartty_termio_copy_transcript(allocation_probe_allocator(&memory),&io,64u,&text),CLEARTTY_OK);
         cleartty_terminal_destroy(&io.terminal); terminal_live=false;
-        DeleteCriticalSection(&io.terminal_lock); lock_live=false;
+        mtx_destroy(&io.terminal_lock); lock_live=false;
         check_equal(text.bytes.data,"kept\n"); check_equal(memory.used,text.bytes.len+1u);
     }
 }

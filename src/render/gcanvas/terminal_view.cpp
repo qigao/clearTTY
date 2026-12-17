@@ -3,9 +3,7 @@
 
 #include <cleartty/render_state.h>
 #include <gcanvas/context.hpp>
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include "window_impl.hpp"
 #include <cmath>
 #include <exception>
 #include <stdexcept>
@@ -141,8 +139,8 @@ bool has_visible_pixels(gcanvas::Context& context, bool require_chroma) {
 }
 
 TerminalView::TerminalView(gcanvas::Context& context, const char* font_file, int font_size, bool shaped,
-                           bool ligatures, cleartty_font* configured_font, bool mtsdf, GLFWwindow* window)
-    : context_(context), window_(window), font_size_(font_size) {
+                           bool ligatures, cleartty_font* configured_font, bool mtsdf)
+    : context_(context), font_size_(font_size) {
     shaped_font_ = configured_font;
     if (shaped && !shaped_font_) {
         cleartty_font* font = nullptr;
@@ -179,14 +177,10 @@ TerminalView::TerminalView(gcanvas::Context& context, const char* font_file, int
     cell_height_ = static_cast<int>(std::ceil(metrics.get_y()));
 }
 
-void TerminalView::prepare_frame() const {
-    if (!window_) return;
-    // gCanvas uploads lazily generated glyphs while queuing draws, before draw_frame().
-    if (glfwGetCurrentContext() != window_) glfwMakeContextCurrent(window_);
-    // The SDK's resize callback may have updated the previously current window's viewport.
-    int width = 0, height = 0;
-    glfwGetFramebufferSize(window_, &width, &height);
-    glViewport(0, 0, width, height);
+// gView 0.0.17 exposes the GLFW accessor only on its desktop implementation.
+// Use the matching source header and keep this dependency in one translation unit.
+GLFWwindow* desktop_window(gcanvas::Window& window) {
+    return dynamic_cast<gcanvas::WindowImpl&>(window).getGLFWWindow();
 }
 
 uint32_t TerminalView::caption_row(std::string_view text, const cleartty_render_state** snapshot) {

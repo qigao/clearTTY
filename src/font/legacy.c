@@ -90,7 +90,11 @@ static int bdf_hex(char byte) {
 
 /* One FreeType backend record emitter. NULL data measures; publication only
  * follows a complete second scan into that exact immutable decoder buffer. */
-typedef struct bdf_emission { char *data; size_t length,limit; } bdf_emission;
+typedef struct bdf_emission {
+    char *data;
+    size_t length,limit;
+    uint32_t weight, pixels;
+} bdf_emission;
 static cleartty_status bdf_append(bdf_emission *out,vstr line) {
     if (!out) return CLEARTTY_OK;
     if (line.len >= out->limit || out->length > out->limit-line.len-1u) return CLEARTTY_CAPACITY_EXCEEDED;
@@ -155,6 +159,12 @@ static cleartty_status bdf_scan(stl_allocator allocator,vstr bytes,FT_Face face,
                     bounds[3] < -descent || bounds[3]+bounds[1] > ascent) goto cleanup;
                 if (face && (face->size->metrics.ascender != ascent*64 || face->size->metrics.descender != -descent*64 ||
                     face->size->metrics.height != (ascent+descent)*64 || pixel != face->size->metrics.y_ppem)) goto cleanup;
+                if (out) {
+                    const vstr weight = *bdf_property_find(properties, vstr_from_cstr("WEIGHT_NAME"));
+                    out->weight = bdf_key(weight, "\"Bold\"") ? 700u :
+                        (bdf_key(weight, "\"Regular\"") || bdf_key(weight, "\"Medium\"")) ? 400u : 0u;
+                    out->pixels = (uint32_t)pixel;
+                }
                 vstr depth_key = vstr_from_cstr("BITS_PER_PIXEL");
                 if (bdf_property_find(properties,depth_key) != NULL) { int32_t depth; if (!bdf_number_property(properties,"BITS_PER_PIXEL",&depth) || depth != size[3]) goto cleanup; }
                 state = HEADER; continue;
@@ -292,21 +302,41 @@ cleartty_status font_admit_bdf(stl_allocator allocator,vstr bytes,FT_Face face) 
     return bdf_scan(allocator,bytes,face,NULL);
 }
 
-cleartty_status font_prepare_bdf(stl_allocator allocator,vstr bytes,font_decoded *out) {
-    if (!allocator_valid(allocator) || !vstr_is_valid(bytes) || out == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    if (bytes.len > BDF_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
+static bool is_bdf(vstr bytes) {
     vstr rest = bytes;
     while (rest.len) {
         vstr line = vstr_trim(vstr_split_next(&rest,vstr_from_cstr("\n"))," \t\r"),word = bdf_word(&line);
         if (!word.len || bdf_key(word,"COMMENT")) continue;
-        if (!bdf_key(word,"STARTFONT")) break;
+        return bdf_key(word,"STARTFONT");
+    }
+    return false;
+}
+
+/* A BDF has one physical face. Select from the validated properties without
+ * constructing a second FreeType decoder during discovery. */
+cleartty_status font_select_bdf(stl_allocator allocator, vstr bytes, uint32_t weight,
+    uint32_t pixels, bool *matched) {
+    *matched = is_bdf(bytes);
+    if (!*matched) return CLEARTTY_OK;
+    if (bytes.len > BDF_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
+    bdf_emission measured = {.limit = BDF_BYTES};
+    cleartty_status status = bdf_scan(allocator, bytes, NULL, &measured);
+    if (status != CLEARTTY_OK) return status;
+    return weight == measured.weight && (!pixels || pixels == measured.pixels)
+        ? CLEARTTY_OK : CLEARTTY_INVALID_DATA;
+}
+
+cleartty_status font_prepare_bdf(stl_allocator allocator,vstr bytes,font_decoded *out) {
+    if (!allocator_valid(allocator) || !vstr_is_valid(bytes) || out == NULL) return CLEARTTY_INVALID_ARGUMENT;
+    if (bytes.len > BDF_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
+    if (is_bdf(bytes)) {
         bdf_emission measured = {.limit=BDF_BYTES};
         cleartty_status status = bdf_scan(allocator,bytes,NULL,&measured);
         if (status != CLEARTTY_OK) return status;
         void *storage = NULL; size_t allocated = 0u;
         status = array_allocate(allocator,measured.length+1u,1u,&storage,&allocated);
         if (status != CLEARTTY_OK) return status;
-        bdf_emission materialized = {storage,0u,measured.length};
+        bdf_emission materialized = {.data=storage,.limit=measured.length};
         status = bdf_scan(allocator,bytes,NULL,&materialized);
         if (status == CLEARTTY_OK && materialized.length != measured.length) status = CLEARTTY_INVALID_DATA;
         if (status != CLEARTTY_OK) { allocator.deallocate(allocator.context,storage,allocated); return status; }

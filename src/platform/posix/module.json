@@ -118,7 +118,7 @@
       "sources": {
         "files": [
           "../font_file.c",
-          "font_discovery_posix.c"
+          "../font_discovery.c"
         ]
       },
       "public": {
@@ -133,47 +133,12 @@
       "private": {
         "deps": [
           "cleartty_warnings",
-          "cleartty_native_font_file"
+          "cleartty_files"
         ]
       },
       "variants": [
-        {
-          "when": {
-            "os": "linux"
-          },
-          "private": {
-            "defines": {
-              "_GNU_SOURCE": null
-            },
-            "libs": [
-              "fontconfig"
-            ]
-          },
-          "sources": {
-            "files": [
-              "font_family_linux.c"
-            ]
-          }
-        },
-        {
-          "when": {
-            "os": "macos"
-          },
-          "private": {
-            "defines": {
-              "_DARWIN_C_SOURCE": null
-            },
-            "linkFlags": [
-              "-Wl,-framework,CoreText",
-              "-Wl,-framework,CoreFoundation"
-            ]
-          },
-          "sources": {
-            "files": [
-              "font_family_darwin.c"
-            ]
-          }
-        }
+        {"when": {"config": ["release", "vt-fuzz"]}, "private": {"deps": ["gcanvas_font_discovery"]}},
+        {"when": {"config": "gcanvas"}, "private": {"deps": ["gcanvas_sdk_discovery"]}}
       ]
     }
   }

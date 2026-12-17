@@ -28,8 +28,8 @@ typedef struct cleartty_font_asset {
  * the output. Static faces require the exact weight. Variable coordinates are validated
  * by create_configured. File selection stays
  * within the first face's family/italic style; no adjacent files are searched.
- * File paths are strict UTF-8, opened with native Windows Unicode or POSIX
- * exact-file APIs. Explicit file selection is available on Windows, Linux and
+ * Salts Core reads strict UTF-8 file paths with a bounded binary read.
+ * Explicit file selection is available on Windows, Linux and
  * macOS; no adjacent files or family fallback are searched.
  * A gzip/bzip2 member sequence is decoded before selection (encoded/aggregate
  * decoded each<=64MiB, at most4096 same-codec members,32KiB validation window,
@@ -59,12 +59,9 @@ typedef struct cleartty_font_asset {
  * The weight-only file query does not preselect a pixel size. Constructor source
  * indices and exact nominal strike requirements remain fixed.
  * Installed family input is strict UTF-8, no NUL/control, at most31 UTF-16
- * units. Native GDI, Fontconfig or CoreText selects an upright scalable face
- * of the requested real family. The physical font is verified by exact
- * name table or PostScript identity, not a substituted default family.
- * Linux requires a physical FC_INDEX (named-instance indices are rejected);
- * CoreText resolves the unique PostScript name in a bounded collection.
- * Native style ranking is not a substitute for actual physical weight.
+ * units. gCanvas resolves the requested family and verifies the physical
+ * face and weight. The Windows adapter accepts either localized or English
+ * spelling for SimSun and NSimSun.
  * Explicit file assets also admit fixed-strike SFNT faces; exact size/bitmap
  * availability is checked by create_configured. Other non-SFNT bitmap files fail.
  * Unknown family/data -> INVALID_DATA; file errors -> IO_ERROR; bad arguments

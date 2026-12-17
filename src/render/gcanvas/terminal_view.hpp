@@ -7,11 +7,13 @@
 #include <memory>
 #include <string_view>
 
-namespace gcanvas { class Context; class Font; class Image; class color; }
+namespace gcanvas { class Window; class Context; class Font; class Image; class color; }
 struct GLFWwindow;
 struct cleartty_render_state;
 
 namespace cleartty {
+
+GLFWwindow* desktop_window(gcanvas::Window& window);
 
 enum class SmokeCheck { None, Text, Image, Color, Mtsdf };
 
@@ -24,9 +26,8 @@ public:
     // The window owns the context and its font. Use the view on that window's
     // owner thread and destroy it before disposing of the context.
     TerminalView(gcanvas::Context& context, const char* font_file, int font_size, bool shaped,
-        bool ligatures, cleartty_font* configured_font = nullptr, bool mtsdf = false, GLFWwindow* window = nullptr);
+        bool ligatures, cleartty_font* configured_font = nullptr, bool mtsdf = false);
 
-    void prepare_frame() const;
     int cell_width() const { return cell_width_; }
     int cell_height() const { return cell_height_; }
     float measure_caption(std::string_view text);
@@ -41,7 +42,6 @@ public:
 private:
     uint32_t caption_row(std::string_view text, const cleartty_render_state** snapshot);
     gcanvas::Context& context_;
-    GLFWwindow* window_;
     std::unique_ptr<cleartty_font, decltype(&canvas_font_close)> positional_font_{nullptr, canvas_font_close};
     cleartty_font* shaped_font_ = nullptr;
     canvas_atlas_set atlases_{};

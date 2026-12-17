@@ -19,6 +19,8 @@ typedef struct canvas_launch {
     const char *directory;
     const struct cleartty_terminal_colors *colors; /* Borrowed during launch, NULL for built-in colors. */
     const struct cleartty_history_sink *history_sink;
+    void (*output)(void *, const char *, size_t);
+    void *output_context;
 } canvas_launch;
 
 /* Set the desktop process's TERM once before starting window or PTY workers. */

@@ -19,6 +19,7 @@
 #include <bitset>
 #include <cmath>
 #include <filesystem>
+#include <file/fs.h>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -199,8 +200,7 @@ public:
           check_mode(check_mode), smoke(check_mode != cleartty::SmokeCheck::None),
           window(create_window(!smoke && !detached)), context(window->create_context()),
           view(context, settings.font_file, settings.font_pixels, this->launch->shaped,
-              settings.ligatures != 0, settings.configured_font, settings.mtsdf != 0 && !this->launch->shaped,
-              native_window),
+              settings.ligatures != 0, settings.configured_font, settings.mtsdf != 0 && !this->launch->shaped),
           tabs(settings, !smoke), shortcuts(open_shortcuts(settings.keybinds_path, key_warning)), keyboard(shortcuts.get()) {
         if (settings.theme) {
             theme = *settings.theme;
@@ -212,7 +212,7 @@ public:
             update_title();
         }
 #ifdef _WIN32
-        if (!smoke && settings.config_path && !settings_hook.attach_title_menu())
+        if (!smoke && settings.config_path && !settings_hook.attach_title_menu(native_window))
             report_error("Settings is available from the tab bar");
 #endif
         if (!key_warning.empty() && !smoke) report_error(key_warning.c_str());
@@ -250,7 +250,7 @@ private:
     bool smoke;
     std::unique_ptr<gcanvas::Window> window;
     gcanvas::Context& context;
-    GLFWwindow* native_window = glfwGetCurrentContext();
+    GLFWwindow* native_window = cleartty::desktop_window(*window);
 #ifdef _WIN32
     cleartty::SettingsMenuHook settings_hook;
 #endif
@@ -1023,7 +1023,6 @@ private:
 #endif
         const int width = window->get_width(), height = window->get_height();
         if (window->is_minimized() || width <= 0 || height <= 0) return;
-        view.prepare_frame();
         if (settings_page) {
             settings_page->draw(context, width, height);
             context.draw_frame();
@@ -1477,7 +1476,8 @@ static int desktop_main(int argc, char** argv) {
         std::string directory;
         if (working_directory) {
             const auto path = std::filesystem::u8path(working_directory);
-            if (path.empty() || !std::filesystem::is_directory(path))
+            fs_stat_t info{};
+            if (path.empty() || fs_stat(working_directory, &info) != 0 || !info.is_directory)
                 throw std::runtime_error("--working-directory requires an existing directory");
             directory = std::filesystem::absolute(path).u8string();
         }

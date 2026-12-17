@@ -1,3 +1,4 @@
+#include "../../common/worker_atomic.h"
 #include <cleartty/pty.h>
 #include <cleartty/terminal.h>
 #include <cleartty/transcript.h>
@@ -16,8 +17,16 @@
 #include <string.h>
 #include <cstl/vec_alloc.h>
 #include <queue/spsc_ring.h>
+#include <threads/threads.h>
 #include <windows.h>
 #include <core/vstr.h>
+
+static void termio_lock(mtx_t *mutex) {
+    if (mtx_lock(mutex) != thrd_success) abort();
+}
+static void termio_unlock(mtx_t *mutex) {
+    if (mtx_unlock(mutex) != thrd_success) abort();
+}
 
 /* Private valid handles: failure is an ownership invariant violation. */
 static void termio_release_handle(HANDLE handle) {
@@ -40,13 +49,14 @@ enum {
     TERMIO_INPUT_MAX_BYTES = TERMIO_INPUT_CAPACITY - 1
 };
 struct cleartty_termio {
+    cleartty_output_sink output_sink;
     stl_allocator allocator; /* Immutable through reader/writer join and final free. */
     cleartty_pty *pty;
     cleartty_terminal terminal;
     uint64_t screen_namespace; /* terminal_lock; nonzero, replacement only, never wraps. */
     cleartty_preedit *preedit;
-    CRITICAL_SECTION terminal_lock;
-    CRITICAL_SECTION write_lock;
+    mtx_t terminal_lock;
+    mtx_t write_lock;
     HANDLE damage_event;
     HANDLE reader_thread;
     HANDLE writer_thread;
@@ -58,8 +68,8 @@ struct cleartty_termio {
     vec_alloc_t *ring_controls; /* Frozen after both aligned elements initialize. */
     uint8_t input_storage[TERMIO_INPUT_CAPACITY];
     uint8_t reply_storage[TERMIO_INPUT_CAPACITY];
-    volatile LONG input_mode;
-    volatile LONG lifecycle;
+    worker_state input_mode;
+    worker_state lifecycle;
     cleartty_status reader_status;
     selection_owner selected;
     vec_alloc_t *title;
@@ -152,7 +162,7 @@ static cleartty_status termio_title(void *context, const uint8_t *bytes, size_t 
 static cleartty_status termio_reply(void *context, const uint8_t *bytes, size_t length) {
     cleartty_termio *termio = context;
     uint8_t *output;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != TERMIO_RUNNING)
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING)
         return CLEARTTY_INVALID_STATE;
     if (length > TERMIO_INPUT_MAX_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
     output = spsc_ring_write_acquire(termio->reply_ring, length);
@@ -185,9 +195,9 @@ static cleartty_status termio_send(cleartty_termio *termio, const uint8_t *bytes
     cleartty_status status;
     /* Legacy synchronous input and the worker cannot write the same pipe
      * concurrently. Neither blocking path holds terminal_lock. */
-    EnterCriticalSection(&termio->write_lock);
+    termio_lock(&termio->write_lock);
     status = cleartty_pty_write(termio->pty, bytes, length, written);
-    LeaveCriticalSection(&termio->write_lock);
+    termio_unlock(&termio->write_lock);
     return status;
 }
 
@@ -204,7 +214,7 @@ static cleartty_status termio_send_ring(cleartty_termio *termio, spsc_ring *ring
 
 static DWORD WINAPI termio_writer(void *context) {
     cleartty_termio *termio = (cleartty_termio *)context;
-    while (InterlockedCompareExchange(&termio->lifecycle, 0, 0) ==
+    while (state_load(&termio->lifecycle) ==
            TERMIO_RUNNING) {
         bool worked = false;
         /* At most one span per channel per turn: replies get the next boundary,
@@ -212,11 +222,11 @@ static DWORD WINAPI termio_writer(void *context) {
         cleartty_status status = termio_send_ring(termio, termio->reply_ring, &worked);
         if (status == CLEARTTY_OK) status = termio_send_ring(termio, termio->input_ring, &worked);
         if (status != CLEARTTY_OK) {
-            EnterCriticalSection(&termio->terminal_lock);
+            termio_lock(&termio->terminal_lock);
             if (termio->reader_status == CLEARTTY_OK &&
-                InterlockedCompareExchange(&termio->lifecycle, 0, 0) ==
+                state_load(&termio->lifecycle) ==
                     TERMIO_RUNNING) termio->reader_status = status;
-            LeaveCriticalSection(&termio->terminal_lock);
+            termio_unlock(&termio->terminal_lock);
             (void)SetEvent(termio->damage_event);
             break;
         }
@@ -238,28 +248,30 @@ static DWORD WINAPI termio_reader(void *context) {
         cleartty_status status = cleartty_pty_read(termio->pty, buffer, sizeof(buffer),
                                          &read_count);
         if (status != CLEARTTY_OK) {
-            if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) ==
+            if (state_load(&termio->lifecycle) ==
                 TERMIO_STOPPING) {
                 status = CLEARTTY_OK;
             }
-            EnterCriticalSection(&termio->terminal_lock);
+            termio_lock(&termio->terminal_lock);
             cleartty_status release = cleartty_screen_set_synchronized_output(&termio->terminal.screen,false);
             if (release != CLEARTTY_OK) status = release;
             if (termio->reader_status == CLEARTTY_OK)
                 termio->reader_status = status;
-            LeaveCriticalSection(&termio->terminal_lock);
+            termio_unlock(&termio->terminal_lock);
             (void)SetEvent(termio->damage_event);
             return 0u;
         }
 
+        if (termio->output_sink.write && read_count)
+            termio->output_sink.write(termio->output_sink.context, (const char *)buffer, read_count);
         if (parse_enabled) {
             cleartty_status terminal_status;
             uint64_t generation;
-            EnterCriticalSection(&termio->terminal_lock);
-            if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) !=
+            termio_lock(&termio->terminal_lock);
+            if (state_load(&termio->lifecycle) !=
                 TERMIO_RUNNING) {
                 parse_enabled = FALSE;
-                LeaveCriticalSection(&termio->terminal_lock);
+                termio_unlock(&termio->terminal_lock);
                 continue;
             }
             /* A failed native resize has already published its new geometry.
@@ -267,7 +279,7 @@ static DWORD WINAPI termio_reader(void *context) {
              * never keep mutating a terminal whose first error is latched. */
             if (termio->reader_status != CLEARTTY_OK && termio->reader_status != CLEARTTY_CLOSED) {
                 parse_enabled = FALSE;
-                LeaveCriticalSection(&termio->terminal_lock);
+                termio_unlock(&termio->terminal_lock);
                 continue;
             }
             generation = termio->terminal.screen.generation;
@@ -283,12 +295,12 @@ static DWORD WINAPI termio_reader(void *context) {
             if (terminal_status != CLEARTTY_OK) {
                 cleartty_status release = cleartty_screen_set_synchronized_output(&termio->terminal.screen,false);
                 if (release != CLEARTTY_OK) terminal_status = release;
-                if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) == TERMIO_RUNNING &&
+                if (state_load(&termio->lifecycle) == TERMIO_RUNNING &&
                     (termio->reader_status == CLEARTTY_OK || termio->reader_status == CLEARTTY_CLOSED))
                     termio->reader_status = terminal_status;
                 parse_enabled = FALSE;
             }
-            LeaveCriticalSection(&termio->terminal_lock);
+            termio_unlock(&termio->terminal_lock);
             (void)SetEvent(termio->damage_event);
         }
     }
@@ -304,7 +316,7 @@ static cleartty_status termio_construct(stl_allocator allocator, uint16_t cols, 
     vstr directory, uint32_t history_rows, uint32_t cell_width, uint32_t cell_height,
     vstr transcript, cleartty_cursor_style cursor_style, cleartty_terminal_colors colors, unsigned clipboard_permissions, bool keyboard_protocol,
     cleartty_notification_policy notifications, cleartty_history_sink history_sink,
-    cleartty_termio **out_termio) {
+    cleartty_output_sink output_sink, cleartty_termio **out_termio) {
     cleartty_termio *termio;
     cleartty_status status;
     if (out_termio == NULL || !allocator_valid(allocator) || cols == 0u || rows == 0u ||
@@ -317,19 +329,22 @@ static cleartty_status termio_construct(stl_allocator allocator, uint16_t cols, 
     status = array_allocate(allocator, 1u, sizeof(*termio), &storage, &bytes);
     if (status != CLEARTTY_OK) return status;
     termio = storage; termio->allocator = allocator;
-    if (!InitializeCriticalSectionAndSpinCount(&termio->terminal_lock, 64u)) {
-        allocator.deallocate(allocator.context, termio, sizeof(*termio));
-        return CLEARTTY_OUT_OF_MEMORY;
+    int rc = mtx_init(&termio->terminal_lock, mtx_recursive);
+    if (rc == thrd_success) {
+        rc = mtx_init(&termio->write_lock, mtx_recursive);
+        if (rc != thrd_success) mtx_destroy(&termio->terminal_lock);
     }
-    if (!InitializeCriticalSectionAndSpinCount(&termio->write_lock, 64u)) {
-        DeleteCriticalSection(&termio->terminal_lock);
+    if (rc != thrd_success) {
         allocator.deallocate(allocator.context, termio, sizeof(*termio));
-        return CLEARTTY_OUT_OF_MEMORY;
+        return rc == thrd_nomem ? CLEARTTY_OUT_OF_MEMORY : CLEARTTY_DEPENDENCY_ERROR;
     }
+    state_init(&termio->input_mode, 0);
+    state_init(&termio->lifecycle, TERMIO_RUNNING);
     termio->reader_status = CLEARTTY_OK;
     status = cleartty_terminal_init_transcript(allocator, &termio->terminal, (uint32_t)rows,
                                          (uint32_t)cols, history_rows, transcript, colors);
     if (status != CLEARTTY_OK) goto cleanup_lock;
+    termio->output_sink = output_sink;
     termio->terminal.screen.history_sink = history_sink;
     termio->screen_namespace = 1u;
     termio->terminal.screen.initial_cursor_style = cursor_style;
@@ -381,19 +396,18 @@ static cleartty_status termio_construct(stl_allocator allocator, uint16_t cols, 
     if (status != CLEARTTY_OK) goto cleanup_event;
     status = cleartty_vt_parser_set_image_source(&termio->terminal.parser, NULL, win32_read_image_source);
     if (status != CLEARTTY_OK) goto cleanup_event;
-    termio->lifecycle = TERMIO_RUNNING;
     termio->reader_thread = CreateThread(NULL, 0u, termio_reader, termio,
                                          0u, NULL);
     if (termio->reader_thread == NULL) {
         status = CLEARTTY_DEPENDENCY_ERROR;
-        termio->lifecycle = TERMIO_STOPPING;
+        state_exchange(&termio->lifecycle, TERMIO_STOPPING);
         goto cleanup_event;
     }
     termio->writer_thread = CreateThread(NULL, 0u, termio_writer, termio,
                                          0u, NULL);
     if (termio->writer_thread == NULL) {
         status = CLEARTTY_DEPENDENCY_ERROR;
-        InterlockedExchange(&termio->lifecycle, TERMIO_STOPPING);
+        state_exchange(&termio->lifecycle, TERMIO_STOPPING);
         if (cleartty_pty_close(termio->pty) != CLEARTTY_OK || !termio_cancel_io(termio->reader_thread) ||
             WaitForSingleObject(termio->reader_thread, INFINITE) != WAIT_OBJECT_0) abort();
         termio_release_handle(termio->reader_thread);
@@ -414,8 +428,8 @@ cleanup_terminal:
     vec_alloc_destroy(termio->title);
     cleartty_terminal_destroy(&termio->terminal);
 cleanup_lock:
-    DeleteCriticalSection(&termio->write_lock);
-    DeleteCriticalSection(&termio->terminal_lock);
+    mtx_destroy(&termio->write_lock);
+    mtx_destroy(&termio->terminal_lock);
     allocator.deallocate(allocator.context, termio, sizeof(*termio));
     return status;
 }
@@ -424,12 +438,12 @@ cleartty_status cleartty_termio_write(cleartty_termio *termio, const uint8_t *by
                             size_t length, size_t *out_written) {
     if (termio == NULL || out_written == NULL ||
         (length != 0u && bytes == NULL)) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) !=
+    if (state_load(&termio->lifecycle) !=
         TERMIO_RUNNING) {
         *out_written = 0u;
         return CLEARTTY_INVALID_STATE;
     }
-    if (InterlockedCompareExchange(&termio->input_mode, 1, 0) == 2)
+    if (state_cas(&termio->input_mode, 0, 1) == 2)
         return CLEARTTY_INVALID_STATE;
     return termio_send(termio, bytes, length, out_written);
 }
@@ -444,9 +458,9 @@ static cleartty_status termio_enqueue(cleartty_termio *termio, const uint8_t *by
     if (termio == NULL || (length != 0u && bytes == NULL))
         return CLEARTTY_INVALID_ARGUMENT;
     if (length > TERMIO_INPUT_MAX_BYTES) return CLEARTTY_CAPACITY_EXCEEDED;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) !=
+    if (state_load(&termio->lifecycle) !=
         TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     status = termio->reader_status;
     if (status != CLEARTTY_OK) goto cleanup;
     bracketed = paste && termio->terminal.screen.input_modes.bracketed_paste && length != 0u;
@@ -457,7 +471,7 @@ static cleartty_status termio_enqueue(cleartty_termio *termio, const uint8_t *by
         }
         total += framing;
     }
-    if (InterlockedCompareExchange(&termio->input_mode, 2, 0) == 1) {
+    if (state_cas(&termio->input_mode, 0, 2) == 1) {
         status = CLEARTTY_INVALID_STATE; goto cleanup;
     }
     if (length == 0u) goto cleanup;
@@ -470,7 +484,7 @@ static cleartty_status termio_enqueue(cleartty_termio *termio, const uint8_t *by
     } else memcpy(output, bytes, length);
     spsc_ring_write_release(termio->input_ring, total);
 cleanup:
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status != CLEARTTY_OK || length == 0u) return status;
     return SetEvent(termio->input_event) ? CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
 }
@@ -485,17 +499,17 @@ cleartty_status cleartty_termio_enqueue_paste(cleartty_termio *termio, const uin
 
 cleartty_status cleartty_termio_service_clipboard(cleartty_termio *io, const cleartty_clipboard_port *port) {
     if (io == NULL || !cleartty_clipboard_port_valid(port)) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&io->lifecycle,0,0) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&io->terminal_lock);
+    if (state_load(&io->lifecycle) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
+    termio_lock(&io->terminal_lock);
     cleartty_status status = io->reader_status;
     const clipboard_exchange_message *message = NULL;
     if (status == CLEARTTY_OK || status == CLEARTTY_CLOSED) message = clipboard_owner_take(&io->clipboard);
-    LeaveCriticalSection(&io->terminal_lock);
+    termio_unlock(&io->terminal_lock);
     if (status != CLEARTTY_OK && status != CLEARTTY_CLOSED) return status;
     if (message == NULL) return CLEARTTY_OK;
     cleartty_owned_bytes reply = {0};
     if (status == CLEARTTY_CLOSED) status = CLEARTTY_OK; /* Peer EOF cancels native access. */
-    else if (message->query && InterlockedCompareExchange(&io->input_mode,2,0) == 1)
+    else if (message->query && state_cas(&io->input_mode, 0, 2) == 1)
         status = CLEARTTY_INVALID_STATE; /* Reject incompatible input before native read. */
     else {
         status = clipboard_message_exchange(message, io->allocator, port, &reply);
@@ -503,48 +517,48 @@ cleartty_status cleartty_termio_service_clipboard(cleartty_termio *io, const cle
             status = cleartty_termio_enqueue_input(io, (const uint8_t *)reply.bytes.data, reply.bytes.len);
     }
     cleartty_owned_bytes_destroy(&reply);
-    EnterCriticalSection(&io->terminal_lock);
+    termio_lock(&io->terminal_lock);
     clipboard_owner_finish(&io->clipboard, io->allocator);
     if (status != CLEARTTY_OK && io->reader_status == CLEARTTY_OK) io->reader_status = status;
-    LeaveCriticalSection(&io->terminal_lock);
+    termio_unlock(&io->terminal_lock);
     return status;
 }
 
 cleartty_status cleartty_termio_input_modes(cleartty_termio *termio, cleartty_vt_input_modes *out_modes) {
     if (termio == NULL || out_modes == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     cleartty_status status = cleartty_screen_input_modes(&termio->terminal.screen,out_modes);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
 cleartty_status cleartty_termio_directory(cleartty_termio *termio, cleartty_shell_directory *out) {
     if (termio == NULL || out == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     cleartty_status status = termio->reader_status;
     if (status == CLEARTTY_CLOSED) status = CLEARTTY_OK; /* Normal EOF retains Session metadata. */
     if (status == CLEARTTY_OK) *out = termio->terminal.screen.shell_directory;
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
 cleartty_status cleartty_termio_progress(cleartty_termio *termio, cleartty_progress *out) {
     if (termio == NULL || out == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     cleartty_status status = termio->reader_status;
     if (status == CLEARTTY_CLOSED) status = CLEARTTY_OK; /* Normal EOF retains Session metadata. */
     if (status == CLEARTTY_OK && !cleartty_progress_valid(&termio->terminal.screen.progress)) status = CLEARTTY_INVALID_STATE;
     if (status == CLEARTTY_OK) *out = termio->terminal.screen.progress;
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 cleartty_status cleartty_termio_notification(cleartty_termio *io,cleartty_notification *out) {
     if (io==NULL || out==NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&io->terminal_lock);
+    termio_lock(&io->terminal_lock);
     cleartty_status status=io->reader_status;
     if (status==CLEARTTY_CLOSED) status=CLEARTTY_OK;
     if (status == CLEARTTY_OK) status = notification_owner_take(&io->notices, out);
-    LeaveCriticalSection(&io->terminal_lock); return status;
+    termio_unlock(&io->terminal_lock); return status;
 }
 
 cleartty_status cleartty_termio_copy_title(cleartty_termio *termio, char *destination, size_t capacity,
@@ -552,12 +566,12 @@ cleartty_status cleartty_termio_copy_title(cleartty_termio *termio, char *destin
     size_t length;
     if (termio == NULL || destination == NULL || out_length == NULL || out_generation == NULL)
         return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     length = termio->title_length;
     *out_length = length;
     *out_generation = termio->title_generation;
     if (capacity > length) memcpy(destination,vec_data_const(vec_alloc_view(termio->title)),length+1u);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return capacity > length ? CLEARTTY_OK : CLEARTTY_CAPACITY_EXCEEDED;
 }
 
@@ -566,44 +580,44 @@ cleartty_status cleartty_termio_copy_hyperlink(cleartty_termio *termio, uint32_t
                                      size_t *out_length, uint64_t *out_generation) {
     cleartty_status status;
     if (termio == NULL || out_generation == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     status = cleartty_screen_copy_hyperlink(&termio->terminal.screen, row, col, destination, capacity, out_length);
     if (status == CLEARTTY_OK || status == CLEARTTY_CAPACITY_EXCEEDED)
         *out_generation = termio->terminal.screen.generation;
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
 cleartty_status cleartty_termio_links_snapshot(cleartty_termio *termio, cleartty_link_snapshot **out) {
     if (termio == NULL || out == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&termio->terminal_lock);
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
+    termio_lock(&termio->terminal_lock);
     cleartty_status status = cleartty_screen_links_snapshot(&termio->terminal.screen, out);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
 cleartty_status cleartty_termio_regex_capture(cleartty_termio *termio, cleartty_regex_capture_request *request) {
     if (termio == NULL || request == NULL) return CLEARTTY_INVALID_ARGUMENT;
     if (request->snapshot != NULL || request->namespace_id != 0u) return CLEARTTY_INVALID_STATE;
-    if (InterlockedCompareExchange(&termio->lifecycle,0,0) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&termio->terminal_lock);
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
+    termio_lock(&termio->terminal_lock);
     cleartty_status status = termio->reader_status;
     if (status == CLEARTTY_OK || status == CLEARTTY_CLOSED)
         status = navigation_regex_capture(termio->allocator, &termio->terminal.screen,
             termio->screen_namespace, request);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 cleartty_status cleartty_termio_regex_current(cleartty_termio *termio, cleartty_regex_current_request *request) {
     if (termio == NULL || request == NULL || request->snapshot == NULL || request->namespace_id == 0u ||
         request->index >= cleartty_regex_snapshot_count(request->snapshot)) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle,0,0) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&termio->terminal_lock);
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
+    termio_lock(&termio->terminal_lock);
     cleartty_status status = termio->reader_status;
     if (status == CLEARTTY_OK || status == CLEARTTY_CLOSED)
         status = navigation_regex_current(&termio->terminal.screen, termio->screen_namespace, request);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
@@ -611,10 +625,10 @@ cleartty_status cleartty_termio_link_current(cleartty_termio *termio, const clea
     size_t index, bool *out_current) {
     if (termio == NULL || snapshot == NULL || out_current == NULL ||
         snapshot->count > CLEARTTY_LINK_MAX_VISIBLE_TARGETS || index >= snapshot->count) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&termio->terminal_lock);
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
+    termio_lock(&termio->terminal_lock);
     const cleartty_status status = link_current_owner(&termio->terminal.screen, snapshot, index, out_current);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
@@ -646,7 +660,7 @@ cleartty_status cleartty_termio_wait_any_damage(cleartty_termio *const *sources,
 cleartty_status cleartty_termio_wake(cleartty_termio *termio) {
     if (termio == NULL || termio->damage_event == NULL)
         return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) !=
+    if (state_load(&termio->lifecycle) !=
         TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
     return SetEvent(termio->damage_event) ? CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
 }
@@ -655,21 +669,21 @@ cleartty_status cleartty_termio_dimensions(cleartty_termio *termio, uint32_t *ou
                                  uint32_t *out_cols) {
     if (termio == NULL || out_rows == NULL || out_cols == NULL)
         return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     *out_rows = termio->terminal.screen.rows;
     *out_cols = termio->terminal.screen.cols;
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return CLEARTTY_OK;
 }
 
 cleartty_status cleartty_termio_create_with_history(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
     uint32_t history_rows, cleartty_termio **out_termio) {
-    return termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, 0u, 0u, (vstr){0}, CLEARTTY_CURSOR_DEFAULT_STYLE, cleartty_terminal_colors_defaults(), 0u, false, (cleartty_notification_policy){0}, (cleartty_history_sink){0}, out_termio);
+    return termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, 0u, 0u, (vstr){0}, CLEARTTY_CURSOR_DEFAULT_STYLE, cleartty_terminal_colors_defaults(), 0u, false, (cleartty_notification_policy){0}, (cleartty_history_sink){0}, (cleartty_output_sink){0}, out_termio);
 }
 cleartty_status cleartty_termio_create_with_metrics(stl_allocator allocator, uint16_t cols, uint16_t rows, vstr command_line,
     uint32_t history_rows, uint32_t width, uint32_t height, cleartty_termio **out_termio) {
     if (width == 0u || height == 0u || width > 4096u || height > 4096u) return CLEARTTY_INVALID_ARGUMENT;
-    return termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, width, height, (vstr){0}, CLEARTTY_CURSOR_DEFAULT_STYLE, cleartty_terminal_colors_defaults(), 0u, false, (cleartty_notification_policy){0}, (cleartty_history_sink){0}, out_termio);
+    return termio_construct(allocator, cols, rows, command_line, (vstr){0}, history_rows, width, height, (vstr){0}, CLEARTTY_CURSOR_DEFAULT_STYLE, cleartty_terminal_colors_defaults(), 0u, false, (cleartty_notification_policy){0}, (cleartty_history_sink){0}, (cleartty_output_sink){0}, out_termio);
 }
 
 cleartty_status cleartty_termio_launch(stl_allocator allocator, const cleartty_session_options *options, cleartty_termio **out_termio) {
@@ -677,11 +691,11 @@ cleartty_status cleartty_termio_launch(stl_allocator allocator, const cleartty_s
     if (status != CLEARTTY_OK) return status;
     if (options->launch_kind != CLEARTTY_SESSION_LAUNCH_WIN32) return CLEARTTY_INVALID_ARGUMENT;
     return termio_construct(allocator, options->cols, options->rows, options->command_line, options->directory,
-        options->history_rows, options->cell_width, options->cell_height, options->transcript, options->cursor_style, options->colors, options->clipboard_permissions, options->keyboard_protocol, options->notifications, options->history_sink, out_termio);
+        options->history_rows, options->cell_width, options->cell_height, options->transcript, options->cursor_style, options->colors, options->clipboard_permissions, options->keyboard_protocol, options->notifications, options->history_sink, options->output_sink, out_termio);
 }
 cleartty_status cleartty_termio_set_cell_metrics(cleartty_termio *termio, uint32_t width, uint32_t height) {
     if (termio == NULL || width == 0u || height == 0u || width > 4096u || height > 4096u) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     cleartty_status status = CLEARTTY_OK;
     if (termio->terminal.screen.cell_width != width || termio->terminal.screen.cell_height != height) {
         if (termio->terminal.screen.cell_width != 0u && termio->terminal.screen.cell_height != 0u)
@@ -691,27 +705,27 @@ cleartty_status cleartty_termio_set_cell_metrics(cleartty_termio *termio, uint32
             cleartty_screen_mark_all_dirty(&termio->terminal.screen);
         }
     }
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
 cleartty_status cleartty_termio_end_synchronized_output(cleartty_termio *termio) {
     if (termio == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     bool held = cleartty_screen_synchronized_output(&termio->terminal.screen);
     cleartty_status status = cleartty_screen_set_synchronized_output(&termio->terminal.screen,false);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status == CLEARTTY_OK && held && !SetEvent(termio->damage_event)) status = CLEARTTY_DEPENDENCY_ERROR;
     return status;
 }
 
 cleartty_status cleartty_termio_rebase_colors(cleartty_termio *termio, const cleartty_terminal_colors *colors) {
     if (termio == NULL || colors == NULL || !cleartty_terminal_colors_valid(*colors)) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle,0,0) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&termio->terminal_lock);
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
+    termio_lock(&termio->terminal_lock);
     cleartty_status status = termio->reader_status;
     if (status == CLEARTTY_OK || status == CLEARTTY_CLOSED) status = cleartty_screen_rebase_colors(&termio->terminal.screen,colors);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status == CLEARTTY_OK && !SetEvent(termio->damage_event)) status = CLEARTTY_DEPENDENCY_ERROR;
     return status;
 }
@@ -720,62 +734,62 @@ cleartty_status cleartty_termio_resize(cleartty_termio *termio, uint16_t cols, u
     cleartty_status status;
     uint32_t history_rows;
     if (termio == NULL || cols == 0u || rows == 0u) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) !=
+    if (state_load(&termio->lifecycle) !=
         TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     status = termio->reader_status;
     if (status != CLEARTTY_OK && status != CLEARTTY_CLOSED) {
-        LeaveCriticalSection(&termio->terminal_lock); return status;
+        termio_unlock(&termio->terminal_lock); return status;
     }
     if (termio->screen_namespace == 0u) {
-        LeaveCriticalSection(&termio->terminal_lock); return CLEARTTY_INVALID_STATE;
+        termio_unlock(&termio->terminal_lock); return CLEARTTY_INVALID_STATE;
     }
     if (termio->terminal.screen.cols == cols && termio->terminal.screen.rows == rows) {
-        LeaveCriticalSection(&termio->terminal_lock); return CLEARTTY_OK;
+        termio_unlock(&termio->terminal_lock); return CLEARTTY_OK;
     }
     if (termio->screen_namespace == UINT64_MAX) {
-        LeaveCriticalSection(&termio->terminal_lock); return CLEARTTY_CAPACITY_EXCEEDED;
+        termio_unlock(&termio->terminal_lock); return CLEARTTY_CAPACITY_EXCEEDED;
     }
     history_rows = termio->terminal.screen.history_capacity;
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     status = cleartty_screen_init_with_history(termio->allocator, &candidate, rows, cols, history_rows);
     if (status != CLEARTTY_OK) return status;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     status = termio->reader_status;
     if (status != CLEARTTY_OK && status != CLEARTTY_CLOSED) {
-        LeaveCriticalSection(&termio->terminal_lock);
+        termio_unlock(&termio->terminal_lock);
         cleartty_screen_destroy(&candidate); return status;
     }
     previous = termio->terminal.screen;
     candidate.history_sink = previous.history_sink;
     status = cleartty_screen_copy_reflowed(&previous, &candidate);
     if (status != CLEARTTY_OK) {
-        LeaveCriticalSection(&termio->terminal_lock);
+        termio_unlock(&termio->terminal_lock);
         cleartty_screen_destroy(&candidate); return status;
     }
     termio->terminal.screen = candidate;
     remember_wraps(termio);
     ++termio->screen_namespace;
     selection_owner_forget(&termio->selected);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     /* Publish the parser's grid before ConPTY can cause a new-size repaint.
      * The native call stays outside terminal_lock so its output keeps draining.
      * ConPTY provides no byte-stream resize ACK: already buffered output is
      * interpreted using the published grid, never replayed or parsed twice. */
     status = cleartty_pty_resize(termio->pty, cols, rows);
     cleartty_screen_destroy(&previous);
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     if (status != CLEARTTY_OK && (termio->reader_status == CLEARTTY_OK || termio->reader_status == CLEARTTY_CLOSED))
         termio->reader_status = status;
     if (termio->reader_status != CLEARTTY_OK && termio->reader_status != CLEARTTY_CLOSED)
         status = termio->reader_status;
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (!SetEvent(termio->damage_event)) {
-        EnterCriticalSection(&termio->terminal_lock);
+        termio_lock(&termio->terminal_lock);
         if (termio->reader_status == CLEARTTY_OK || termio->reader_status == CLEARTTY_CLOSED)
             termio->reader_status = CLEARTTY_DEPENDENCY_ERROR;
         status = termio->reader_status;
-        LeaveCriticalSection(&termio->terminal_lock);
+        termio_unlock(&termio->terminal_lock);
     }
     return status;
 }
@@ -783,22 +797,22 @@ cleartty_status cleartty_termio_resize(cleartty_termio *termio, uint16_t cols, u
 cleartty_status cleartty_termio_history_info(cleartty_termio *termio, cleartty_history_info *out_info) {
     const cleartty_screen *screen;
     if (termio == NULL || out_info == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     screen = &termio->terminal.screen;
     *out_info = screen->alternate_active ? (cleartty_history_info){0} :
         (cleartty_history_info){screen->history_count, screen->history_capacity, screen->view_offset};
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return CLEARTTY_OK;
 }
 
 cleartty_status cleartty_termio_scroll_view(cleartty_termio *termio, int64_t rows) {
     bool changed;
     if (termio == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != TERMIO_RUNNING)
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING)
         return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     changed = cleartty_screen_scroll_view(&termio->terminal.screen, rows);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return !changed || SetEvent(termio->damage_event) ? CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
 }
 
@@ -809,13 +823,13 @@ static cleartty_status termio_find_mode(cleartty_termio *termio, vstr query, boo
     size_t length;
     cleartty_status status = navigation_decode(query, scalars, &length);
     if (status != CLEARTTY_OK) return status;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != TERMIO_RUNNING)
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING)
         return CLEARTTY_INVALID_STATE;
     cleartty_search_match match;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     status = navigation_find(&termio->selected, &termio->terminal.screen,
         scalars, length, regex, backwards, restart, &match);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status != CLEARTTY_OK) return status;
     *out_match = match;
     return !match.found || SetEvent(termio->damage_event) ? CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
@@ -833,12 +847,12 @@ cleartty_status cleartty_termio_find_regex(cleartty_termio *termio, vstr pattern
 
 cleartty_status cleartty_termio_shell_action(cleartty_termio *termio, bool output, bool backwards, bool *out_changed) {
     if (termio == NULL || out_changed == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle,0,0) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
     bool changed;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     const cleartty_status status = navigation_shell_action(&termio->selected,
         &termio->terminal.screen, output, backwards, &changed);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status != CLEARTTY_OK) return status;
     if (changed && !SetEvent(termio->damage_event)) return CLEARTTY_DEPENDENCY_ERROR;
     *out_changed = changed;
@@ -847,13 +861,13 @@ cleartty_status cleartty_termio_shell_action(cleartty_termio *termio, bool outpu
 
 cleartty_status cleartty_termio_browse(cleartty_termio *termio, const cleartty_browse_request *request, cleartty_browse_state *out) {
     if (termio == NULL || out == NULL || !cleartty_browse_request_valid(request)) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle,0,0) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
     cleartty_browse_state state;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     uint64_t generation = termio->terminal.screen.generation;
     cleartty_status status = navigation_browse(&termio->selected, &termio->terminal.screen,request,&state);
     bool changed = generation != termio->terminal.screen.generation;
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status != CLEARTTY_OK) return status;
     if (changed && !SetEvent(termio->damage_event)) return CLEARTTY_DEPENDENCY_ERROR;
     *out = state; return CLEARTTY_OK;
@@ -861,20 +875,20 @@ cleartty_status cleartty_termio_browse(cleartty_termio *termio, const cleartty_b
 
 cleartty_status cleartty_termio_preedit(cleartty_termio *termio, vstr text, const uint8_t *attributes, size_t units, size_t caret) {
     if (termio == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&termio->terminal_lock);
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
+    termio_lock(&termio->terminal_lock);
     cleartty_status status = cleartty_preedit_update(termio->preedit, text, attributes, units, caret);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status != CLEARTTY_OK) return status;
     return SetEvent(termio->damage_event) ? CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
 }
 
 cleartty_status cleartty_termio_ime_cursor(cleartty_termio *termio, uint32_t *out_row, uint32_t *out_col) {
     if (termio == NULL || out_row == NULL || out_col == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     const cleartty_status status = preedit_owner_cursor(termio->preedit, &termio->terminal.screen,
         out_row, out_col);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
@@ -882,16 +896,16 @@ cleartty_status cleartty_termio_copy_text(cleartty_termio *termio, char *destina
                                 size_t capacity, size_t *out_length) {
     cleartty_status status;
     if (termio == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     status = cleartty_screen_copy_text(&termio->terminal.screen, destination, capacity, out_length);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
 cleartty_status cleartty_termio_copy_transcript(stl_allocator allocator,cleartty_termio *termio,size_t max_bytes,cleartty_owned_bytes *out_text) {
     if (!allocator_valid(allocator) || termio == NULL || out_text == NULL || max_bytes > CLEARTTY_TRANSCRIPT_MAX_BYTES) return CLEARTTY_INVALID_ARGUMENT;
     if (!owned_bytes_empty(out_text)) return CLEARTTY_INVALID_STATE;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     cleartty_status status = termio->reader_status;
     cleartty_owned_bytes text={0}; size_t length = 0u;
     if (status == CLEARTTY_OK || status == CLEARTTY_CLOSED) {
@@ -902,7 +916,7 @@ cleartty_status cleartty_termio_copy_transcript(stl_allocator allocator,cleartty
                 (char *)text.bytes.data,length+1u,&length);
         }
     }
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status == CLEARTTY_OK) *out_text = text;
     else cleartty_owned_bytes_destroy(&text);
     return status;
@@ -911,10 +925,10 @@ cleartty_status cleartty_termio_copy_transcript(stl_allocator allocator,cleartty
 static cleartty_status termio_copy_selection_mode(cleartty_termio *termio, bool selection_only,
     char *destination, size_t capacity, size_t *out_length) {
     if (termio == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     const cleartty_status status = selection_owner_copy(&termio->selected, &termio->terminal.screen,
         selection_only, destination, capacity, out_length);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
@@ -930,25 +944,25 @@ cleartty_status termio_copy_selection(cleartty_termio *termio, char *destination
 
 cleartty_status cleartty_termio_selection_get(cleartty_termio *termio, cleartty_selection *out_selection) {
     if (termio == NULL || out_selection == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     *out_selection = selection_owner_projection(&termio->selected, &termio->terminal.screen);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return CLEARTTY_OK;
 }
 
 cleartty_status cleartty_termio_selection_end(cleartty_termio *termio) {
     if (termio == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     const cleartty_status status = selection_owner_end(&termio->selected, &termio->terminal.screen);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
 cleartty_status cleartty_termio_selection_clear(cleartty_termio *termio, bool *out_cleared) {
     if (termio == NULL || out_cleared == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     const bool repaint = selection_owner_clear(&termio->selected, &termio->terminal.screen, out_cleared);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return !repaint || SetEvent(termio->damage_event) ? CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
 }
 
@@ -959,13 +973,13 @@ cleartty_status cleartty_termio_selection_begin(cleartty_termio *termio, uint32_
 cleartty_status cleartty_termio_selection_begin_unit(cleartty_termio *termio, uint32_t row, uint32_t col,
                                           cleartty_selection_unit unit) {
     if (termio == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != TERMIO_RUNNING)
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING)
         return CLEARTTY_INVALID_STATE;
     bool repaint;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     const cleartty_status status = selection_owner_begin(&termio->selected, &termio->terminal.screen,
         row, col, unit, &repaint);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status != CLEARTTY_OK) return status;
     return !repaint || SetEvent(termio->damage_event) ? CLEARTTY_OK : CLEARTTY_DEPENDENCY_ERROR;
 }
@@ -973,13 +987,13 @@ cleartty_status cleartty_termio_selection_begin_unit(cleartty_termio *termio, ui
 static cleartty_status termio_selection_extend(cleartty_termio *termio, int64_t scroll_rows,
     uint32_t row, uint32_t col, bool finish, bool strict, bool *out_dragging) {
     if (termio == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    if (InterlockedCompareExchange(&termio->lifecycle, 0, 0) != TERMIO_RUNNING)
+    if (state_load(&termio->lifecycle) != TERMIO_RUNNING)
         return CLEARTTY_INVALID_STATE;
     bool repaint, dragging;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     const cleartty_status status = selection_owner_extend(&termio->selected, &termio->terminal.screen,
         scroll_rows, row, col, finish, strict, &dragging, &repaint);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status != CLEARTTY_OK) return status;
     if (repaint && !SetEvent(termio->damage_event)) return CLEARTTY_DEPENDENCY_ERROR;
     *out_dragging = dragging;
@@ -1000,11 +1014,11 @@ cleartty_status cleartty_termio_selection_drag(cleartty_termio *termio, int64_t 
 cleartty_status cleartty_termio_cursor(cleartty_termio *termio, uint32_t *out_row, uint32_t *out_col) {
     const cleartty_screen *screen;
     if (termio == NULL || out_row == NULL || out_col == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     screen = &termio->terminal.screen;
     *out_row = screen->cursor_row;
     *out_col = screen->cursor_col < screen->cols ? screen->cursor_col : screen->cols - 1u;
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return CLEARTTY_OK;
 }
 
@@ -1014,7 +1028,7 @@ cleartty_status cleartty_termio_sync_render_state(cleartty_termio *termio,
     cleartty_status status;
     if (termio == NULL || render_state == NULL || out_rows_copied == NULL)
         return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     uint32_t delay;
     status = cleartty_terminal_advance_time(&termio->terminal, GetTickCount64(), &delay);
     if (status == CLEARTTY_OK) status = cleartty_render_state_sync(render_state, &termio->terminal.screen,
@@ -1025,16 +1039,16 @@ cleartty_status cleartty_termio_sync_render_state(cleartty_termio *termio,
     if (status == CLEARTTY_OK)
         status = preedit_owner_overlay(termio->preedit, &termio->terminal.screen,
             render_state, out_rows_copied);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
 cleartty_status cleartty_termio_last_status(cleartty_termio *termio) {
     cleartty_status status;
     if (termio == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     status = termio->reader_status;
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     return status;
 }
 
@@ -1047,16 +1061,14 @@ cleartty_status cleartty_termio_stop(cleartty_termio *termio) {
     LONG previous;
     DWORD wait_result;
     if (termio == NULL) return CLEARTTY_INVALID_ARGUMENT;
-    previous = InterlockedCompareExchange(&termio->lifecycle,
-                                           TERMIO_STOPPING,
-                                           TERMIO_RUNNING);
+    previous = state_cas(&termio->lifecycle, TERMIO_RUNNING, TERMIO_STOPPING);
     if (previous == TERMIO_STOPPED) return CLEARTTY_OK;
     if (previous != TERMIO_RUNNING) return CLEARTTY_INVALID_STATE;
 
-    EnterCriticalSection(&termio->terminal_lock);
+    termio_lock(&termio->terminal_lock);
     bool held = cleartty_screen_synchronized_output(&termio->terminal.screen);
     cleartty_status status = cleartty_screen_set_synchronized_output(&termio->terminal.screen,false);
-    LeaveCriticalSection(&termio->terminal_lock);
+    termio_unlock(&termio->terminal_lock);
     if (status != CLEARTTY_OK) return status;
     if (held && !SetEvent(termio->damage_event)) return CLEARTTY_DEPENDENCY_ERROR;
     status = cleartty_pty_close(termio->pty);
@@ -1072,7 +1084,7 @@ cleartty_status cleartty_termio_stop(cleartty_termio *termio) {
     termio_release_handle(termio->reader_thread);
     termio_release_handle(termio->writer_thread);
     termio->reader_thread = termio->writer_thread = NULL;
-    InterlockedExchange(&termio->lifecycle, TERMIO_STOPPED);
+    state_exchange(&termio->lifecycle, TERMIO_STOPPED);
     return CLEARTTY_OK;
 }
 
@@ -1089,8 +1101,8 @@ void cleartty_termio_destroy(cleartty_termio *termio) {
     termio_release_handle(termio->damage_event);
     termio_release_handle(termio->input_event);
     vec_alloc_destroy(termio->ring_controls);
-    DeleteCriticalSection(&termio->write_lock);
-    DeleteCriticalSection(&termio->terminal_lock);
+    mtx_destroy(&termio->write_lock);
+    mtx_destroy(&termio->terminal_lock);
     vec_alloc_destroy(termio->title);
     stl_allocator allocator = termio->allocator;
     allocator.deallocate(allocator.context, termio, sizeof(*termio));

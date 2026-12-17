@@ -16,6 +16,9 @@
     "salts_unicode": {
       "provider": {"path": "${envPath:SALTS_BASE_ROOT}/share/slate/unicode/pkg.json"}
     },
+    "json_parser": {
+      "provider": {"path": "${envPath:SALTS_BASE_ROOT}/share/slate/json_parser/pkg.json"}
+    },
     "salts_ini_parser": {
       "provider": {"path": "${envPath:SALTS_BASE_ROOT}/share/slate/ini_parser/pkg.json"}
     },

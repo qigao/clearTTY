@@ -23,7 +23,7 @@ jobs:
         shell: pwsh
     env:
       VCPKG_MAX_CONCURRENCY: "2"
-      GCANVAS_ROOT: build/gview-0.0.15
+      GCANVAS_ROOT: build/gview-0.0.17
       CLEARTTY_NATIVE_LOG_DIR: ${{ github.workspace }}/build/native-logs
 
     steps:

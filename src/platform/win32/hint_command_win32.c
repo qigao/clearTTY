@@ -2,6 +2,7 @@
 #include <cleartty/drop.h>
 #include "../../common/owned_bytes_internal.h"
 #include <windows.h>
+#include <file/fs.h>
 #include <string.h>
 
 static bool hint_absolute(vstr path) {
@@ -29,12 +30,15 @@ cleartty_status cleartty_hint_command_admit(stl_allocator allocator,vstr executa
     if(!allocator_valid(allocator) || !vstr_is_valid(executable)) return CLEARTTY_INVALID_ARGUMENT;
     if(!hint_absolute(executable) || executable.len<4u ||
         !vstr_ieq(vstr_sub(executable,executable.len-4u,4u),vstr_from_cstr(".exe"))) return CLEARTTY_INVALID_DATA;
-    void *owner=NULL;size_t bytes=0u;wchar_t *wide;
-    cleartty_status status=hint_wide(allocator,executable,&owner,&bytes,&wide);
-    if(status!=CLEARTTY_OK) return status;
-    DWORD attributes=GetFileAttributesW(wide);allocator.deallocate(allocator.context,owner,bytes);
-    if(attributes==INVALID_FILE_ATTRIBUTES) return CLEARTTY_IO_ERROR;
-    return (attributes&FILE_ATTRIBUTE_DIRECTORY)!=0u ? CLEARTTY_INVALID_DATA:CLEARTTY_OK;
+    if (!vstr_utf8_valid(executable) || memchr(executable.data, 0, executable.len)) return CLEARTTY_INVALID_DATA;
+    cleartty_owned_bytes path = {0};
+    cleartty_status status = cleartty_owned_bytes_copy(allocator, executable, CLEARTTY_HINT_MAX_EXPANSION, &path);
+    if (status != CLEARTTY_OK) return status;
+    fs_stat_t info;
+    if (fs_stat(path.bytes.data, &info) != 0) status = CLEARTTY_IO_ERROR;
+    else if (!info.is_file) status = CLEARTTY_INVALID_DATA;
+    cleartty_owned_bytes_destroy(&path);
+    return status;
 }
 cleartty_status cleartty_hint_command_launch(stl_allocator allocator,const cleartty_hint_plan *plan) {
     if(!allocator_valid(allocator) || plan==NULL || plan->action!=CLEARTTY_HINT_COMMAND || plan->executable.bytes.data==NULL || plan->directory.bytes.data==NULL ||
