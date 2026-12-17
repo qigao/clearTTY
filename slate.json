@@ -145,6 +145,25 @@
     }
   },
   "tools": {
+    "restore-lemon": {
+      "program": "python",
+      "args": [
+        "${envPath:VCPKG_CACHE_REPOSITORY_ROOT}/scripts/restore-native-dependency.py",
+        "locked", "$root/tools/Lemon.lock.json",
+        "--destination", "$root/build/host-tools/lemon/${host:rid}",
+        "--payload", "tools/${host:rid}",
+        "--executable", "bin/lemon${host:exe}",
+        "--require", "share/lemon/lempar.c",
+        "--reuse"
+      ],
+      "variants": [{"when": {"os": ["linux", "macos"]}, "program": "python3"}],
+      "description": "Restore the pinned vcpkg-cache Lemon executable and template for this host"
+    },
+    "lemon": {
+      "program": "$root/build/host-tools/lemon/${host:rid}/payload/tools/${host:rid}/bin/lemon${host:exe}",
+      "args": ["-T$root/build/host-tools/lemon/${host:rid}/payload/tools/${host:rid}/share/lemon/lempar.c"],
+      "description": "Generate a parser with the matching template after running slate exec restore-lemon"
+    },
     "gcanvas-color-smoke": {
       "program": "python",
       "args": [
