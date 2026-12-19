@@ -146,6 +146,10 @@ jobs:
           slate exec restore-gcanvas-sdk-${{ matrix.sdk }}
           slate build --preset gcanvas-${{ matrix.slate_platform }} --build-dir build/SlateDesktop
 
+      - name: Test desktop arguments and glyph shaping without a display
+        run: |
+          slate test --preset gcanvas-${{ matrix.slate_platform }} --build-dir build/SlateDesktop --label headless
+
       - name: Stage the portable desktop runtime
         id: desktop
         run: |
@@ -163,11 +167,9 @@ jobs:
           DESKTOP_ROOT: ${{ steps.desktop.outputs.prefix }}
         run: |
           set -euo pipefail
-          for text_mode in codepoint shaped; do
-            options=(--smoke)
-            if [ "$text_mode" = shaped ]; then options+=(--shaped); fi
+          for check in --smoke --smoke-mtsdf; do
             status=0
-            env -u LD_LIBRARY_PATH timeout 30s xvfb-run -a "$DESKTOP_ROOT/bin/cleartty" "${options[@]}" \
+            env -u LD_LIBRARY_PATH timeout 30s xvfb-run -a "$DESKTOP_ROOT/bin/cleartty" "$check" \
               /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf \
               /bin/sh -c 'printf "ClearTTY gCanvas ffi\n"; sleep 2; exit 23' || status=$?
             test "$status" -eq 23

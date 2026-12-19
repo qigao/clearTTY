@@ -11,7 +11,6 @@ namespace cleartty {
 struct WindowLaunch {
     std::string config;
     std::string directory;
-    bool shaped = false;
     bool directory_override = false;
 };
 

@@ -476,6 +476,28 @@
       "runtimeDeps": ["cleartty_pty_posix_child"],
       "test": {"labels": ["regression", "portable-ci"], "timeout": 30}
     },
+    "cleartty_gcanvas_cli_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {"config": "gcanvas"},
+      "runtimeDeps": ["cleartty"],
+      "test": {
+        "tool": "gcanvas-cli-smoke",
+        "args": ["${artifact:cleartty}"],
+        "labels": ["desktop", "headless"],
+        "timeout": 30
+      }
+    },
+    "cleartty_gcanvas_font_test": {
+      "kind": "executable",
+      "testOnly": true,
+      "when": {"config": "gcanvas"},
+      "sources": {"files": ["gcanvas_font_test.c"]},
+      "private": {
+        "deps": ["cleartty_test_warnings", "salts_tinytest", "cleartty_gcanvas_render", "cleartty_render"]
+      },
+      "test": {"labels": ["desktop", "headless"], "workingDirectory": "$root"}
+    },
     "cleartty_gcanvas_tabs_test": {
       "kind": "executable",
       "testOnly": true,
@@ -1864,7 +1886,9 @@
           "cleartty_test_warnings",
           "salts_tinytest",
           "cleartty_platform",
-          "cleartty_transport"
+          "cleartty_transport",
+          "jpeg",
+          "zlib"
         ]
       },
       "runtimeDeps": [
@@ -1878,7 +1902,8 @@
       "test": {
         "environment": ["CLEARTTY_KITTY_OSC=1"],
         "labels": [
-          "regression"
+          "regression",
+          "native-ci"
         ],
         "timeout": 15
       },

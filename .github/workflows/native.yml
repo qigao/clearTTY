@@ -115,6 +115,11 @@ jobs:
           slate build --preset gcanvas-mingw --build-dir build/SlateDesktop
           if ($LASTEXITCODE -ne 0) { throw 'gCanvas desktop build failed' }
 
+      - name: Test desktop arguments and glyph shaping without a display
+        run: |
+          slate test --preset gcanvas-mingw --build-dir build/SlateDesktop --label headless
+          if ($LASTEXITCODE -ne 0) { throw 'ClearTTY headless desktop tests failed' }
+
       - name: Package the portable Windows desktop
         run: |
           slate exec package-windows -- --build-dir build/SlateDesktop

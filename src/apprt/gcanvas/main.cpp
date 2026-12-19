@@ -150,12 +150,11 @@ struct LaunchSettings {
     Startup startup{nullptr, canvas_startup_close};
     std::string directory;
     std::string themes;
-    bool shaped = false;
     bool directory_override = false;
 };
 
 std::shared_ptr<LaunchSettings> load_launch(const std::string& path, const std::string& directory,
-                                          const std::string& themes, bool shaped, bool directory_override) {
+                                          const std::string& themes, bool directory_override) {
     auto launch = std::make_shared<LaunchSettings>();
     canvas_startup* loaded = nullptr;
     if (const char* error = canvas_startup_load(path.c_str(), &launch->settings, &loaded))
@@ -165,7 +164,6 @@ std::shared_ptr<LaunchSettings> load_launch(const std::string& path, const std::
     if (!directory.empty() && (directory_override || !launch->settings.launch.directory))
         launch->settings.launch.directory = launch->directory.c_str();
     launch->themes = themes;
-    launch->shaped = shaped;
     launch->directory_override = directory_override;
     return launch;
 }
@@ -199,8 +197,8 @@ public:
         : desktop(desktop), launch(std::move(launch)), settings(this->launch->settings),
           check_mode(check_mode), smoke(check_mode != cleartty::SmokeCheck::None),
           window(create_window(!smoke && !detached)), context(window->create_context()),
-          view(context, settings.font_file, settings.font_pixels, this->launch->shaped,
-              settings.ligatures != 0, settings.configured_font, settings.mtsdf != 0 && !this->launch->shaped),
+          view(context, settings.font_file, settings.font_pixels,
+              settings.ligatures != 0, settings.configured_font, settings.mtsdf != 0),
           tabs(settings, !smoke), shortcuts(open_shortcuts(settings.keybinds_path, key_warning)), keyboard(shortcuts.get()) {
         if (settings.theme) {
             theme = *settings.theme;
@@ -1246,7 +1244,7 @@ private:
             try {
                 if (launch->settings.config_path)
                     launch = load_launch(launch->settings.config_path, launch->directory, themes,
-                        launch->shaped, launch->directory_override);
+                        launch->directory_override);
                 open(std::move(launch));
             } catch (const std::exception& error) {
                 launch_error(error);
@@ -1254,7 +1252,7 @@ private:
         }
 #ifdef _WIN32
         for (const auto& request : inbox.take()) {
-            try { open(load_launch(request.config, request.directory, themes, request.shaped, request.directory_override)); }
+            try { open(load_launch(request.config, request.directory, themes, request.directory_override)); }
             catch (const std::exception& error) { launch_error(error); }
         }
 #endif
@@ -1424,22 +1422,35 @@ void TerminalWindow::apply_theme(const cleartty_terminal_colors& palette) {
 }
 
 static int desktop_main(int argc, char** argv) {
-    cleartty::SmokeCheck smoke = cleartty::SmokeCheck::None;
-    bool shaped = false;
+    using cleartty::SmokeCheck;
+    SmokeCheck smoke = SmokeCheck::None;
     const char* config_path = nullptr;
     const char* working_directory = nullptr;
+    bool show_usage = false;
+    // Paths are literal, including leading '@'. Everything after FONT_FILE
+    // belongs to the child. Never load a launch directory's .env here.
     int font = 1;
     for (; font < argc; ++font) {
-        const std::string_view option(argv[font]);
-        if (option == "--smoke") smoke = cleartty::SmokeCheck::Text;
-        else if (option == "--smoke-image") smoke = cleartty::SmokeCheck::Image;
-        else if (option == "--smoke-color") smoke = cleartty::SmokeCheck::Color;
-        else if (option == "--smoke-mtsdf") smoke = cleartty::SmokeCheck::Mtsdf;
-        else if (option == "--shaped") shaped = true;
-        else if (option == "--config" && !config_path && font + 1 < argc) config_path = argv[++font];
-        else if (option == "--working-directory" && !working_directory && font + 1 < argc)
-            working_directory = argv[++font];
-        else break;
+        const std::string_view arg(argv[font]);
+        if (arg.empty() || arg.front() != '-') break;
+        if (arg == "--") { ++font; break; }
+        const auto equals = arg.find('=');
+        const auto name = arg.substr(0, equals);
+        if (name == "--config" || name == "--working-directory") {
+            const char*& path = name == "--config" ? config_path : working_directory;
+            if (equals != std::string_view::npos) path = argv[font] + equals + 1;
+            else if (font + 1 < argc) path = argv[++font];
+            else { show_usage = true; break; }
+            continue;
+        }
+        SmokeCheck check;
+        if (arg == "--smoke") check = SmokeCheck::Text;
+        else if (arg == "--smoke-image") check = SmokeCheck::Image;
+        else if (arg == "--smoke-color") check = SmokeCheck::Color;
+        else if (arg == "--smoke-mtsdf") check = SmokeCheck::Mtsdf;
+        else { show_usage = true; break; }
+        if (smoke != SmokeCheck::None && smoke != check) { show_usage = true; break; }
+        smoke = check;
     }
     const bool use_default_config = !config_path && argc == font;
     if (use_default_config) config_path = "cleartty.ini";
@@ -1452,8 +1463,8 @@ static int desktop_main(int argc, char** argv) {
     const char* arguments = "FONT_FILE /absolute/program [ARG ...]";
     const char* default_config_location = "in the working directory";
 #endif
-    if (!(config_path ? argc == font : positional) || (smoke == cleartty::SmokeCheck::Color && !shaped && !config_path)) {
-        std::cerr << "Usage: cleartty [--smoke|--smoke-image|--smoke-color|--smoke-mtsdf] [--shaped] "
+    if (show_usage || !(config_path ? argc == font : positional)) {
+        std::cerr << "Usage: cleartty [--smoke|--smoke-image|--smoke-color|--smoke-mtsdf] "
                      "[--working-directory DIRECTORY] [--config FILE | "
                   << arguments << "]\n"
                   << "The default configuration is cleartty.ini " << default_config_location << ".\n";
@@ -1487,17 +1498,22 @@ static int desktop_main(int argc, char** argv) {
 #ifdef _WIN32
             if (directory.empty()) directory = std::filesystem::current_path().u8string();
             if (smoke == cleartty::SmokeCheck::None && !executable.empty() &&
-                desktop.inbox.forward_or_listen(executable, {path, directory, shaped, working_directory != nullptr})) return 0;
+                desktop.inbox.forward_or_listen(executable, {path, directory, working_directory != nullptr})) return 0;
 #endif
-            launch = load_launch(path, directory, themes, shaped, working_directory != nullptr);
+            launch = load_launch(path, directory, themes, working_directory != nullptr);
         } else {
             launch = std::make_shared<LaunchSettings>();
             launch->directory = std::move(directory);
-            launch->shaped = shaped;
-            const char* launch_path = working_directory ? launch->directory.c_str() : nullptr;
-            launch->settings = {argv[font], 16, 1, {argv + font + 1, nullptr, launch_path, nullptr, nullptr},
-                CANVAS_DEFAULT_TAB_LIMIT, 0, CLEARTTY_SPLIT_MAX_PANES, nullptr, nullptr, nullptr, 0,
-                CANVAS_DEFAULT_WINDOW_LIMIT, nullptr};
+            auto& settings = launch->settings;
+            settings.font_file = argv[font];
+            settings.font_pixels = 16;
+            settings.ligatures = true;
+            settings.mtsdf = true;
+            settings.launch.argv = argv + font + 1;
+            settings.launch.directory = working_directory ? launch->directory.c_str() : nullptr;
+            settings.tab_limit = CANVAS_DEFAULT_TAB_LIMIT;
+            settings.pane_limit = CLEARTTY_SPLIT_MAX_PANES;
+            settings.window_limit = CANVAS_DEFAULT_WINDOW_LIMIT;
         }
         check(canvas_terminal_setup_environment());
         return desktop.run(std::move(launch), smoke);

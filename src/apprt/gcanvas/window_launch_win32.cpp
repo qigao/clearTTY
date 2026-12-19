@@ -55,7 +55,7 @@ LRESULT CALLBACK inbox_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
     const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
     if (!pending || pending->size() >= max_pending || !data || !data->lpData ||
         data->cbData < 2 || data->cbData > max_payload ||
-        data->dwData < launch_message || data->dwData > launch_message + 3) return FALSE;
+        data->dwData < launch_message || data->dwData > launch_message + 1) return FALSE;
     const std::string_view payload(static_cast<const char*>(data->lpData), data->cbData);
     const auto separator = payload.find('\0');
     if (separator == 0 || separator == std::string_view::npos ||
@@ -63,7 +63,7 @@ LRESULT CALLBACK inbox_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
     try {
         const auto options = data->dwData - launch_message;
         pending->push_back({std::string(payload.substr(0, separator)),
-            std::string(payload.substr(separator + 1)), (options & 1u) != 0, (options & 2u) != 0});
+            std::string(payload.substr(separator + 1)), options != 0});
         return TRUE;
     } catch (...) {
         return FALSE;
@@ -93,7 +93,7 @@ bool WindowLaunchInbox::forward_or_listen(const std::filesystem::path& executabl
         payload.push_back('\0');
         payload += initial.directory;
         if (payload.size() > max_payload) throw std::runtime_error("ClearTTY window paths are too long");
-        const ULONG_PTR options = (initial.shaped ? 1u : 0u) | (initial.directory_override ? 2u : 0u);
+        const ULONG_PTR options = initial.directory_override ? 1u : 0u;
         const COPYDATASTRUCT request{launch_message + options,
             static_cast<DWORD>(payload.size()), payload.data()};
         DWORD_PTR accepted = 0;

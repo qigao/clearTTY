@@ -41,6 +41,16 @@ typedef struct canvas_glyph {
 
 typedef int (*canvas_glyph_fn)(void *context, const canvas_glyph *glyph);
 
+/* Zero-initialize once per view. A row can produce several glyphs per cell.
+ * Reuse its storage for sequential draws and release it with the view. */
+typedef struct canvas_glyph_buffer {
+    struct cleartty_cell_text *cells;
+    struct font_mtsdf_glyph *details;
+    size_t capacity;
+} canvas_glyph_buffer;
+
+void canvas_glyph_buffer_destroy(canvas_glyph_buffer *buffer);
+
 /* Open an explicit positional font. The atlas set borrows one-channel
  * coverage or premultiplied RGBA pixels until the font closes. */
 const char *canvas_font_open(const char *path, uint32_t pixel_height, int ligatures,
@@ -57,10 +67,10 @@ const char *canvas_caption_prepare(struct canvas_caption *caption, vstr text,
 void canvas_font_close(struct cleartty_font *font);
 
 /* Shape with one exclusive font owner. Glyphs borrow through each synchronous
- * callback. A callback returns zero on failure to stop drawing. The row
- * workspace is bounded by the desktop column limit. */
+ * callback. A callback returns zero on failure to stop drawing. */
 const char *canvas_font_draw(struct cleartty_font *font, const canvas_atlas_set *atlas,
-    const struct cleartty_render_state *snapshot, int use_mtsdf, canvas_glyph_fn draw, void *context);
+    const struct cleartty_render_state *snapshot, canvas_glyph_buffer *buffer,
+    int use_mtsdf, canvas_glyph_fn draw, void *context);
 
 #ifdef __cplusplus
 }

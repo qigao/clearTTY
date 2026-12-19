@@ -10,6 +10,7 @@ import time
 
 
 def run(desktop, fixture):
+    desktop = Path(desktop).resolve()
     command = [sys.executable, str(Path(__file__).resolve()), "--child"]
     if os.name == "nt":
         command = [subprocess.list2cmdline(command)]
@@ -19,7 +20,7 @@ def run(desktop, fixture):
             font = root / f"{kind}.ttf"
             subprocess.run([fixture, kind, str(font)], check=True)
             result = subprocess.run(
-                [desktop, "--smoke-color", "--shaped", str(font), *command],
+                [desktop, "--smoke-color", str(font), *command],
                 capture_output=True, text=True, timeout=15,
             )
             if result.returncode != expected or (
@@ -29,6 +30,22 @@ def run(desktop, fixture):
         run_config(desktop, root)
         run_style_config(desktop, fixture, root)
         run_mtsdf_config(desktop, root)
+        run_positional(desktop, root)
+
+
+def run_positional(desktop, root):
+    # Neither the child's options nor the launch directory's .env belong to ClearTTY.
+    (root / ".env").write_text("CLEARTTY_TEST_DOTENV=unexpected\n", encoding="ascii")
+    (root / "literal").write_text("unexpected\n", encoding="ascii")
+    env = os.environ.copy()
+    env.pop("CLEARTTY_TEST_DOTENV", None)
+    child = [sys.executable, str(Path(__file__).resolve()), "--child", "argv", "--help", "@literal"]
+    command = [subprocess.list2cmdline(child)] if os.name == "nt" else child
+    font = Path(__file__).resolve().parent / "data" / "JetBrainsMonoNoNF-Regular.ttf"
+    result = subprocess.run([desktop, "--smoke-mtsdf", f"--working-directory={root}", font, *command],
+                            cwd=root, env=env, capture_output=True, timeout=15)
+    if result.returncode != 23:
+        raise RuntimeError(f"Positional launch failed with {result.returncode}: {result.stderr!r}")
 
 
 def run_config(desktop, root):
@@ -63,6 +80,19 @@ def run_config(desktop, root):
         if result.returncode != 23:
             raise RuntimeError(f"INI startup with parent TERM={parent_term!r}: expected exit 23, "
                                f"got {result.returncode}\n{result.stderr}")
+    # A competing response file must never redirect either literal path.
+    (root / "@launch.ini").write_bytes(config.read_bytes())
+    (root / "launch.ini").write_text("missing.ini\n", encoding="ascii")
+    (root / "work").write_text("missing-directory\n", encoding="ascii")
+    (root / "@work").mkdir()
+    (root / "@work" / "expected.txt").touch()
+    env["CLEARTTY_SMOKE_DIRECTORY"] = str(root / "@work")
+    for args in (["--config", "@launch.ini", "--working-directory", "@work"],
+                 ["--config=@launch.ini", "--working-directory=@work"]):
+        result = subprocess.run([desktop, "--smoke-color", *args], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=15)
+        if result.returncode != 23:
+            raise RuntimeError(f"Literal paths {args} returned {result.returncode}\n{result.stderr}")
     selected = root / "selected \u4e2d\u6587 & %"
     selected.mkdir()
     (selected / "expected.txt").touch()
@@ -148,6 +178,9 @@ def run_mtsdf_config(desktop, root):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--child"]:
         status = 23
+        if sys.argv[2:3] == ["argv"]:
+            if sys.argv[3:] != ["--help", "@literal"] or "CLEARTTY_TEST_DOTENV" in os.environ:
+                status = 28
         if sys.argv[2:] == ["config"]:
             if not Path("expected.txt").is_file():
                 status = 24
@@ -159,6 +192,10 @@ if __name__ == "__main__":
                 status = 27
         if sys.argv[2:] == ["bold"]:
             sys.stdout.buffer.write(b"\x1b[1mA\x1b[0m")
+            sys.stdout.buffer.flush()
+        elif sys.argv[2:3] == ["argv"]:
+            # Exercise an overfull glyph row and a nominal MTSDF glyph in the same launch.
+            sys.stdout.buffer.write(("x\u0301" * 200 + "A").encode("utf-8"))
             sys.stdout.buffer.flush()
         else:
             print("A", flush=True)

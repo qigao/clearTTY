@@ -55,17 +55,22 @@ def run_windows_smoke(desktop, icat):
                                     capture_output=True, check=True, timeout=10).stdout
         if not redirected.startswith(b"\x1b_G") or redirected.count(b"\x1b_G") < 2:
             raise RuntimeError("Redirected icat output lost its standard Kitty APC framing")
-        command = subprocess.list2cmdline([sys.executable, str(Path(__file__).resolve()), "--icat-child", *sender])
+        clear = subprocess.run([sender[0], "--clear"], env=dict(os.environ, CLEARTTY_KITTY_OSC="1"),
+                               capture_output=True, check=True, timeout=10).stdout
+        if clear != b"\x1b_Ga=d,d=A,q=2\x1b\\":
+            raise RuntimeError("Redirected icat --clear must emit only a Kitty delete command")
         config = Path(directory) / "image.ini"
-        config.write_text(f"[font]\nfile = {json.dumps(font.as_posix(), ensure_ascii=False)}\n"
-                          f"[app]\ncommand = {json.dumps(command, ensure_ascii=False)}\n",
-                          encoding="utf-8")
         env = dict(os.environ)
         env.pop("CLEARTTY_KITTY_OSC", None)
-        result = subprocess.run([str(Path(desktop).resolve()), "--smoke-image", "--config", config.name],
-                                cwd=directory, env=env, capture_output=True, text=True, timeout=15)
-        if result.returncode != 23:
-            raise RuntimeError(f"System ConPTY Kitty image smoke returned {result.returncode}\n{result.stderr}")
+        for args in ([sender[0], str(path)], sender):
+            command = subprocess.list2cmdline([sys.executable, str(Path(__file__).resolve()), "--icat-child", *args])
+            config.write_text(f"[font]\nfile = {json.dumps(font.as_posix(), ensure_ascii=False)}\n"
+                              f"[app]\ncommand = {json.dumps(command, ensure_ascii=False)}\n",
+                              encoding="utf-8")
+            result = subprocess.run([str(Path(desktop).resolve()), "--smoke-image", "--config", config.name],
+                                    cwd=directory, env=env, capture_output=True, text=True, timeout=15)
+            if result.returncode != 23:
+                raise RuntimeError(f"ConPTY image smoke {args} returned {result.returncode}\n{result.stderr}")
 
 
 if __name__ == "__main__":

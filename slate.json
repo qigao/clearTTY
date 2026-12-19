@@ -164,6 +164,10 @@
       "args": ["-T$root/build/host-tools/lemon/${host:rid}/payload/tools/${host:rid}/share/lemon/lempar.c"],
       "description": "Generate a parser with the matching template after running slate exec restore-lemon"
     },
+    "gcanvas-cli-smoke": {
+      "program": "python",
+      "args": ["$root/tests/gcanvas_cli_smoke.py"]
+    },
     "gcanvas-color-smoke": {
       "program": "python",
       "args": [

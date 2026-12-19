@@ -65,7 +65,7 @@
               "cleartty_platform"
             ],
             "libs": ["comctl32"],
-            "linkFlags": ["-municode"]
+            "linkFlags": ["-municode", "-mwindows"]
           },
           "install": {
             "assets": [

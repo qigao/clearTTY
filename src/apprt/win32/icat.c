@@ -67,6 +67,7 @@ int wmain(int argc, wchar_t **argv) {
     const wchar_t *filename = NULL;
     uint32_t columns = 0u, rows = 0u;
     bool no_reserve = false;
+    const bool clear = argc == 2 && wcscmp(argv[1], L"--clear") == 0;
     /* Four UTF8 bytes per native file path unit; read_file enforces its32768
      * UTF16-unit path contract before opening. Both cursor commands are bounded
      * uint32 decimal values and borrow these buffers through synchronous send. */
@@ -81,13 +82,15 @@ int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && wcscmp(argv[1], L"--help") == 0) {
         status = icat_write(output.handle, vstr_from_cstr(
             "Usage: cleartty-icat [--columns N] [--rows N] [--no-reserve] IMAGE\r\n"
-            "Display a PNG/JPEG using Kitty graphics. Cell extents must be1..4096.\r\n"
-            "Without extents, natural image size is used; the viewport clips excess.\r\n"
-            "--no-reserve emits only the graphics stream, also suitable for redirection.\r\n"
+            "       cleartty-icat --clear\r\n"
+            "Display a PNG/JPEG using Kitty graphics. Cell extents must be 1..4096.\r\n"
+            "Fit the picture within the requested cells and leave room for the prompt.\r\n"
+            "--no-reserve emits only the graphics stream, with natural size by default.\r\n"
+            "--clear removes visible images and keeps the terminal text.\r\n"
             "ClearTTY sessions use OSC transport. Redirected output uses standard Kitty APC.\r\n"));
         goto done;
     }
-    for (int i = 1; i < argc; ++i) {
+    for (int i = 1; !clear && i < argc; ++i) {
         if (wcscmp(argv[i], L"--no-reserve") == 0 && !no_reserve) no_reserve = true;
         else if (wcscmp(argv[i], L"--columns") == 0 && columns == 0u && i+1 < argc) {
             if (!icat_number(argv[++i], &columns)) { status = CLEARTTY_INVALID_ARGUMENT; goto done; }
@@ -96,14 +99,16 @@ int wmain(int argc, wchar_t **argv) {
         } else if (argv[i][0] != L'-' && filename == NULL) filename = argv[i];
         else { status = CLEARTTY_INVALID_ARGUMENT; goto done; }
     }
-    if (filename == NULL) { status = CLEARTTY_INVALID_ARGUMENT; goto done; }
-    phase = "Unicode file path";
-    if (filename[0]==L'\0') { status=CLEARTTY_INVALID_DATA; goto done; }
-    status=win32_text_utf8(allocator,filename,ICAT_PATH_BYTES,&path);
-    if (status!=CLEARTTY_OK) goto done;
-    phase = "image file read";
-    status=read_regular_file(allocator,path.bytes.data,CLEARTTY_IMAGE_MAX_SOURCE_BYTES,&contents);
-    if (status != CLEARTTY_OK) goto done;
+    if (!clear) {
+        if (filename == NULL) { status = CLEARTTY_INVALID_ARGUMENT; goto done; }
+        phase = "Unicode file path";
+        if (filename[0]==L'\0') { status=CLEARTTY_INVALID_DATA; goto done; }
+        status=win32_text_utf8(allocator,filename,ICAT_PATH_BYTES,&path);
+        if (status!=CLEARTTY_OK) goto done;
+        phase = "image file read";
+        status=read_regular_file(allocator,path.bytes.data,CLEARTTY_IMAGE_MAX_SOURCE_BYTES,&contents);
+        if (status != CLEARTTY_OK) goto done;
+    }
     wchar_t transport[2];
     if (GetEnvironmentVariableW(KITTY_OSC_ENV,transport,2u) == 1u && transport[0] == L'1' &&
         GetConsoleMode(output.handle,&console_mode)) {
@@ -115,6 +120,12 @@ int wmain(int argc, wchar_t **argv) {
             }
             restore_mode = true;
         }
+    }
+    if (clear) {
+        phase = "clear visible Kitty images";
+        status = icat_write(output.handle, vstr_from_cstr(carrier == IMAGE_OSC ?
+            "\x1b]" KITTY_OSC_PREFIX "a=d,d=A,q=2\x07" : "\x1b_Ga=d,d=A,q=2\x1b\\"));
+        goto done;
     }
     CONSOLE_SCREEN_BUFFER_INFO info;
     if (!no_reserve || carrier == IMAGE_OSC) {
@@ -128,9 +139,16 @@ int wmain(int argc, wchar_t **argv) {
         if (!SetConsoleCursorPosition(output.handle,info.dwCursorPosition)) { status = CLEARTTY_IO_ERROR; goto done; }
     }
     if (!no_reserve) {
-        int height = info.srWindow.Bottom-info.srWindow.Top+1;
-        if (height < 3) { status = CLEARTTY_CAPACITY_EXCEEDED; goto done; }
-        output.reserve = (uint32_t)(height-2);
+        const int width = info.srWindow.Right-info.srWindow.Left+1;
+        const int height = info.srWindow.Bottom-info.srWindow.Top+1;
+        if (width < 1 || height < 3) { status = CLEARTTY_CAPACITY_EXCEEDED; goto done; }
+        /* Moving the cursor does not clip a Kitty placement. Bound both
+         * dimensions so even a tall image stays inside the reserved rows. */
+        const uint32_t max_columns = width > 4096 ? 4096u : (uint32_t)width;
+        const uint32_t max_rows = height-2 > 4096 ? 4096u : (uint32_t)(height-2);
+        if (columns == 0u || columns > max_columns) columns = max_columns;
+        if (rows == 0u || rows > max_rows) rows = max_rows;
+        output.reserve = rows;
         int up_length=fmt(up_buffer,sizeof(up_buffer),"\x1b[{}A\r",output.reserve);
         int down_length=fmt(down_buffer,sizeof(down_buffer),"\x1b[{}B\r\n",output.reserve);
         if (up_length<=0 || (size_t)up_length>=sizeof(up_buffer) ||
@@ -138,7 +156,7 @@ int wmain(int argc, wchar_t **argv) {
         output.up=vstr_from_buf(up_buffer,(size_t)up_length); down=vstr_from_buf(down_buffer,(size_t)down_length);
     }
     phase = "Kitty image transmission";
-    status = image_send_kitty(allocator, contents.bytes, columns, rows, carrier, icat_image_write, &output);
+    status = image_send_kitty(allocator, contents.bytes, columns, rows, carrier, !no_reserve, icat_image_write, &output);
     if (status == CLEARTTY_OK && down.len!=0u) status = icat_write(output.handle, down);
 done:
     if (restore_mode && !SetConsoleMode(output.handle,console_mode) && status == CLEARTTY_OK) {

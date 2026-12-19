@@ -2,7 +2,7 @@
 #include <cleartty/terminal.h>
 #include <cleartty/termio.h>
 #include <tinytest.h>
-#include "raster_png_fixture.h"
+#include "raster_fixture.h"
 #include "allocation_fixture.h"
 #include <core/base64.h>
 #include <core/fmt.h>
@@ -232,6 +232,51 @@ suite("Kitty Win32 local image media") {
         check_true(GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES);
     }
 #ifdef CLEARTTY_ICAT_PATH
+    for (unsigned sizing = 0u; sizing < 4u; ++sizing) {
+    it("keeps subsequent shell output readable after displaying or clearing a picture, case=%u", sizing) {
+        const char *options[] = {"", "--columns 4096", "--columns 4096 --rows 4096", "--rows 2"};
+        const bool clear = sizing == 3u;
+        if (sizing == 0u) {
+            tstr png = test_raster_black_png();
+            check_not_null(png);
+            bool written = media_write(wide, png, (DWORD)tstr_len(png));
+            tstr_free(png);
+            check_true(written);
+        } else check_true(media_write(wide, test_raster_png, sizeof(test_raster_png)));
+        fixture = tstr_format("cmd.exe /d /s /c \"\"{}\" {} \"{}\" && echo READY{}\"",
+            CLEARTTY_ICAT_PATH, options[sizing], path, clear ? "&& \"" CLEARTTY_ICAT_PATH "\" --clear" : "");
+        check_not_null(fixture);
+        check_equal(cleartty_termio_create_with_metrics(cleartty_heap_allocator(),8u,4u,tstr_to_v(fixture),4u,8u,16u,&termio), CLEARTTY_OK);
+        const ULONGLONG deadline = GetTickCount64()+5000u;
+        uint32_t code = UINT32_MAX;
+        uint32_t prompt = state.rows;
+        do {
+            size_t copied;
+            check_equal(cleartty_termio_sync_render_state(termio,&state,&copied), CLEARTTY_OK);
+            cleartty_status exited = cleartty_termio_poll_exit(termio,&code);
+            check_true(exited == CLEARTTY_OK || exited == CLEARTTY_TIMEOUT);
+            prompt = state.rows;
+            for (uint32_t row = 0u; row < state.rows; ++row) {
+                uint32_t col = 0u;
+                while (col < 5u && cleartty_render_state_cell(&state,row,col)->codepoint == (uint32_t)"READY"[col]) ++col;
+                if (col == 5u) prompt = row;
+            }
+            if (exited == CLEARTTY_OK && prompt < state.rows && (!clear || state.images.count == 0u)) break;
+            Sleep(5u);
+        } while (GetTickCount64() < deadline);
+        check_equal(code,0u);
+        check_less(prompt,state.rows);
+        check_equal(state.images.count, clear ? (size_t)0u : (size_t)1u);
+        if (!clear) {
+            const cleartty_image_draw *draw = &state.images.draws[0];
+            info("icat y=%f height=%f z=%d prompt=%u", (double)draw->y, (double)draw->height, draw->z, prompt);
+            check_true(draw->y + draw->height <= (float)prompt);
+            check_true(draw->x + draw->width <= (float)state.cols);
+            check_less(draw->z, (int32_t)0);
+        }
+    }
+    }
+
     for (unsigned reserve = 0u; reserve < 2u; ++reserve) {
     it("runs the shipped OSC sender on a Unicode PNG path through system ConPTY reserve=%u", reserve) {
         check_true(media_write(wide, test_raster_png, sizeof(test_raster_png)));
@@ -249,6 +294,7 @@ suite("Kitty Win32 local image media") {
             Sleep(1u);
         }
         check_equal(code,0u); check_equal(state.images.count,(size_t)1u);
+        check_equal(state.images.draws[0].z, reserve != 0u ? (int32_t)-1 : (int32_t)0);
         uint32_t width,height;
         const uint8_t *pixels = cleartty_image_pixels_data(state.images.draws[0].pixels,&width,&height);
         check_equal(width,2u); check_equal(height,2u);

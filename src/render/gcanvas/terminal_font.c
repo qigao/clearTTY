@@ -6,6 +6,7 @@
 #include "../../font/font_render_internal.h"
 #include <cleartty/font.h>
 #include <cleartty/glyph_batch.h>
+#include <cleartty/render_scene.h>
 #include <cleartty/workspace.h>
 
 enum { CANVAS_ATLAS_EDGE = 4096, CANVAS_MAX_CELL_PIXELS = 4096 };
@@ -104,11 +105,37 @@ const char *canvas_caption_prepare(struct canvas_caption *caption, vstr text,
     return NULL;
 }
 
+/* Store the parallel arrays in one allocation, with the outline data after the cells. */
+enum { GLYPH_BYTES = sizeof(cleartty_cell_text) + sizeof(font_mtsdf_glyph) };
+_Static_assert(sizeof(cleartty_cell_text) % _Alignof(font_mtsdf_glyph) == 0, "unaligned glyph details");
+
+void canvas_glyph_buffer_destroy(canvas_glyph_buffer *buffer) {
+    if (!buffer->cells) return;
+    const stl_allocator allocator = cleartty_heap_allocator();
+    allocator.deallocate(allocator.context, buffer->cells, buffer->capacity * GLYPH_BYTES);
+    *buffer = (canvas_glyph_buffer){0};
+}
+
+static cleartty_status reserve_glyphs(canvas_glyph_buffer *buffer, size_t capacity) {
+    if (capacity <= buffer->capacity) return CLEARTTY_OK;
+    if (capacity > CLEARTTY_RENDER_MAX_GRID_CELLS) return CLEARTTY_CAPACITY_EXCEEDED;
+    void *storage = NULL;
+    size_t bytes = 0;
+    cleartty_status status = array_allocate(cleartty_heap_allocator(), capacity, GLYPH_BYTES, &storage, &bytes);
+    if (status != CLEARTTY_OK) return status;
+    canvas_glyph_buffer_destroy(buffer);
+    buffer->cells = storage;
+    buffer->details = (font_mtsdf_glyph *)(buffer->cells + capacity);
+    buffer->capacity = capacity;
+    return CLEARTTY_OK;
+}
+
 const char *canvas_font_draw(cleartty_font *font, const canvas_atlas_set *atlas,
-    const cleartty_render_state *snapshot, int use_mtsdf, canvas_glyph_fn draw, void *context) {
+    const cleartty_render_state *snapshot, canvas_glyph_buffer *buffer,
+    int use_mtsdf, canvas_glyph_fn draw, void *context) {
     if (snapshot->cols > CANVAS_MAX_COLS) return cleartty_status_string(CLEARTTY_CAPACITY_EXCEEDED);
-    cleartty_cell_text cells[CANVAS_MAX_COLS];
-    font_mtsdf_glyph details[CANVAS_MAX_COLS];
+    cleartty_status status = reserve_glyphs(buffer, CANVAS_MAX_COLS);
+    if (status != CLEARTTY_OK) return cleartty_status_string(status);
     const cleartty_glyph_layout layout = {
         .cols = snapshot->cols, .rows = snapshot->rows,
         .cell_width = atlas->cell_width, .cell_height = atlas->cell_height,
@@ -117,21 +144,37 @@ const char *canvas_font_draw(cleartty_font *font, const canvas_atlas_set *atlas,
     };
     for (uint32_t row = 0; row < snapshot->rows; ++row) {
         size_t count = 0;
-        uint64_t paint_work;
-        cleartty_status status = font_build_row(font, snapshot, row, cells,
-            use_mtsdf ? details : NULL, layout.cols, &count);
+        status = font_build_row(font, snapshot, row, buffer->cells,
+            use_mtsdf ? buffer->details : NULL, buffer->capacity, &count);
+        /* Only an output shortage reports a completed row's required count. */
+        if (status == CLEARTTY_CAPACITY_EXCEEDED && count > buffer->capacity) {
+            status = reserve_glyphs(buffer, count);
+            if (status != CLEARTTY_OK) return cleartty_status_string(status);
+            status = font_build_row(font, snapshot, row, buffer->cells,
+                use_mtsdf ? buffer->details : NULL, buffer->capacity, &count);
+        }
         if (status != CLEARTTY_OK) return cleartty_status_string(status);
+        const cleartty_cell_text *cells = buffer->cells;
         for (size_t i = 0; i < count; ++i) {
             if ((cells[i].flags & CLEARTTY_CELL_LAYERED_COLOR) != 0u)
                 return "gCanvas shaped text does not support layered glyph paints";
         }
-        status = cleartty_glyph_batch_validate(&layout, cells, count, &paint_work);
-        if (status != CLEARTTY_OK) return cleartty_status_string(status);
+        /* Each batch must fit the grid, even for a one-row pane. Validate
+         * the layout even on empty rows and all glyphs before drawing. */
+        size_t start = 0;
+        do {
+            const size_t remaining = count - start;
+            const size_t batch = remaining < layout.cols ? remaining : layout.cols;
+            uint64_t paint_work;
+            status = cleartty_glyph_batch_validate(&layout, cells + start, batch, &paint_work);
+            if (status != CLEARTTY_OK) return cleartty_status_string(status);
+            start += batch;
+        } while (start < count);
         for (size_t i = 0; i < count; ++i) {
             const cleartty_cell_text *cell = &cells[i];
             const cleartty_glyph_rect rect = cleartty_glyph_destination(&layout, cell);
             if (!rect.width || !rect.height || !cell->glyph_w || !cell->glyph_h) continue;
-            const font_mtsdf_glyph outline = use_mtsdf ? details[i] : (font_mtsdf_glyph){0};
+            const font_mtsdf_glyph outline = use_mtsdf ? buffer->details[i] : (font_mtsdf_glyph){0};
             const canvas_glyph glyph = {rect.x, rect.y, rect.width, rect.height,
                 cell->glyph_x, cell->glyph_y, cell->glyph_w, cell->glyph_h, cell->atlas,
                 {cell->color[0], cell->color[1], cell->color[2], cell->color[3]},

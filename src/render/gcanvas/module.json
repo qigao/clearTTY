@@ -10,7 +10,6 @@
           "terminal_font.c",
           "terminal_images.cpp",
           "terminal_media.c",
-          "terminal_snapshot.c",
           "terminal_view.cpp"
         ]
       },

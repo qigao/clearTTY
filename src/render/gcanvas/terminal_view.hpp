@@ -25,8 +25,9 @@ class TerminalView {
 public:
     // The window owns the context and its font. Use the view on that window's
     // owner thread and destroy it before disposing of the context.
-    TerminalView(gcanvas::Context& context, const char* font_file, int font_size, bool shaped,
-        bool ligatures, cleartty_font* configured_font = nullptr, bool mtsdf = false);
+    TerminalView(gcanvas::Context& context, const char* font_file, int font_size, bool ligatures,
+        cleartty_font* configured_font = nullptr, bool mtsdf = true);
+    ~TerminalView() { canvas_glyph_buffer_destroy(&glyphs_); }
 
     int cell_width() const { return cell_width_; }
     int cell_height() const { return cell_height_; }
@@ -45,12 +46,12 @@ private:
     std::unique_ptr<cleartty_font, decltype(&canvas_font_close)> positional_font_{nullptr, canvas_font_close};
     cleartty_font* shaped_font_ = nullptr;
     canvas_atlas_set atlases_{};
+    canvas_glyph_buffer glyphs_{};
     std::unique_ptr<canvas_caption, decltype(&canvas_caption_close)>
         caption_{nullptr, canvas_caption_close};
     std::array<gcanvas::Image*, CLEARTTY_FONT_ATLAS_MAX> atlas_images_{};
     std::array<gcanvas::Font*, CLEARTTY_FONT_ATLAS_MAX> mtsdf_fonts_{};
     bool has_mtsdf_fonts_ = false;
-    gcanvas::Font* canvas_font_ = nullptr;
     std::array<TerminalImages, CLEARTTY_SPLIT_MAX_PANES> images_;
     int font_size_;
     int cell_width_;

@@ -33,6 +33,7 @@
 namespace {
 
 canvas_settings settings{};
+canvas_glyph_buffer glyph_buffer{};
 std::unique_ptr<cleartty::Tabs> tabs;
 std::unique_ptr<gcanvas::Window> window;
 std::unique_ptr<canvas_shortcuts, decltype(&canvas_shortcuts_close)>
@@ -236,6 +237,7 @@ suite("gCanvas tabs and panes") {
     }
 
     after_each() {
+        canvas_glyph_buffer_destroy(&glyph_buffer);
         window.reset();
         tabs.reset();
         shortcuts.reset();
@@ -464,7 +466,7 @@ suite("gCanvas tabs and panes") {
         config.native_pixel_size = true;
         window = gcanvas::Window::create(config);
         auto& context = window->create_context();
-        cleartty::TerminalView view(context, "tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, true, false);
+        cleartty::TerminalView view(context, "tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, false);
         check_null(tabs->rename(tabs->selected(), vstr_from_cstr(u8"\u03a9")));
         check_greater(view.measure_caption(u8"\u03a9"), 6.0f);
         tabs->draw_bar(context, width, 0, 32, {}, {}, &view);
@@ -997,7 +999,8 @@ suite("gCanvas tabs and panes") {
                 if (glyph->width && glyph->height) ++*static_cast<unsigned*>(target);
                 return 1;
             };
-            check_null(canvas_font_draw(loaded.configured_font, &atlas, &snapshot, loaded.mtsdf, count, &glyphs));
+            check_null(canvas_font_draw(loaded.configured_font, &atlas, &snapshot, &glyph_buffer,
+                loaded.mtsdf, count, &glyphs));
             check_true(glyphs != 0);
         }
         cleartty::SettingsConfig reopened(path.c_str());
@@ -1048,7 +1051,7 @@ suite("gCanvas tabs and panes") {
         window = gcanvas::Window::create(config);
         auto& context = window->create_context();
         context.set_clear_color({0, 0, 0});
-        cleartty::TerminalView view(context, "tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, true, false);
+        cleartty::TerminalView view(context, "tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, false);
         std::array<cleartty_cell, 8> cells{};
         for (auto& cell : cells) cell.background = 0xc02030ffu;
         cleartty_render_state first{};
@@ -1107,7 +1110,7 @@ suite("gCanvas tabs and panes") {
             *static_cast<canvas_glyph*>(target) = *source;
             return 1;
         };
-        check_null(canvas_font_draw(font.get(), &atlas, &snapshot, 0, record, &glyph));
+        check_null(canvas_font_draw(font.get(), &atlas, &snapshot, &glyph_buffer, 0, record, &glyph));
         check_true(glyph.width > 1 && glyph.height > 1);
         check_equal(glyph.width, glyph.atlas_width);
         check_equal(glyph.height, glyph.atlas_height);
@@ -1117,7 +1120,7 @@ suite("gCanvas tabs and panes") {
         auto metrics = context.metrics();
         metrics.dpi_scale = dpi;
         context.set_metrics(metrics);
-        cleartty::TerminalView view(context, nullptr, 16, true, true, font.get());
+        cleartty::TerminalView view(context, nullptr, 16, true, font.get(), false);
         view.draw(snapshot, false, cleartty::SmokeCheck::None,
             {origin, origin, view.cell_width(), view.cell_height()}, 0);
         context.draw_frame();
@@ -1171,8 +1174,8 @@ suite("gCanvas tabs and panes") {
         snapshot.cells = &cell;
         snapshot.background_color = cell.background;
 
-        for (bool shaped : {false, true}) {
-            cleartty::TerminalView view(context, "tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, shaped, true);
+        for (bool mtsdf : {false, true}) {
+            cleartty::TerminalView view(context, "tests/data/JetBrainsMonoNoNF-Regular.ttf", 16, true, nullptr, mtsdf);
             view.draw(snapshot, false, cleartty::SmokeCheck::None, {0, 0, view.cell_width(), view.cell_height()}, 0);
             context.draw_frame();
             const auto pixels = context.read_pixels();
@@ -1228,7 +1231,7 @@ suite("gCanvas tabs and panes") {
         snapshot.cells = cells.data();
         snapshot.background_color = 0x000000ffu;
         for (bool mtsdf : {false, true}) {
-            cleartty::TerminalView view(context, nullptr, loaded.font_pixels, false, true,
+            cleartty::TerminalView view(context, nullptr, loaded.font_pixels, true,
                 loaded.configured_font, mtsdf);
             std::unique_ptr<gcanvas::Window> other;
             if (mtsdf) {
@@ -1262,12 +1265,14 @@ suite("Windows launch handoff") {
         SettingsFixture files;
         const auto executable = files.path;
         cleartty::WindowLaunchInbox original, repeated, updated, updated_repeated;
-        cleartty::WindowLaunch request{"first.ini", {}};
+        cleartty::WindowLaunch request{"first.ini", "test folder", true};
         check_false(original.forward_or_listen(executable, request));
         check_true(repeated.forward_or_listen(executable, request));
         auto pending = original.take();
         check_equal(pending.size(), size_t{1});
         check_equal(pending.front().config, request.config);
+        check_equal(pending.front().directory, request.directory);
+        check_true(pending.front().directory_override);
 
         const auto replacement = files.folder / "shell.ini";
         SettingsFixture::write(replacement, files.read());

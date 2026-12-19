@@ -42,7 +42,7 @@ suite("Kitty image sender") {
     it("round-trips authored PNG or JPEG pixels through actual Kitty parsing jpeg=%u", jpeg) {
         source = jpeg != 0u ? test_raster_jpeg(0u) : tstr_new_len(test_raster_png,sizeof(test_raster_png)); check_not_null(source);
         check_equal(image_send_kitty(allocation_probe_allocator(&memory), tstr_to_v(source), 2u, 3u,
-            IMAGE_APC,sender_write, &output), CLEARTTY_OK);
+            IMAGE_APC,false,sender_write, &output), CLEARTTY_OK);
         check_equal(memory.used, (size_t)0u); check_equal(output.calls, (size_t)1u);
         check_equal(cleartty_terminal_feed(&terminal, (const uint8_t *)output.bytes, tstr_len(output.bytes)), CLEARTTY_OK);
         size_t copied; check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
@@ -62,7 +62,7 @@ suite("Kitty image sender") {
     it("streams full Base64 chunks into one retained image osc=%u",osc) {
         source = test_raster_black_png(); check_not_null(source);
         check_equal(image_send_kitty(allocation_probe_allocator(&memory), tstr_to_v(source), 0u, 0u,
-            osc != 0u ? IMAGE_OSC : IMAGE_APC,sender_write, &output), CLEARTTY_OK);
+            osc != 0u ? IMAGE_OSC : IMAGE_APC,true,sender_write, &output), CLEARTTY_OK);
         check_greater(output.calls, (size_t)3u);
         check_starts_with(output.bytes,osc != 0u ? "\x1b]5555;G" : "\x1b_G");
         for (size_t offset = 0u; offset < tstr_len(output.bytes);) {
@@ -73,6 +73,7 @@ suite("Kitty image sender") {
         }
         size_t copied; check_equal(cleartty_render_state_sync(&state, &terminal.screen, &copied), CLEARTTY_OK);
         check_equal(state.images.count, (size_t)1u);
+        check_equal(state.images.draws[0].z, (int32_t)-1);
         uint32_t width, height;
         const uint8_t *pixels = cleartty_image_pixels_data(state.images.draws[0].pixels, &width, &height);
         check_equal(width, 512u); check_equal(height, 512u);
@@ -86,7 +87,7 @@ suite("Kitty image sender") {
         output.fail_at = failure;
         source = test_raster_black_png(); check_not_null(source);
         check_equal(image_send_kitty(allocation_probe_allocator(&memory),
-            tstr_to_v(source),0u,0u,IMAGE_OSC,sender_write,&output), CLEARTTY_IO_ERROR);
+            tstr_to_v(source),0u,0u,IMAGE_OSC,false,sender_write,&output), CLEARTTY_IO_ERROR);
         check_equal(output.calls, failure); check_equal(memory.used, (size_t)0u);
     }
     }
@@ -95,13 +96,13 @@ suite("Kitty image sender") {
     it("propagates every selected decode allocation failure before any output jpeg=%u capacity=%u",jpeg,capacity) {
         source=jpeg?test_raster_jpeg(0u):tstr_new_len(test_raster_png,sizeof(test_raster_png)); check_not_null(source);
         vstr image=tstr_to_v(source);
-        check_equal(image_send_kitty(allocation_probe_allocator(&memory), image, 0u,0u,IMAGE_APC,sender_write,&output), CLEARTTY_OK);
+        check_equal(image_send_kitty(allocation_probe_allocator(&memory), image, 0u,0u,IMAGE_APC,false,sender_write,&output), CLEARTTY_OK);
         size_t calls = memory.calls;
         for (size_t point = 1u; point <= calls; ++point) {
             memory = (allocation_probe){.limit=SIZE_MAX,.fail_at=point,
                 .failure=capacity != 0u ? STL_CAPACITY_EXCEEDED : STL_OUT_OF_MEMORY};
             output.calls = 0u;
-            check_equal(image_send_kitty(allocation_probe_allocator(&memory), image,0u,0u,IMAGE_APC,sender_write,&output),
+            check_equal(image_send_kitty(allocation_probe_allocator(&memory), image,0u,0u,IMAGE_APC,false,sender_write,&output),
                 capacity != 0u ? CLEARTTY_CAPACITY_EXCEEDED : CLEARTTY_OUT_OF_MEMORY);
             check_equal(output.calls,(size_t)0u); check_equal(memory.used,(size_t)0u);
         }
@@ -112,7 +113,7 @@ suite("Kitty image sender") {
     it("formats exact intrinsic or maximum cell control fields before transmitting explicit=%u",explicit_cells) {
         check_equal(image_send_kitty(allocation_probe_allocator(&memory),
             vstr_from_buf((const char *)test_raster_png,sizeof(test_raster_png)),explicit_cells?4096u:0u,explicit_cells?4096u:0u,
-            IMAGE_APC,sender_write,&output),CLEARTTY_OK);
+            IMAGE_APC,false,sender_write,&output),CLEARTTY_OK);
         check_starts_with(output.bytes,explicit_cells?"\x1b_Ga=T,f=32,s=2,v=2,c=4096,r=4096,C=1,q=2,m=0;":
             "\x1b_Ga=T,f=32,s=2,v=2,c=0,r=0,C=1,q=2,m=0;");
         check_true(output.charged); check_equal(memory.used,(size_t)0u);
@@ -122,15 +123,15 @@ suite("Kitty image sender") {
     it("propagates admission errors from the first header sink with decoded pixels still owned capacity=%u",capacity) {
         output.fail_at=1u; output.failure=capacity?CLEARTTY_CAPACITY_EXCEEDED:CLEARTTY_OUT_OF_MEMORY;
         check_equal(image_send_kitty(allocation_probe_allocator(&memory),
-            vstr_from_buf((const char *)test_raster_png,sizeof(test_raster_png)),0u,0u,IMAGE_APC,sender_write,&output),output.failure);
+            vstr_from_buf((const char *)test_raster_png,sizeof(test_raster_png)),0u,0u,IMAGE_APC,false,sender_write,&output),output.failure);
         check_equal(output.calls,(size_t)1u); check_true(output.charged); check_equal(memory.used,(size_t)0u);
     }
     }
     it("rejects unsupported or corrupt input without publishing protocol bytes") {
         check_equal(image_send_kitty(allocation_probe_allocator(&memory),vstr_from_cstr("not an image"),0u,0u,
-            IMAGE_APC,sender_write,&output),CLEARTTY_INVALID_DATA);
+            IMAGE_APC,false,sender_write,&output),CLEARTTY_INVALID_DATA);
         check_equal(image_send_kitty(allocation_probe_allocator(&memory),
-            vstr_from_buf((const char *)test_raster_png,sizeof(test_raster_png)-1u),0u,0u,IMAGE_APC,sender_write,&output),CLEARTTY_INVALID_DATA);
+            vstr_from_buf((const char *)test_raster_png,sizeof(test_raster_png)-1u),0u,0u,IMAGE_APC,false,sender_write,&output),CLEARTTY_INVALID_DATA);
         check_equal(output.calls,(size_t)0u); check_equal(tstr_len(output.bytes),(size_t)0u);
     }
 }

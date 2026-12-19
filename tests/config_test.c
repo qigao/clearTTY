@@ -166,6 +166,9 @@ suite("reflected immutable configuration") {
             1, &config, &error), CLEARTTY_OK);
         fs_buf_free(&config_example);
         check_true(vstr_eq(config.font.family, vstr_from_cstr("Consolas")));
+        cleartty_font_families fallbacks;
+        check_equal(cleartty_font_families_parse(config.font.fallback_families, &fallbacks), CLEARTTY_OK);
+        check_equal(fallbacks.count, (size_t)0u);
         check_equal(config.surface.cols, 120); check_equal(config.surface.rows, 30);
         check_equal(config.surface.scrollback_lines, 1000); check_equal(config.cursor.style, 2);
         check_equal(config.colors.background, UINT32_C(0x1e1e2eff));
