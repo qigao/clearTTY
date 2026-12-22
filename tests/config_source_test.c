@@ -215,7 +215,7 @@ suite("owning configuration sources") {
         f.count = 2u;
         f.entries[0].text = "[font]\nfamily=Consolas\nbold_file=root-bold.ttf\ninclude=styles.ini\nitalic_file=root-italic.ttf\n";
         f.entries[1] = (source_entry){"styles.ini","/cfg/sub/styles.ini",
-            "[font]\nbold_file=sub-bold.ttf\nitalic_file=sub-italic.ttf\nbold_italic_file=sub-both.ttf\n",2u,0u};
+            "[font]\nbold_file=sub-bold.ttf\nitalic_file=sub-italic.ttf\nbold_italic_file=sub-both.ttf\nfallback_file=symbols.ttf\n",2u,0u};
         check_equal(cleartty_config_load(cleartty_heap_allocator(),cleartty_heap_allocator(),vstr_from_cstr("root.ini"),1,source_read,&f,&config,&source,&error),CLEARTTY_OK);
         check_true(vstr_eq(config.font.bold_file,vstr_from_cstr("sub-bold.ttf")));
         check_true(vstr_eq(config.font.italic_file,vstr_from_cstr("root-italic.ttf")));
@@ -226,6 +226,8 @@ suite("owning configuration sources") {
         check_equal(cleartty_config_source_clone(cleartty_heap_allocator(),source,2,&config,&clone),CLEARTTY_OK);
         cleartty_config_source_destroy(source); source = NULL;
         check_true(vstr_eq(config.font.bold_italic_file,vstr_from_cstr("sub-both.ttf")));
+        check_true(vstr_eq(config.font.fallback_file,vstr_from_cstr("symbols.ttf")));
+        check_equal(cleartty_config_font_fallback_origin(clone),"/cfg/sub/styles.ini");
         check_equal(cleartty_config_font_style_origin(clone,1u),"/cfg/sub/styles.ini");
         check_equal(cleartty_config_font_style_origin(clone,2u),"/cfg/root.ini");
     }

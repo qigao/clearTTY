@@ -58,10 +58,14 @@ static cleartty_status open_font(stl_allocator allocator, const cleartty_config 
     return status;
 }
 
-const char *canvas_startup_check_font(const cleartty_config *config, const cleartty_config_source *source) {
-    cleartty_font *font = NULL;
-    const cleartty_status status = open_font(cleartty_heap_allocator(), config, source, &font, NULL);
-    cleartty_font_destroy(font);
+const char *canvas_startup_open_font(const cleartty_config *config,
+    const cleartty_config_source *source, cleartty_font **out) {
+    const cleartty_status status = open_font(cleartty_heap_allocator(), config, source, out, NULL);
+    if (status == CLEARTTY_CAPACITY_EXCEEDED)
+        return "Font capacity exceeded. Try a smaller size or a different fallback font.";
+    if (status == CLEARTTY_INVALID_DATA)
+        return "Cannot load these fonts. Check the selected faces, weight and size.";
+    if (status == CLEARTTY_IO_ERROR) return "Could not read the font file. Check its path and permissions.";
     return status == CLEARTTY_OK ? NULL : cleartty_status_string(status);
 }
 

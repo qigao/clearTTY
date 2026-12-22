@@ -47,8 +47,9 @@ void canvas_startup_close(canvas_startup *startup);
 void canvas_startup_theme(const struct cleartty_config *config, const struct cleartty_config_source *source,
     canvas_theme *out);
 bool canvas_system_theme(bool *out_dark);
-/* Validate that a staged font selection can construct the desktop font chain. */
-const char *canvas_startup_check_font(const struct cleartty_config *config, const struct cleartty_config_source *source);
+/* Open a staged desktop font chain. The caller releases it with canvas_font_close. */
+const char *canvas_startup_open_font(const struct cleartty_config *config,
+    const struct cleartty_config_source *source, struct cleartty_font **out);
 
 #ifdef __cplusplus
 }

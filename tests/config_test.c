@@ -753,6 +753,8 @@ suite("reflected immutable configuration") {
         }
         check_equal(config_load_text(vstr_from_cstr("[font]\nfamily=Consolas\nfallback_families=none"),2,&config,&error),CLEARTTY_OK);
         check_equal(cleartty_font_families_parse(config.font.fallback_families,&names),CLEARTTY_OK); check_equal(names.count,(size_t)0u);
+        check_equal(config_load_text(vstr_from_cstr("[font]\nfamily=Consolas\nfallback_file=symbols.ttf\nfallback_families=a,b,c,d,e,f"),3,&config,&error),CLEARTTY_OK);
+        check_equal(config_load_text(vstr_from_cstr("[font]\nfamily=Consolas\nfallback_file=symbols.ttf\nfallback_families=a,b,c,d,e,f,g"),4,&config,&error),CLEARTTY_INVALID_DATA);
         check_equal(cleartty_font_families_parse(vstr_from_cstr("a,b,c,d,e,f,g"),&names),CLEARTTY_OK); check_equal(names.count,(size_t)7u);
         cleartty_font_families before = names;
         check_equal(cleartty_font_families_parse(vstr_from_cstr("SimSun\n"),&names),CLEARTTY_INVALID_DATA);

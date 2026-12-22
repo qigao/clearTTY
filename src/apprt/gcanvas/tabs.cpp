@@ -387,6 +387,126 @@ const char* Tabs::transfer(size_t from, Tabs& destination, size_t before) {
     return nullptr;
 }
 
+std::optional<PaneEdge> pane_drop_edge(double x, double y) {
+    if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return std::nullopt;
+    const auto dx = std::min(x, 1 - x), dy = std::min(y, 1 - y);
+    if (std::min(dx, dy) > 0.25) return std::nullopt;
+    if (dx <= dy) return x < 0.5 ? PaneEdge::Left : PaneEdge::Right;
+    return y < 0.5 ? PaneEdge::Top : PaneEdge::Bottom;
+}
+
+std::optional<size_t> Tabs::join_target(size_t from, const Tabs& destination) const {
+    if (from >= count() || !destination.count()) return std::nullopt;
+    if (this != &destination || from != selected()) return destination.selected();
+    // Dragging the active tab exposes the neighbor underneath it.
+    if (count() == 1) return std::nullopt;
+    return from ? from - 1 : 1;
+}
+
+const char* Tabs::plan_join(size_t from, const Tabs& destination, PaneDrop drop, uint16_t cols, uint16_t rows,
+                            JoinPlan& plan) const {
+    if (from >= count() || drop.tab >= destination.count() || (this == &destination && from == drop.tab) ||
+        drop.pane >= CLEARTTY_SPLIT_MAX_PANES || !cols || !rows) return "Invalid pane destination";
+    const auto& source = tabs_[from];
+    const auto& target = destination.tabs_[drop.tab];
+    if (!target.panes[drop.pane]) return "Invalid pane destination";
+
+    // Reassign only the incoming slots. The target's other panes and dividers
+    // keep their identities, including any gaps left by previously closed panes.
+    uint32_t occupied = 0;
+    for (const auto& owner : target.panes) if (owner) ++occupied;
+    uint32_t next = 0, incoming = 0;
+    for (size_t i = 0; i < source.panes.size(); ++i) {
+        if (!source.panes[i]) continue;
+        while (next < target.panes.size() && target.panes[next]) ++next;
+        if (next == target.panes.size() || occupied >= destination.settings_.pane_limit) return "Pane limit reached";
+        plan.slots[i] = static_cast<uint8_t>(next);
+        incoming |= uint32_t{1} << next;
+        ++next;
+        ++occupied;
+    }
+
+    // Insert a half split at the chosen leaf, keeping the incoming subtree
+    // intact (possibly nested, resized or zoomed) and unzoom the joined tab.
+    auto split = target.layout.split;
+    auto& nodes = split.nodes;
+    const auto& added = source.layout.split.nodes;
+    std::array<uint8_t, CLEARTTY_SPLIT_MAX_NODES> free_nodes{}, mapped{};
+    size_t available = 0;
+    cleartty_split_node* leaf = nullptr;
+    for (size_t i = 0; i < free_nodes.size(); ++i) {
+        if (!nodes[i].used) free_nodes[available++] = static_cast<uint8_t>(i);
+        else if (!nodes[i].branch && nodes[i].pane == drop.pane) leaf = &nodes[i];
+    }
+    if (!leaf || !available) return "Invalid pane destination";
+    const auto original = free_nodes[--available];
+    nodes[original] = *leaf;
+    for (size_t i = 0; i < mapped.size(); ++i) {
+        if (!added[i].used) continue;
+        if (!available) return "Pane limit reached";
+        mapped[i] = free_nodes[--available];
+    }
+    for (size_t i = 0; i < mapped.size(); ++i) {
+        if (!added[i].used) continue;
+        auto& node = nodes[mapped[i]];
+        node = added[i];
+        if (node.branch) {
+            node.first = mapped[node.first];
+            node.second = mapped[node.second];
+        } else node.pane = plan.slots[node.pane];
+    }
+    const bool vertical = drop.edge == PaneEdge::Left || drop.edge == PaneEdge::Right;
+    const bool before = drop.edge == PaneEdge::Left || drop.edge == PaneEdge::Top;
+    *leaf = {before ? mapped[0] : original, before ? original : mapped[0], 0, true, vertical, true, CLEARTTY_SPLIT_RATIO_HALF};
+    check(cleartty_tab_topology_restore(&split, plan.slots[source.layout.focused_pane], false, &plan.layout));
+    cleartty_tab_projection projection{};
+    check(cleartty_tab_topology_project(&plan.layout, cols, rows, false, &projection));
+    if (projection.cols != cols || projection.rows != rows) return "Window is too small to join these panes";
+
+    // Use the actual projected grid for the preview, including clamping at
+    // subtree minima and the one-cell separators between panes.
+    uint32_t left = cols, top = rows, right = 0, bottom = 0;
+    for (uint32_t i = 0; i < projection.count; ++i) {
+        const auto& pane = projection.panes[i];
+        if (!(incoming & (uint32_t{1} << pane.pane))) continue;
+        left = std::min(left, pane.col);
+        top = std::min(top, pane.row);
+        right = std::max(right, pane.col + pane.cols);
+        bottom = std::max(bottom, pane.row + pane.rows);
+    }
+    plan.bounds = {left, top, right - left, bottom - top, static_cast<uint8_t>(plan.layout.focused_pane)};
+    return nullptr;
+}
+
+const char* Tabs::preview_join(size_t from, const Tabs& destination, PaneDrop drop, uint16_t cols, uint16_t rows,
+                               cleartty_pane_rect& bounds) const {
+    JoinPlan plan;
+    if (const char* error = plan_join(from, destination, drop, cols, rows, plan)) return error;
+    bounds = plan.bounds;
+    return nullptr;
+}
+
+const char* Tabs::join(size_t from, Tabs& destination, PaneDrop drop, uint16_t cols, uint16_t rows) {
+    JoinPlan plan;
+    if (const char* error = plan_join(from, destination, drop, cols, rows, plan)) return error;
+    auto target_order = destination.order_;
+    check(cleartty_window_tabs_select(&target_order, drop.tab));
+    auto source_order = this == &destination ? target_order : order_;
+    check(cleartty_window_tabs_remove(&source_order, from));
+
+    // Everything that can fail is complete. Move the original owners, including
+    // their PTYs, scrollback, history sinks and any pending resize workers.
+    auto& source = tabs_[from];
+    auto& target = destination.tabs_[drop.tab];
+    for (size_t i = 0; i < source.panes.size(); ++i)
+        if (source.panes[i]) target.panes[plan.slots[i]] = std::move(source.panes[i]);
+    target.layout = plan.layout;
+    tabs_.erase(tabs_.begin() + static_cast<std::ptrdiff_t>(from));
+    order_ = source_order;
+    if (this != &destination) destination.order_ = target_order;
+    return nullptr;
+}
+
 std::string Tabs::title() const {
     return "ClearTTY - " + label(selected()) + " (" +
         std::to_string(selected() + 1) + "/" + std::to_string(count()) + ")";
@@ -439,7 +559,7 @@ size_t Tabs::insertion_at(double x, int width) const {
 }
 
 void Tabs::draw_bar(gcanvas::Context& context, int width, int top, int height,
-                    TabHit hover, std::optional<size_t> drop, TerminalView* view) const {
+                    TabHit hover, std::optional<size_t> drop, TerminalView* view, std::optional<size_t> preview_tab) const {
     const auto layout = bar(width);
     const float bar_height = static_cast<float>(height);
     const float bar_top = static_cast<float>(top);
@@ -456,7 +576,7 @@ void Tabs::draw_bar(gcanvas::Context& context, int width, int top, int height,
         const size_t index = layout.first + i;
         const float left = static_cast<float>(i) * layout.tab_width;
         const float right = left + layout.tab_width;
-        const bool active = index == selected();
+        const bool active = index == preview_tab.value_or(selected());
         if (active) {
             context.set_fill_color({48, 54, 63});
             context.fill_rect(left, bar_top, layout.tab_width, bar_height);
@@ -464,16 +584,32 @@ void Tabs::draw_bar(gcanvas::Context& context, int width, int top, int height,
             context.fill_rect(left, top ? bar_top : bar_top + bar_height - 2, layout.tab_width, 2);
         }
         const auto ink = active ? gcanvas::color(244, 247, 251) : gcanvas::color(181, 190, 202);
-        const float name_width = layout.tab_width - layout.close_width - 12;
-        const std::string id = std::to_string(tabs_[index].label_id);
-        auto caption = label(index);
-        if (!tabs_[index].name && context.measure_text(caption).get_x() > name_width) caption = id;
+        // The close icon already has padding inside its hit box. Use the full
+        // space up to that box for numbered labels without moving any targets.
+        const bool custom = bool(tabs_[index].name);
+        const float inset = custom ? 8.f : 7.f;
+        const float name_width = layout.tab_width - layout.close_width - (custom ? 12.f : inset);
         if (name_width > 0) {
-            context.set_rect_mask(left + 8, bar_top, name_width, bar_height);
-            if (view && tabs_[index].name) view->draw_caption(left + 8, text_top, caption, ink);
+            auto caption = label(index);
+            context.set_rect_mask(left + inset, bar_top, name_width, bar_height);
+            if (view && custom) view->draw_caption(left + inset, text_top, caption, ink);
             else {
+                int size = 14;
+                if (!custom) {
+                    float measured = context.measure_text(caption).get_x();
+                    while (measured > name_width && size > 12) {
+                        context.set_font_size(--size);
+                        measured = context.measure_text(caption).get_x();
+                    }
+                    if (measured > name_width) {
+                        const auto id = std::to_string(tabs_[index].label_id);
+                        caption = "Term " + id;
+                        if (context.measure_text(caption).get_x() > name_width) caption = id;
+                    }
+                }
                 context.set_fill_color(ink);
-                context.draw_text(left + 8, text_top, caption);
+                context.draw_text(left + inset, bar_top + (bar_height - size) / 2, caption);
+                if (size != 14) context.set_font_size(14);
             }
             context.remove_rect_mask();
         }

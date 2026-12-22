@@ -3,6 +3,8 @@
 #include <cleartty/render_state.h>
 #include <gcanvas/context.hpp>
 #include "window_impl.hpp"
+#include <algorithm>
+#include <cmath>
 #include <exception>
 #include <stdexcept>
 #include <string>
@@ -175,6 +177,64 @@ void TerminalView::draw_caption(float x, float y, std::string_view text, const g
     const char* error = canvas_font_draw(shaped_font_, &atlases_, snapshot, &glyphs_, 0, draw_glyph, &frame);
     if (frame.error) std::rethrow_exception(frame.error);
     if (error) throw std::runtime_error(error);
+}
+
+void TerminalView::prepare_font_sample(cleartty_font* font, std::string_view text) {
+    canvas_atlas_set atlases{};
+    if (const char* error = canvas_font_atlases(font, &atlases)) throw std::runtime_error(error);
+    const cleartty_render_state* snapshot = nullptr;
+    const auto columns = caption_row(text, &snapshot);
+    sample_glyphs_.clear();
+    const auto collect = [](void* data, const canvas_glyph* glyph) -> int {
+        try {
+            static_cast<std::vector<canvas_glyph>*>(data)->push_back(*glyph);
+            return 1;
+        } catch (...) { return 0; }
+    };
+    if (const char* error = canvas_font_draw(font, &atlases, snapshot, &glyphs_, 0, collect, &sample_glyphs_))
+        throw std::runtime_error(error);
+    // The font loader rasterizes whole faces. Retain just the sample's coverage
+    // tiles in one window-owned texture, with a guard pixel for linear filtering.
+    constexpr uint32_t edge = 1024;
+    std::vector<uint8_t> pixels(edge * edge);
+    uint32_t x = 1, y = 1, shelf = 0;
+    for (auto& glyph : sample_glyphs_) {
+        if (x + glyph.atlas_width >= edge) {
+            x = 1;
+            y += shelf + 2;
+            shelf = 0;
+        }
+        if (x + glyph.atlas_width >= edge || y + glyph.atlas_height >= edge)
+            throw std::runtime_error("Font sample is too large");
+        const auto& atlas = atlases.slots[glyph.atlas];
+        for (uint32_t row = 0; row < glyph.atlas_height; ++row) {
+            const size_t offset = (glyph.atlas_y + row) * atlas.width + glyph.atlas_x;
+            for (uint32_t col = 0; col < glyph.atlas_width; ++col)
+                pixels[(y + row) * edge + x + col] = atlas.pixels[(offset + col + 1) * atlas.channels - 1];
+        }
+        glyph.atlas = 0;
+        glyph.atlas_x = x;
+        glyph.atlas_y = y;
+        glyph.intrinsic_color = 0;
+        x += glyph.atlas_width + 2;
+        shelf = std::max(shelf, glyph.atlas_height);
+    }
+    if (sample_image_) sample_image_->update_data(pixels.data(), pixels.size());
+    else sample_image_ = &context_.create_image(edge, edge, 1, pixels.data(), pixels.size(),
+        {false, gcanvas::LINEAR, gcanvas::ImageChannelMapping::CoverageR8});
+    sample_width_ = static_cast<float>(columns * atlases.cell_width);
+    sample_height_ = static_cast<float>(atlases.cell_height);
+}
+
+void TerminalView::draw_font_sample(TerminalViewport box, const gcanvas::color& ink) {
+    if (sample_width_ <= 0 || box.width <= 0 || box.height <= 0) return;
+    Frame frame{context_, 0, 0, static_cast<float>(box.left), static_cast<float>(box.top), &sample_image_, {}};
+    frame.scale = std::min({1.f, box.width / sample_width_, box.height / sample_height_});
+    frame.top += std::round((box.height - sample_height_ * frame.scale) / 2);
+    frame.caption_ink = &ink;
+    for (const auto& glyph : sample_glyphs_) {
+        if (!draw_glyph(&frame, &glyph)) std::rethrow_exception(frame.error);
+    }
 }
 
 bool TerminalView::draw(const cleartty_render_state& snapshot, bool show_cursor, SmokeCheck check,

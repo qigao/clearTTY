@@ -570,6 +570,12 @@ static cleartty_status config_finish(cleartty_config *candidate, int generation,
         return config_fail(error, CLEARTTY_CONFIG_ERROR_REQUIRED, 0u, vstr_from_cstr("font.file or font.family"));
     if (!vstr_empty(candidate->font.file) && !vstr_empty(candidate->font.family))
         return config_fail(error, CLEARTTY_CONFIG_ERROR_INVALID_VALUE, 0u, vstr_from_cstr("font.file and font.family"));
+    if (!vstr_empty(candidate->font.fallback_file)) {
+        cleartty_font_families families;
+        if (cleartty_font_families_parse(candidate->font.fallback_families, &families) != CLEARTTY_OK ||
+            families.count >= CLEARTTY_FONT_CHAIN_ADDITIONAL_MAX)
+            return config_fail(error, CLEARTTY_CONFIG_ERROR_RANGE, 0u, vstr_from_cstr("font.fallback_families"));
+    }
     candidate->generation = generation;
     return CLEARTTY_OK;
 }
@@ -656,6 +662,9 @@ cleartty_status cleartty_config_diagnostic_copy(stl_allocator allocator,
 
 const char *cleartty_config_font_origin(const cleartty_config_source *source) {
     return source == NULL ? NULL : source->origins[CONFIG_FIELD_font_file];
+}
+const char *cleartty_config_font_fallback_origin(const cleartty_config_source *source) {
+    return source == NULL ? NULL : source->origins[CONFIG_FIELD_font_fallback_file];
 }
 const char *cleartty_config_font_style_origin(const cleartty_config_source *source, unsigned style) {
     static const size_t fields[] = {CONFIG_FIELD_font_bold_file, CONFIG_FIELD_font_italic_file,

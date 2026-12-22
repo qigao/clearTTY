@@ -6,6 +6,7 @@
 #include <cleartty/split_layout.h>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 namespace gcanvas { class Window; class Context; class Font; class Image; class color; }
 struct GLFWwindow;
@@ -33,6 +34,8 @@ public:
     int cell_height() const { return cell_height_; }
     float measure_caption(std::string_view text);
     void draw_caption(float x, float y, std::string_view text, const gcanvas::color& ink);
+    void prepare_font_sample(cleartty_font* font, std::string_view text);
+    void draw_font_sample(TerminalViewport box, const gcanvas::color& ink);
 
     // Each visible pane uses a distinct ordinal within the frame. Recorded
     // images keep their texture contents until the composed frame is drawn.
@@ -50,6 +53,9 @@ private:
     std::unique_ptr<canvas_caption, decltype(&canvas_caption_close)>
         caption_{nullptr, canvas_caption_close};
     std::array<gcanvas::Image*, CLEARTTY_FONT_ATLAS_MAX> atlas_images_{};
+    gcanvas::Image* sample_image_ = nullptr;
+    std::vector<canvas_glyph> sample_glyphs_;
+    float sample_width_ = 0, sample_height_ = 0;
     std::array<gcanvas::Font*, CLEARTTY_FONT_ATLAS_MAX> mtsdf_fonts_{};
     bool has_mtsdf_fonts_ = false;
     std::array<TerminalImages, CLEARTTY_SPLIT_MAX_PANES> images_;

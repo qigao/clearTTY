@@ -36,6 +36,7 @@
 #include "executable_path_win32.hpp"
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
+#include <commdlg.h>
 #endif
 
 namespace {
@@ -140,6 +141,36 @@ struct PaneTarget {
     cleartty::TerminalViewport bounds;
 };
 
+struct PanePreview {
+    size_t tab;
+    cleartty::TerminalViewport bounds;
+    cleartty::PaneEdge edge;
+    const char* error;
+
+    void draw(gcanvas::Context& context) const {
+        const auto& box = bounds;
+        if (box.width < 4 || box.height < 4) return;
+        const auto accent = error ? gcanvas::color(255, 155, 139) : gcanvas::color(119, 182, 255);
+        context.set_fill_color(error ? gcanvas::color(215, 91, 72, 38) : gcanvas::color(75, 150, 242, 56));
+        context.fill_rect(box.left, box.top, box.width, box.height);
+        context.set_stroke_color(accent);
+        context.set_line_width(2);
+        context.stroke_rect(box.left + 1, box.top + 1, box.width - 2, box.height - 2);
+        using cleartty::PaneEdge;
+        const char* label = error ? error : edge == PaneEdge::Left ? "Split left" :
+            edge == PaneEdge::Right ? "Split right" : edge == PaneEdge::Top ? "Split above" : "Split below";
+        context.use_default_font();
+        context.set_font_size(14);
+        const float w = context.measure_text(label).get_x() + 24;
+        if (w + 8 > box.width || box.height < 40) return;
+        const float x = box.left + (box.width - w) / 2, y = box.top + (box.height - 32) / 2;
+        context.set_fill_color({20, 27, 38});
+        context.fill_rounded_rect(x, y, w, 32, 6);
+        context.set_fill_color(accent);
+        context.draw_text(x + 12, y + 8, label);
+    }
+};
+
 struct ScreenPoint { int x, y; };
 
 using Startup = std::unique_ptr<canvas_startup, decltype(&canvas_startup_close)>;
@@ -223,6 +254,10 @@ public:
         finish_editor();
 #ifdef _WIN32
         if (settings_hook.take_title_menu_request() && tabs.count()) open_settings();
+        // Wait until the originating GLFW input callback has returned.
+        if (settings_page) {
+            if (const auto field = settings_page->take_font_request()) browse_font(*field);
+        }
 #endif
         shortcut_text.reset_predictions();
         editor_text.reset_predictions();
@@ -269,6 +304,7 @@ private:
     std::bitset<gcanvas::KEY_LAST + 1> handled_press;
     cleartty::TabBarPointer pointer;
     std::optional<size_t> tab_drop;
+    std::optional<PanePreview> pane_preview;
     cleartty::TabNameEditor editor;
     bool save_editor = false;
     std::optional<cleartty::DividerDrag> divider_drag;
@@ -281,6 +317,7 @@ private:
     uint32_t pointer_mods = 0; /* Last observed keyboard modifiers for motion. */
     std::optional<cleartty::SettingsMenu> settings_menu;
     std::optional<cleartty::SettingsPage> settings_page;
+    cleartty::SettingsPreview settings_preview{view};
     bool settings_hover = false;
     bool settings_pressed = false;
     bool captured = false;
@@ -344,15 +381,18 @@ private:
     /* The projected pane under a window point. Separator, padding and tab-strip
      * points stay local to the window. */
     std::optional<PaneTarget> pane_at(double x, double y) {
-        if (!tabs.count()) return std::nullopt;
+        return pane_at(tabs.selected(), x, y);
+    }
+    std::optional<PaneTarget> pane_at(size_t index, double x, double y) {
+        if (index >= tabs.count()) return std::nullopt;
         const auto area = content_area();
-        const auto projection = tabs.project(tabs.selected(), cols(), rows());
+        const auto projection = tabs.project(index, cols(), rows());
         for (uint32_t i = 0; i < projection.count; ++i) {
             const auto& pane = projection.panes[i];
             const auto bounds = area.viewport(pane, projection);
             if (x >= bounds.left && x < bounds.left + bounds.width &&
                 y >= bounds.top && y < bounds.top + bounds.height)
-                return PaneTarget{tabs.pane(tabs.selected(), pane.pane), pane, bounds};
+                return PaneTarget{tabs.pane(index, pane.pane), pane, bounds};
         }
         return std::nullopt;
     }
@@ -496,6 +536,26 @@ private:
             report_error(error.what());
         }
     }
+#ifdef _WIN32
+    void browse_font(cleartty::Setting field) {
+        std::vector<wchar_t> path(32768);
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = glfwGetWin32Window(native_window);
+        dialog.lpstrTitle = field == cleartty::Setting::FontFamily ? L"Choose primary font" : L"Choose fallback font";
+        dialog.lpstrFilter = L"Font files\0*.ttf;*.otf;*.ttc;*.otc;*.woff;*.woff2;*.fon;*.fnt;*.bdf;*.pcf\0All files\0*.*\0";
+        dialog.lpstrFile = path.data();
+        dialog.nMaxFile = static_cast<DWORD>(path.size());
+        dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+        if (GetOpenFileNameW(&dialog)) {
+            try {
+                if (settings_page) settings_page->select_font_file(field, std::filesystem::path(path.data()).u8string());
+            } catch (const std::exception& e) {
+                if (settings_page) settings_page->set_error(e.what());
+            }
+        } else if (CommDlgExtendedError() && settings_page) settings_page->set_error("Could not open the font file chooser.");
+    }
+#endif
     void finish_settings(cleartty::SettingsResult result) {
         if (result == cleartty::SettingsResult::Continue) return;
         using cleartty::Setting;
@@ -505,12 +565,11 @@ private:
         const auto next_theme = config.theme();
         if (saved && config.changed(Setting::TabBar))
             settings.tabs_at_bottom = config.choice(Setting::TabBar).selected != 0;
-        const bool restart = saved && (config.changed(Setting::Profile) || config.changed(Setting::FontSize) ||
-            config.changed(Setting::Ligatures) || config.changed(Setting::FontFamily) || config.changed(Setting::FontFallback));
+        const bool restart = saved && config.restart_required();
         settings_page.reset();
         update_title();
         if (theme_changed) refresh_theme(next_theme);
-        if (restart) report_error("Restart to apply font or startup profile changes");
+        if (restart) report_error("Configuration saved. Restart ClearTTY to apply all changes.");
     }
     bool copy_selection(canvas_terminal* terminal) {
         constexpr auto maximum = gcanvas::maximum_text_input_bytes;
@@ -560,6 +619,7 @@ private:
         case CLEARTTY_ACTION_RENAME_TAB: open_editor(); return;
         case CLEARTTY_ACTION_NEW_TAB: new_tab(); return;
         case CLEARTTY_ACTION_NEW_WINDOW: new_window(); return;
+        case CLEARTTY_ACTION_OPEN_SETTINGS: open_settings(); return;
         case CLEARTTY_ACTION_CLOSE_TAB: tabs.close(index); break;
         case CLEARTTY_ACTION_NEXT_TAB: case CLEARTTY_ACTION_PREVIOUS_TAB:
             tabs.cycle(action == CLEARTTY_ACTION_PREVIOUS_TAB); break;
@@ -625,23 +685,50 @@ private:
             return;
         }
         if (!tabs.count()) return;
-        if (settings_page) {
-            if (physical < handled_press.size()) handled_press.set(physical);
+        // A drag may temporarily display a different tab. Keep input out of
+        // the hidden shell and let Escape cancel even while browsing history.
+        if (pointer.moving()) {
             shortcut_text.key(event, true);
+            if (physical < handled_press.size()) handled_press.set(physical);
+            if (event.key == gcanvas::KEY_ESCAPE) stop_tab_drag();
+            return;
+        }
+        if (settings_page) {
+            using namespace gcanvas;
+            if (physical < handled_press.size()) handled_press.set(physical);
+            const bool command = (event.mods & (KEY_MOD_CONTROL | KEY_MOD_SUPER)) != 0 && !(event.mods & KEY_MOD_ALT);
+            const bool typing = settings_page->typing();
+            const bool search = settings_page->font_dropdown() && event.key != KEY_SPACE;
+            shortcut_text.key(event, (!typing && !search) || command || event.key == KEY_ENTER || event.key == KEY_KP_ENTER || event.key == KEY_TAB);
+            if (typing && command && !settings_page->input_target().composition_id &&
+                (event.key == KEY_V || event.key == KEY_X || event.key == KEY_C)) {
+                if (event.action != ACTION_PRESS) return;
+                try {
+                    if (event.key == KEY_V)
+                        settings_page->insert(cleartty::read_clipboard(*window, maximum_text_input_bytes));
+                    else if (const auto selected = settings_page->selection(); !selected.empty()) {
+                        cleartty::write_clipboard(*window, selected, maximum_text_input_bytes);
+                        if (event.key == KEY_X) settings_page->insert({});
+                    }
+                } catch (const std::exception&) {
+                    settings_page->set_error("Could not access the clipboard.");
+                }
+                return;
+            }
             finish_settings(settings_page->key(event, window->get_height()));
             return;
         }
         if (settings_menu) {
+            // The popup owns both key presses and repeats until explicitly dismissed.
+            if (physical < handled_press.size()) handled_press.set(physical);
+            shortcut_text.key(event, true);
             if (event.action == gcanvas::ACTION_PRESS) {
-                const bool confirm = event.key == gcanvas::KEY_ENTER || event.key == gcanvas::KEY_KP_ENTER;
-                close_settings_menu();
-                if (confirm || event.key == gcanvas::KEY_ESCAPE) {
-                    if (physical < handled_press.size()) handled_press.set(physical);
-                    shortcut_text.key(event, true);
-                    if (confirm) open_settings();
-                    return;
-                }
+                using namespace gcanvas;
+                if (event.key == KEY_ENTER || event.key == KEY_KP_ENTER || event.key == KEY_SPACE) open_settings();
+                else if (event.key == KEY_ESCAPE || event.key == KEY_MENU) close_settings_menu();
+                else settings_hover = true;
             }
+            return;
         }
         if (editor.active()) {
             using namespace gcanvas;
@@ -711,6 +798,7 @@ private:
                 canvas_shortcuts_cancel(keyboard);
                 report_error(cleartty_status_string(status));
             }
+            if (result.action == CLEARTTY_ACTION_OPEN_SETTINGS && (smoke || !settings.config_path)) result = {};
             if ((pointer.pressed() || divider_drag || selection_drag) && event.key == gcanvas::KEY_ESCAPE) {
                 stop_tab_drag();
                 stop_drag();
@@ -744,7 +832,11 @@ private:
         if (event.kind == gcanvas::text_input_kind::CompositionStart) canvas_shortcuts_cancel(keyboard);
         const bool suppressed = shortcut_text.suppress(event);
         const bool was_editor_key = editor_text.suppress(event);
-        if (settings_menu || settings_page) return;
+        if (settings_menu || pointer.moving()) return;
+        if (settings_page) {
+            if (!suppressed) settings_page->text_event(event);
+            return;
+        }
         if (editor.active()) {
             if (!suppressed) editor.text_event(event);
         } else if (event.kind == gcanvas::text_input_kind::Commit && !suppressed && !was_editor_key) {
@@ -761,7 +853,7 @@ private:
         pointer_x = event.x;
         pointer_y = event.y;
         if (settings_page) {
-            settings_page->move(event.x, event.y);
+            settings_page->move(event.x, event.y, &context);
             return;
         }
         if (settings_menu) {
@@ -821,6 +913,7 @@ private:
     }
 
     void on_resize(const gcanvas::resize_event&) {
+        pane_preview.reset();
         close_settings_menu();
         stop_tab_drag();
         stop_drag();
@@ -842,7 +935,7 @@ private:
         pointer_y = event.y;
         pointer_mods = cleartty::mouse_mods(event.mods);
         if (settings_page) {
-            finish_settings(settings_page->click(event, window->get_width(), window->get_height()));
+            finish_settings(settings_page->click(event, window->get_width(), window->get_height(), &context));
             return;
         }
         if (editor.active() || !tabs.count()) return;
@@ -980,7 +1073,7 @@ private:
             settings_page->scroll(event.yoffset, window->get_height());
             return;
         }
-        if (editor.active() || settings_menu || !tabs.count()) return;
+        if (editor.active() || settings_menu || !tabs.count() || pointer.moving()) return;
         /* Trackpad deltas are fractional, so whole notches are accumulated. */
         const bool vertical = event.yoffset != 0;
         auto& pending = vertical ? wheel_notches : wheel_horizontal_notches;
@@ -1022,11 +1115,15 @@ private:
         const int width = window->get_width(), height = window->get_height();
         if (window->is_minimized() || width <= 0 || height <= 0) return;
         if (settings_page) {
-            settings_page->draw(context, width, height);
+            settings_page->draw(context, width, height, &settings_preview);
+            const auto target = settings_page->input_target();
+            if (target.composition_id) window->synchronize_text_input(target);
             context.draw_frame();
             context.present_frame();
         } else {
-            const size_t index = tabs.selected();
+            if (settings_preview.job.valid() && !settings_preview.loading()) settings_preview.job = {};
+            // Preview the destination without changing the selected tab or routing input to it.
+            const size_t index = pane_preview ? pane_preview->tab : tabs.selected();
             const auto projection = tabs.project(index, cols(), rows());
             const auto area = content_area();
             const auto region = bar_region();
@@ -1034,7 +1131,7 @@ private:
                 context.set_fill_color({34, 40, 49});
                 context.fill_rect(0, area.top, area.width, area.height);
             }
-            if (region.height) tabs.draw_bar(context, width, region.top, region.height, pointer.hover(), tab_drop, &view);
+            if (region.height) tabs.draw_bar(context, width, region.top, region.height, pointer.hover(), tab_drop, &view, index);
             const auto pending = painted ? cleartty::SmokeCheck::None : check_mode;
             bool has_smoke_content = false;
             for (uint32_t i = 0; i < projection.count; ++i) {
@@ -1055,12 +1152,12 @@ private:
                 const auto bounds = area.viewport(pane, projection);
                 const bool focused = i == projection.focused;
 #ifdef _WIN32
-                auto* history = tabs.history(session);
+                auto* history = tabs.history(index, pane.pane);
                 if (history) {
                     if (auto* page = history->frame(static_cast<uint16_t>(pane.cols),
                             static_cast<uint16_t>(pane.rows), gcanvas::Window::now())) snapshot = page;
                 }
-                if (focused) {
+                if (focused && !pane_preview) {
                     auto label = history ? history->label() : std::string{};
                     if (label != history_label) {
                         history_label = std::move(label);
@@ -1075,7 +1172,8 @@ private:
                     context.fill_rect(bounds.left, bounds.top, bounds.width, 1);
                 }
             }
-            if (divider_hover) {
+            if (pane_preview) pane_preview->draw(context);
+            else if (divider_hover) {
                 const auto dividers = tabs.dividers(cols(), rows());
                 for (uint32_t i = 0; i < dividers.count; ++i) {
                     const auto& divider = dividers.items[i];
@@ -1108,6 +1206,8 @@ private:
                 uint32_t code = 0;
                 check(canvas_terminal_exit(session, &exited, &code));
                 if (!exited) continue;
+                pane_preview.reset();
+                tab_drop.reset();
                 stop_tab_drag();
                 stop_drag();
                 stop_mouse();
@@ -1177,14 +1277,37 @@ public:
     }
 
     void clear_drop() {
-        for (auto& item : windows) item->tab_drop.reset();
+        for (auto& item : windows) {
+            item->tab_drop.reset();
+            item->pane_preview.reset();
+        }
     }
 
     void tab_drag(TerminalWindow& source, double x, double y, size_t from, bool finish) {
         clear_drop();
-        const auto drop = drop_at(source, x, y);
+        const auto drop = drop_at(source, x, y, from);
         if (const auto* outside = std::get_if<DetachTarget>(&drop)) {
             if (finish) pending_detach.push_back({&source, source.tabs.id(from), outside->position});
+            return;
+        }
+        if (const auto* pane = std::get_if<JoinTarget>(&drop)) {
+            auto& destination = *pane->window;
+            const auto cols = destination.cols(), rows = destination.rows();
+            if (!finish) {
+                cleartty_pane_rect bounds{};
+                const auto* error = source.tabs.preview_join(from, destination.tabs, pane->drop, cols, rows, bounds);
+                const auto projection = destination.tabs.project(pane->drop.tab, cols, rows);
+                const auto box = error ? pane->bounds : destination.content_area().viewport(bounds, projection);
+                destination.pane_preview = PanePreview{pane->drop.tab, box, pane->drop.edge, error};
+                return;
+            }
+            if (const auto* error = source.tabs.join(from, destination.tabs, pane->drop, cols, rows)) {
+                source.report_error(error);
+                return;
+            }
+            destination.set_divider_hover(std::nullopt);
+            if (&destination == &source) destination.update_title();
+            else finish_transfer(source, destination, destination.tabs.selected());
             return;
         }
         const auto* target = std::get_if<DropTarget>(&drop);
@@ -1205,9 +1328,10 @@ public:
 
 private:
     struct DropTarget { TerminalWindow* window; double x; };
+    struct JoinTarget { TerminalWindow* window; cleartty::PaneDrop drop; cleartty::TerminalViewport bounds; };
     struct DetachTarget { std::optional<ScreenPoint> position; };
     struct DetachRequest { TerminalWindow* source; uint32_t tab_id; std::optional<ScreenPoint> position; };
-    using TabDrop = std::variant<std::monostate, DropTarget, DetachTarget>;
+    using TabDrop = std::variant<std::monostate, DropTarget, JoinTarget, DetachTarget>;
     std::vector<std::unique_ptr<TerminalWindow>> windows;
     std::vector<std::shared_ptr<LaunchSettings>> pending;
     std::vector<DetachRequest> pending_detach;
@@ -1328,11 +1452,20 @@ private:
         glfwSetWindowPos(window, x, y);
     }
 
-    TabDrop drop_at(TerminalWindow& source, double x, double y) {
-        const auto accepts = [](TerminalWindow& item, double local_x, double local_y) {
-            return item.window->is_running() && !item.window->is_minimized() &&
-                !item.settings_page && !item.settings_menu && !item.editor.active() &&
-                local_x >= 0 && local_x < item.window->get_width() && item.bar_region().contains(local_y);
+    TabDrop drop_at(TerminalWindow& source, double x, double y, size_t from) {
+        const auto over_window = [&](TerminalWindow& item, double local_x, double local_y) -> TabDrop {
+            if (!item.window->is_running() || item.window->is_minimized() || item.settings_page ||
+                item.settings_menu || item.editor.active() || local_x < 0 || local_x >= item.window->get_width())
+                return {};
+            if (item.bar_region().contains(local_y)) return DropTarget{&item, local_x};
+            const auto index = source.tabs.join_target(from, item.tabs);
+            if (!index) return {};
+            const auto pane = item.pane_at(*index, local_x, local_y);
+            if (!pane) return {};
+            const auto& box = pane->bounds;
+            const auto edge = cleartty::pane_drop_edge((local_x - box.left) / box.width, (local_y - box.top) / box.height);
+            if (edge) return JoinTarget{&item, {*index, pane->pane.pane, *edge}, box};
+            return {};
         };
         const auto over_source_content = [&source](double local_x, double local_y) {
             const auto bar = source.bar_region();
@@ -1363,13 +1496,15 @@ private:
             if (width <= 0 || height <= 0) return {};
             const double local_x = static_cast<double>(local.x) * item->window->get_width() / width;
             const double local_y = static_cast<double>(local.y) * item->window->get_height() / height;
-            if (accepts(*item, local_x, local_y)) return DropTarget{item.get(), local_x};
+            auto target = over_window(*item, local_x, local_y);
+            if (!std::holds_alternative<std::monostate>(target)) return target;
             if (item.get() == &source && over_source_content(local_x, local_y)) return detached;
             return {};
         }
         return detached;
 #else
-        if (accepts(source, x, y)) return DropTarget{&source, x};
+        auto target = over_window(source, x, y);
+        if (!std::holds_alternative<std::monostate>(target)) return target;
         const bool inside = client_x >= 0 && client_x < source_width && client_y >= 0 && client_y < source_height;
         if (inside && !over_source_content(x, y)) return {};
         if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) return DetachTarget{};
@@ -1386,9 +1521,8 @@ private:
             glfwGetWindowPos(item.native_window, &left, &top);
             const double local_x = (screen_x - left) * item.window->get_width() / width;
             const double local_y = (screen_y - top) * item.window->get_height() / height;
-            if (accepts(item, local_x, local_y)) return DropTarget{&item, local_x};
             if (screen_x >= left && screen_x < left + width &&
-                screen_y >= top && screen_y < top + height) return {};
+                screen_y >= top && screen_y < top + height) return over_window(item, local_x, local_y);
         }
         return detached;
 #endif

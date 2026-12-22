@@ -58,7 +58,8 @@
     (CLEARTTY_ACTION_SELECT_PREVIOUS_OUTPUT, 42, "select_previous_output"), \
     (CLEARTTY_ACTION_SELECT_NEXT_OUTPUT, 43, "select_next_output"), \
     (CLEARTTY_ACTION_TOGGLE_VI, 44, "toggle_vi"), \
-    (CLEARTTY_ACTION_NEW_WINDOW, 45, "new_window"))
+    (CLEARTTY_ACTION_NEW_WINDOW, 45, "new_window"), \
+    (CLEARTTY_ACTION_OPEN_SETTINGS, 46, "open_settings"))
 
 /* Replay bounded groups using the SDK's enum projections. One schema remains
  * authoritative; the descriptor and exact same typed facade remain CMeta ABI. */

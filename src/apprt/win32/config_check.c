@@ -153,8 +153,11 @@ static cleartty_status check_report(check_output *output,const cleartty_config *
         const uint64_t numbers[]={i,assets->items[i].face_index}; vstr numeric[2];
         status=check_numbers(numbers,2u,digits,numeric);
         if (status!=CLEARTTY_OK) return status;
-        vstr name=i==0u?assets->primary_path.bytes.data!=NULL?assets->primary_path.bytes:config->font.family:families.names[i-1u];
-        const vstr font_fields[]={numeric[0],vstr_from_cstr(i==0u && assets->primary_path.bytes.data!=NULL?"file":"family"),name,numeric[1]};
+        const size_t first_family=assets->fallback_path.bytes.len?2u:1u;
+        vstr name=i==0u?assets->primary_path.bytes:assets->fallback_path.bytes;
+        const bool from_file=i<first_family && name.len!=0u;
+        if (!from_file) name=i==0u?config->font.family:families.names[i-first_family];
+        const vstr font_fields[]={numeric[0],vstr_from_cstr(from_file?"file":"family"),name,numeric[1]};
         status=check_line(output,sizeof("Font[] = face=\r\n")-1u,"Font[{}] {}={} face={}\r\n",font_fields,4u);
         if (status!=CLEARTTY_OK) return status;
     }

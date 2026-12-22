@@ -24,11 +24,13 @@ typedef struct app_font_assets {
     cleartty_font_asset items[CLEARTTY_FONT_CHAIN_MAX];
     app_font_request request;
     cleartty_owned_bytes primary_path;
+    cleartty_owned_bytes fallback_path;
     cleartty_font_asset styled[CLEARTTY_FONT_STYLE_COUNT-1];
     cleartty_owned_bytes style_paths[CLEARTTY_FONT_STYLE_COUNT-1];
 } app_font_assets;
 /* DPI>0; rounded pixel height4..128. Output must be empty, all partial assets
- * retire on error. <=64MiB decoded sources, primary+7 explicitly named families.
+ * retire on error. <=64MiB decoded sources, primary plus up to 7 fallbacks
+ * (optional file first, then explicitly named installed families).
  * Example: prepare(allocator,&cfg,source,96,&assets), create(request), destroy. */
 cleartty_status app_font_prepare(stl_allocator allocator, const cleartty_config *settings,
     const cleartty_config_source *source, uint32_t dpi, app_font_assets *out);

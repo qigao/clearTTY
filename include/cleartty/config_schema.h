@@ -21,6 +21,7 @@
     (AXES, font, cleartty_font_axes, axes, 0, 0, 0, LIVE), \
     (TEXT, font, vstr, file, 0, 0, 4096, LIVE), \
     (TEXT, font, vstr, family, 0, 0, 4096, LIVE), \
+    (TEXT, font, vstr, fallback_file, 0, 0, 4096, LIVE), \
     (TEXT, font, vstr, fallback_families, 0, 1, 4096, LIVE), \
     (TEXT, font, vstr, bold_file, 0, 0, 4096, LIVE), \
     (INT, font, int, bold_weight, 700, 100, 1000, LIVE), \
@@ -47,7 +48,7 @@
     (TEXT, window, vstr, tab_bar_position, 0, 1, 6, STARTUP))
 #define CLEARTTY_APP_CONFIG_SCHEMA(M) Schema(M, \
     (TEXT, app, vstr, command, 0, 1, 4096, STARTUP), \
-    (TEXT, app, vstr, default_profile, 0, 1, 32, STARTUP), \
+    (TEXT, app, vstr, default_profile, 0, 0, 32, STARTUP), \
     (TEXT, app, vstr, keybinds, 0, 1, 4096, LIVE), \
     (TEXT, app, vstr, theme, 0, 0, 4096, LIVE), \
     (TEXT, app, vstr, theme_light, 0, 0, 4096, LIVE), \

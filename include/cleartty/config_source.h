@@ -149,6 +149,8 @@ void cleartty_config_diagnostic_destroy(cleartty_config_diagnostic *diagnostic);
 /* Borrowed defining path for the winning font.file assignment; NULL for family.
  * Use this origin when resolving relative font paths, not the root file. */
 const char *cleartty_config_font_origin(const cleartty_config_source *source);
+/* Source of the optional file placed before the installed fallback families. */
+const char *cleartty_config_font_fallback_origin(const cleartty_config_source *source);
 /* Winning source of bold_file/italic_file/bold_italic_file, style1/2/3.
  * Borrow through source_destroy; NULL for absent/invalid style or source. */
 const char *cleartty_config_font_style_origin(const cleartty_config_source *source, unsigned style);

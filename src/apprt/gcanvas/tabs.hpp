@@ -50,6 +50,16 @@ struct TabBarRelease {
     std::optional<size_t> source;
 };
 
+enum class PaneEdge { Left, Right, Top, Bottom };
+struct PaneDrop {
+    size_t tab;
+    uint32_t pane;
+    PaneEdge edge;
+};
+
+// Fractional coordinates within one pane. Leave its center free for detaching.
+std::optional<PaneEdge> pane_drop_edge(double x, double y);
+
 struct Dividers {
     std::array<cleartty_split_divider, CLEARTTY_SPLIT_MAX_PANES - 1> items{};
     uint32_t count = 0;
@@ -89,6 +99,7 @@ public:
 
 #ifdef _WIN32
     History* history(canvas_terminal* terminal) const;
+    History* history(size_t index, uint32_t slot) const { return tabs_[index].panes[slot]->history.get(); }
 #endif
     bool browsing(canvas_terminal* terminal) const;
     const char* scroll(canvas_terminal* terminal, int64_t distance);
@@ -99,6 +110,10 @@ public:
     void cycle(bool backwards);
     void reorder(size_t from, size_t to);
     const char* transfer(size_t from, Tabs& destination, size_t before);
+    std::optional<size_t> join_target(size_t from, const Tabs& destination) const;
+    const char* preview_join(size_t from, const Tabs& destination, PaneDrop drop, uint16_t cols, uint16_t rows,
+                             cleartty_pane_rect& bounds) const;
+    const char* join(size_t from, Tabs& destination, PaneDrop drop, uint16_t cols, uint16_t rows);
     canvas_terminal* at(size_t index) const { return pane(index, focused(index)); }
     canvas_terminal* pane(size_t index, uint32_t slot) const {
         const auto& owner = tabs_[index].panes[slot];
@@ -126,7 +141,8 @@ public:
     const char* rename(size_t index, vstr name);
     std::string title() const;
     void draw_bar(gcanvas::Context& context, int width, int top, int height,
-        TabHit hover, std::optional<size_t> drop, TerminalView* view = nullptr) const;
+        TabHit hover, std::optional<size_t> drop, TerminalView* view = nullptr,
+        std::optional<size_t> preview_tab = {}) const;
     TabHit hit_test(double x, int width) const;
     size_t insertion_at(double x, int width) const;
 
@@ -156,6 +172,13 @@ private:
         std::array<std::unique_ptr<Pane>, CLEARTTY_SPLIT_MAX_PANES> panes;
         TabName name;
     };
+    struct JoinPlan {
+        cleartty_tab_topology layout{};
+        std::array<uint8_t, CLEARTTY_SPLIT_MAX_PANES> slots{};
+        cleartty_pane_rect bounds{};
+    };
+    const char* plan_join(size_t from, const Tabs& destination, PaneDrop drop, uint16_t cols, uint16_t rows,
+                          JoinPlan& plan) const;
     struct Bar {
         size_t first, visible;
         float tab_width, close_width, add_x;
