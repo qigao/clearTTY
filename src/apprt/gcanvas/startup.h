@@ -30,6 +30,8 @@ typedef struct canvas_settings {
     canvas_launch launch;
     uint32_t tab_limit;
     int tabs_at_bottom;
+    bool inherit_directory;
+    int resize_wait_ms; /* INI sessions only, including explicit zero. */
     uint32_t pane_limit;
     const char *keybinds_path; /* NULL selects the built-in table. */
     struct cleartty_font *configured_font; /* Borrowed from the INI startup owner. */

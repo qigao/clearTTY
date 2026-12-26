@@ -49,6 +49,7 @@
 #define CLEARTTY_APP_CONFIG_SCHEMA(M) Schema(M, \
     (TEXT, app, vstr, command, 0, 1, 4096, STARTUP), \
     (TEXT, app, vstr, default_profile, 0, 0, 32, STARTUP), \
+    (BOOL, app, bool, inherit_directory, true, 0, 1, LIVE), \
     (TEXT, app, vstr, keybinds, 0, 1, 4096, LIVE), \
     (TEXT, app, vstr, theme, 0, 0, 4096, LIVE), \
     (TEXT, app, vstr, theme_light, 0, 0, 4096, LIVE), \

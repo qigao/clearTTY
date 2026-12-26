@@ -81,8 +81,8 @@ int wmain(int argc, wchar_t **argv) {
     image_carrier carrier = IMAGE_APC;
     if (argc == 2 && wcscmp(argv[1], L"--help") == 0) {
         status = icat_write(output.handle, vstr_from_cstr(
-            "Usage: cleartty-icat [--columns N] [--rows N] [--no-reserve] IMAGE\r\n"
-            "       cleartty-icat --clear\r\n"
+            "Usage: icat [--columns N] [--rows N] [--no-reserve] IMAGE\r\n"
+            "       icat --clear\r\n"
             "Display a PNG/JPEG using Kitty graphics. Cell extents must be 1..4096.\r\n"
             "Fit the picture within the requested cells and leave room for the prompt.\r\n"
             "--no-reserve emits only the graphics stream, with natural size by default.\r\n"
@@ -164,7 +164,7 @@ done:
         status = CLEARTTY_IO_ERROR;
     }
     if (status != CLEARTTY_OK)
-        SALTS_LOG_ERRORF(log, "cleartty-icat", "{}: {}. Use --help for usage.", phase, cleartty_status_string(status));
+        SALTS_LOG_ERRORF(log, "icat", "{}: {}. Use --help for usage.", phase, cleartty_status_string(status));
     cleartty_owned_bytes_destroy(&contents); cleartty_owned_bytes_destroy(&path);
     tlog_flush(log); tlog_destroy(log);
     return status == CLEARTTY_OK ? 0 : status == CLEARTTY_INVALID_ARGUMENT ? 2 : 1;

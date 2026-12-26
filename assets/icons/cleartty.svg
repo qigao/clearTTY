@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <title>ClearTTY</title>
+  <defs>
+    <linearGradient id="tab" x2="1" y2=".85">
+      <stop stop-color="#a4ffe2"/>
+      <stop offset=".48" stop-color="#3de0c5"/>
+      <stop offset="1" stop-color="#029cae"/>
+    </linearGradient>
+    <linearGradient id="screen" x2=".6" y2="1">
+      <stop stop-color="#263b52"/>
+      <stop offset="1" stop-color="#0c1727"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".35" y2="1">
+      <stop stop-color="#58738b"/>
+      <stop offset="1" stop-color="#1a3546"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="3" width="54" height="51" rx="12" fill="url(#tab)"/>
+  <rect x="2.75" y="9.75" width="51.5" height="50.5" rx="10.5" fill="url(#screen)" stroke="url(#edge)" stroke-width="1.5"/>
+  <path d="M15 23.5 27 35 15 46.5" stroke="#f0fffe" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+  <rect x="29" y="43" width="17" height="6.5" rx="3.25" fill="#58edd1"/>
+</svg>

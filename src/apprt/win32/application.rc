@@ -1,0 +1,46 @@
+#include <winver.h>
+
+#define STRING_LITERAL(x) #x
+#define STRING_VALUE(x) STRING_LITERAL(x)
+
+LANGUAGE 0x09, 0x01
+
+#ifdef CLEARTTY_ICAT
+#define BINARY_NAME "icat"
+#define DESCRIPTION "ClearTTY Image Viewer"
+1 ICON "icat.ico"
+#else
+#define BINARY_NAME "cleartty"
+#define DESCRIPTION "ClearTTY Terminal"
+// GLFW also loads this named resource for the native window and taskbar.
+GLFW_ICON ICON "cleartty.ico"
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION CLEARTTY_VERSION_NUMBERS
+ PRODUCTVERSION CLEARTTY_VERSION_NUMBERS
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Qi Gao and ClearTTY contributors"
+            VALUE "FileDescription", DESCRIPTION
+            VALUE "FileVersion", STRING_VALUE(CLEARTTY_VERSION)
+            VALUE "InternalName", BINARY_NAME
+            VALUE "LegalCopyright", "Copyright 2026 Qi Gao and ClearTTY contributors"
+            VALUE "OriginalFilename", BINARY_NAME ".exe"
+            VALUE "ProductName", "ClearTTY"
+            VALUE "ProductVersion", STRING_VALUE(CLEARTTY_VERSION)
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

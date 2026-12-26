@@ -488,6 +488,18 @@
         "timeout": 30
       }
     },
+    "cleartty_gcanvas_resources_test": {
+      "kind": "header_only",
+      "testOnly": true,
+      "when": {"config": "gcanvas", "os": "windows"},
+      "runtimeDeps": ["cleartty", "icat"],
+      "test": {
+        "tool": "windows-resource-test",
+        "args": ["${artifact:cleartty}", "${artifact:icat}"],
+        "labels": ["desktop", "headless"],
+        "timeout": 15
+      }
+    },
     "cleartty_gcanvas_font_test": {
       "kind": "executable",
       "testOnly": true,
@@ -554,11 +566,11 @@
       "kind": "header_only",
       "testOnly": true,
       "when": {"config": "gcanvas", "os": "windows"},
-      "runtimeDeps": ["cleartty", "cleartty-icat"],
-      "runtimeBins": ["$builddir/bin/cleartty-icat.exe"],
+      "runtimeDeps": ["cleartty", "icat"],
+      "runtimeBins": ["$builddir/bin/icat.exe"],
       "test": {
         "tool": "gcanvas-image-smoke",
-        "args": ["${artifact:cleartty}", "${artifact:cleartty-icat}"],
+        "args": ["${artifact:cleartty}", "${artifact:icat}"],
         "labels": ["desktop", "gpu"],
         "timeout": 30
       }
@@ -1876,7 +1888,7 @@
       },
       "private": {
         "defines": {
-          "CLEARTTY_ICAT_PATH": "\"$builddir/bin/cleartty-icat.exe\"",
+          "CLEARTTY_ICAT_PATH": "\"$builddir/bin/icat.exe\"",
           "CLEARTTY_PTY_CHILD_PATH": "\"$builddir/bin/cleartty_pty_child.exe\"",
           "CLEARTTY_TEST_DUMP_DIR": "\"$builddir/.\"",
           "NOMINMAX": null,
@@ -1892,11 +1904,11 @@
         ]
       },
       "runtimeDeps": [
-        "cleartty-icat",
+        "icat",
         "cleartty_pty_child"
       ],
       "runtimeBins": [
-        "$builddir/bin/cleartty-icat.exe",
+        "$builddir/bin/icat.exe",
         "$builddir/bin/cleartty_pty_child.exe"
       ],
       "test": {

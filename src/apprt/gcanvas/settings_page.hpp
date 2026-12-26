@@ -23,12 +23,15 @@ struct SettingsPreview {
 
 class SettingsPage {
 public:
-    explicit SettingsPage(const char* path, const std::string& installed_themes = {}) : config_(path, installed_themes) {}
+    explicit SettingsPage(const char* path, const std::string& installed_themes = {}) : config_(path, installed_themes) {
+        editor_.open(config_, false);
+        editor_.focus_tree();
+    }
 
     SettingsResult key(const gcanvas::key_event& event, int height = 500);
     SettingsResult click(const gcanvas::mouse_button_event& event, int width, int height, gcanvas::Context* context = nullptr);
     bool typing() const { return focus_.target == Target::Panel && editor_.typing(); }
-    bool font_dropdown() const { return page_ == 1 && dropdown_ && *dropdown_ < 2; }
+    bool font_dropdown() const { return editor_.panel() == SettingsPanel::Fonts && dropdown_ && *dropdown_ < 2; }
     std::optional<Setting> take_font_request();
     void select_font_file(Setting field, const std::string& path);
     void text_event(const gcanvas::text_input_event& event);
@@ -49,13 +52,21 @@ private:
         int index = 0;
         bool operator==(const Hit& other) const { return target == other.target && index == other.index; }
     };
+    struct Picker {
+        const char* title;
+        int count;
+        Setting fields[4];
+    };
 
+    Picker picker() const;
+    const SettingChoice& dropdown_choice() const;
     Hit hit(double x, double y, int width, int height) const;
     void scroll_options(int first, int height);
     void reveal_option(int height);
     void update_sample(SettingsPreview& preview);
     SettingsResult activate(Hit hit);
     void select_page(int page);
+    void update_panel(SettingsPanel previous);
     void choose(size_t option);
     void focus_next(bool backwards, int height);
     void reveal_field(int height);
@@ -67,7 +78,7 @@ private:
     int footer_height_ = 54;
     int last_body_height_ = 0;
     int content_height_ = 354;
-    Hit focus_{Target::Navigation, 0};
+    Hit focus_{Target::Panel};
     Hit pressed_{};
     std::optional<int> dropdown_;
     std::optional<Setting> font_request_;

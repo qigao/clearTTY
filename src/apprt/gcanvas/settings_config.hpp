@@ -24,12 +24,12 @@ extern "C" {
 
 namespace cleartty {
 
-enum class Setting { Theme, Profile, TabBar, FontSize, Ligatures, FontFamily, FontFallback, Count };
+enum class Setting { Theme, Profile, TabBar, FontSize, Ligatures, FontFamily, FontFallback, InheritDirectory,
+                     ThemeLight, ThemeDark, Count };
 
 struct SettingOption {
-    enum class Kind { Value, FontFile, Browse };
+    enum class Kind { Value, FontFile, Browse, SystemTheme };
     std::string label, value;
-    std::string dark_theme{};
     Kind kind = Kind::Value;
 };
 
@@ -45,7 +45,12 @@ struct IniSetting {
     Kind kind;
     double minimum, maximum;
     bool overridden = false;
+    std::string origin{}; // Declaring file for a relative path.
     std::string name() const { return section + "." + key; }
+    bool desktop_supported() const;
+    bool same_value(const IniSetting& other) const {
+        return section == other.section && key == other.key && value == other.value && origin == other.origin;
+    }
 };
 
 class SettingsConfig {
@@ -54,6 +59,7 @@ public:
 
     const SettingChoice& choice(Setting field) const;
     const canvas_theme& theme() const { return theme_; }
+    bool system_dark() const { return system_dark_; }
     const cleartty_terminal_colors& preview() const { return *canvas_theme_colors(&theme_, system_dark_); }
     void set_system_theme(bool dark);
     bool changed(Setting field) const;
@@ -82,7 +88,7 @@ private:
     std::optional<std::string> draft_;
     std::vector<IniSetting> entries_, baseline_;
     std::array<bool, static_cast<size_t>(Setting::Count)> staged_{};
-    bool restart_ = false, validate_font_ = false;
+    bool restart_ = false;
     std::unique_ptr<cleartty_config_source, decltype(&cleartty_config_source_destroy)> source_{nullptr, cleartty_config_source_destroy};
     std::array<SettingChoice, static_cast<size_t>(Setting::Count)> choices_;
     canvas_theme theme_{};

@@ -71,6 +71,19 @@ suite("OSC7 directory ownership") {
         check_equal(value.path_length,(uint16_t)CLEARTTY_SHELL_PATH_MAX_BYTES);
         check_equal(value.path[CLEARTTY_SHELL_PATH_MAX_BYTES-1u],'a'); check_true(cleartty_shell_directory_valid(&value));
     }
+    it("shares the latest directory between OSC 7 and native Windows prompt reports") {
+        const char reports[] = "\x1b]7;file://remote/tmp\x07\x1b]9;9;\"D:\\my work\\%20\"\x1b\\";
+        for (size_t i = 0; i < sizeof(reports)-1; ++i)
+            check_equal(cleartty_vt_parser_feed(&parser,(const uint8_t *)reports+i,1),CLEARTTY_OK);
+        check_equal(screen.shell_directory.host,"");
+        check_equal(screen.shell_directory.path,"/D:/my work/%20");
+        const char bad[] = "\x1b]9;9;C:relative\x07\x1b]9;9;\\\\remote\\share\x07";
+        check_equal(cleartty_vt_parser_feed(&parser,(const uint8_t *)bad,sizeof(bad)-1),CLEARTTY_OK);
+        check_equal(screen.shell_directory.path,"/D:/my work/%20");
+        const char local[] = "\x1b]7;file:///home/project\x07";
+        check_equal(cleartty_vt_parser_feed(&parser,(const uint8_t *)local,sizeof(local)-1),CLEARTTY_OK);
+        check_equal(screen.shell_directory.path,"/home/project");
+    }
     it("consumes chunked BEL and ST reports without output allocations or grid damage") {
         const char *reports[] = {"\x1b]7;file:///C:/work%20tree\x07","\x1b]7;file://remote/home/u\x1b\\"};
         size_t used = memory.used; uint64_t generation = screen.generation;

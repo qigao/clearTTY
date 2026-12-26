@@ -34,14 +34,22 @@
         "config": "release"
       }
     },
-    "cleartty-icat": {
+    "icat": {
       "kind": "executable",
+      "preTasks": [{
+        "name": "icat_resource",
+        "tool": "windows-resource",
+        "args": ["$builddir/res/icat.res"],
+        "inputs": ["$root/slate.json", "$root/tools/windows/compile_resource.py", "application.rc", "$root/assets/icons/icat.ico"],
+        "outputs": ["$builddir/res/icat.res"]
+      }],
       "sources": {
         "files": [
           "icat.c"
         ]
       },
       "private": {
+        "libs": ["$builddir/res/icat.res"],
         "deps": [
           "release_link",
           "cleartty_platform",

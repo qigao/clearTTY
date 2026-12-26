@@ -1,4 +1,18 @@
 {
+  "tools": {
+    "stage-windows-desktop": {
+      "program": "python",
+      "args": ["$root/tools/windows/stage_desktop.py"]
+    },
+    "windows-resource": {
+      "program": "python",
+      "args": ["$root/tools/windows/compile_resource.py", "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-windres.exe"]
+    },
+    "windows-resource-test": {
+      "program": "python",
+      "args": ["$root/tests/windows_resource_test.py"]
+    }
+  },
   "platforms": {
     "windows-x64": {
       "os": "windows",

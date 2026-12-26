@@ -110,7 +110,7 @@ std::vector<SettingOption> shared_fonts(const fs::path& base, const std::string&
             auto relative = path.lexically_relative(base);
             auto value = (relative.empty() ? path : relative).generic_u8string();
             if (value.size() > 4096 || !vstr_utf8_valid(vstr_from_buf(value.data(), value.size()))) continue;
-            files.push_back({u8"Shared · " + path.filename().u8string(), std::move(value), {}, SettingOption::Kind::FontFile});
+            files.push_back({u8"Shared · " + path.filename().u8string(), std::move(value), SettingOption::Kind::FontFile});
         }
     }
     std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
@@ -133,9 +133,9 @@ void SettingsConfig::discover_fonts() {
         std::set<std::string> known;
         for (const auto& option : options) known.insert(folded(option.value));
 #ifdef _WIN32
-        options.push_back({u8"Browse font files…", {}, {}, SettingOption::Kind::Browse});
+        options.push_back({u8"Browse font files…", {}, SettingOption::Kind::Browse});
 #else
-        options.push_back({u8"Enter font file path…", {}, {}, SettingOption::Kind::Browse});
+        options.push_back({u8"Enter font file path…", {}, SettingOption::Kind::Browse});
 #endif
         for (const auto& option : files)
             if (!known.count(folded(option.value))) options.push_back(option);

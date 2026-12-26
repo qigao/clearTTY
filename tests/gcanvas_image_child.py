@@ -41,6 +41,9 @@ def png_chunk(name, data):
 
 
 def run_windows_smoke(desktop, icat):
+    usage = subprocess.run([icat, "--help"], capture_output=True, check=True, timeout=10).stdout
+    if Path(icat).name != "icat.exe" or not usage.startswith(b"Usage: icat ") or b"icat --clear" not in usage:
+        raise RuntimeError("Expected icat.exe and matching command examples in --help")
     font = Path(os.environ["SystemRoot"]) / "Fonts" / "consola.ttf"
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "image 中文.png"

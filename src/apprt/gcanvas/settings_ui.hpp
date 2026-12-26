@@ -3,10 +3,17 @@
 
 #include <gcanvas/context.hpp>
 #include <unicode.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 
 namespace cleartty::settings_ui {
+
+inline constexpr int tab_height = 48;
+
+inline float tree_width(float width) {
+    return std::min(width * .46f, std::clamp(width * .29f, 145.f, 280.f));
+}
 
 struct Rect {
     float x, y, w, h;

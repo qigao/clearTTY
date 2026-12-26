@@ -2,6 +2,7 @@
 #include "terminal_view.hpp"
 
 #include <cleartty/render_state.h>
+#include <cleartty/shell_directory.h>
 #include <gcanvas/context.hpp>
 #include <cstdlib>
 #include <algorithm>
@@ -92,15 +93,19 @@ void TabBarPointer::cancel() {
     moved_ = false;
 }
 
-const char* Tabs::Pane::open(canvas_launch launch, bool archive, uint16_t cols, uint16_t rows,
-                             uint32_t cell_width, uint32_t cell_height) {
+const char* Tabs::open_pane(Pane& pane, uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height) {
+    auto launch = settings_.launch;
+    cleartty_shell_directory snapshot;
+    // The old selection still owns focus until the new PTY opens successfully.
+    if (settings_.inherit_directory && count()) {
+        if (const auto* directory = canvas_terminal_directory(at(selected()), &snapshot))
+            launch.directory = directory;
+    }
 #ifdef _WIN32
-    if (archive) history = History::open();
-    if (history) launch.history_sink = history->sink();
-#else
-    (void)archive;
+    if (archive_) pane.history = History::open();
+    if (pane.history) launch.history_sink = pane.history->sink();
 #endif
-    return canvas_terminal_open(&terminal, &launch, cols, rows, cell_width, cell_height);
+    return canvas_terminal_open(&pane.terminal, &launch, cols, rows, cell_width, cell_height);
 }
 
 #ifdef _WIN32
@@ -165,7 +170,7 @@ const char* Tabs::frame(size_t index, uint32_t slot, uint16_t cols, uint16_t row
     if (cols != owner.requested_cols || rows != owner.requested_rows) {
         owner.requested_cols = cols;
         owner.requested_rows = rows;
-        owner.due = now + 0.100;
+        owner.due = now + (settings_.config_path ? settings_.resize_wait_ms : 100) / 1000.0;
     }
     // Resize reflows scrollback under the TermIO lock. Never try to sync
     // the scene on the window thread while that worker owns it.
@@ -209,8 +214,7 @@ const char* Tabs::open(uint16_t cols, uint16_t rows, uint32_t cell_width, uint32
     check(status);
     Tab tab{id, id, {}, {}, {}};
     tab.panes[0] = std::make_unique<Pane>();
-    if (const char* error = tab.panes[0]->open(settings_.launch, archive_,
-            cols, rows, cell_width, cell_height)) return error;
+    if (const char* error = open_pane(*tab.panes[0], cols, rows, cell_width, cell_height)) return error;
     check(cleartty_tab_topology_init(&tab.layout, 0));
     try {
         tabs_.push_back(std::move(tab));
@@ -252,7 +256,7 @@ const char* Tabs::split(bool vertical, uint16_t cols, uint16_t rows, uint32_t ce
     if (projection.cols != cols || projection.rows != rows) return "Window is too small to split";
     const auto& target = projection.panes[projection.focused];
     auto owner = std::make_unique<Pane>();
-    if (const char* error = owner->open(settings_.launch, archive_,
+    if (const char* error = open_pane(*owner,
             static_cast<uint16_t>(target.cols), static_cast<uint16_t>(target.rows), cell_width, cell_height)) return error;
     *free = std::move(owner);
     tab.layout = candidate;

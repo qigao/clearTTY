@@ -515,6 +515,22 @@ static bool is_kitty_osc(const cleartty_vt_parser *parser) {
         memcmp(parser->osc_bytes,KITTY_OSC_PREFIX,sizeof(KITTY_OSC_PREFIX)-1u) == 0;
 }
 
+// OSC 9;9 carries a native Windows path, not a percent-encoded URI. Keep
+// the same decoded form as OSC 7 so the most recent report wins.
+static void osc_windows_directory(cleartty_screen *screen, const uint8_t *bytes, size_t length) {
+    if (length >= 2 && bytes[0] == '"' && bytes[length - 1] == '"') {
+        ++bytes;
+        length -= 2;
+    }
+    if (length < 3 || length >= CLEARTTY_SHELL_PATH_MAX_BYTES || bytes[1] != ':' ||
+        (bytes[2] != '\\' && bytes[2] != '/') ||
+        !((bytes[0] >= 'A' && bytes[0] <= 'Z') || (bytes[0] >= 'a' && bytes[0] <= 'z'))) return;
+    cleartty_shell_directory next = {.path_length = (uint16_t)(length + 1), .path = "/"};
+    for (size_t i = 0; i < length; ++i)
+        next.path[i + 1] = bytes[i] == '\\' ? '/' : (char)bytes[i];
+    if (cleartty_shell_directory_valid(&next)) screen->shell_directory = next;
+}
+
 static void osc_finish(cleartty_vt_parser *parser, bool bel) {
     size_t index;
     const uint8_t *bytes = parser->osc_bytes;
@@ -530,6 +546,11 @@ static void osc_finish(cleartty_vt_parser *parser, bool bel) {
                 parser->image_source_context,parser->image_source);
             if (parser->reply_status != CLEARTTY_OK) images_cancel(parser->screen->images);
         }
+        return;
+    }
+    if (parser->string_is_osc && parser->osc_length >= 4u && memcmp(bytes,"9;9;",4u) == 0) {
+        if (!parser->osc_invalid && parser->reply_status == CLEARTTY_OK)
+            osc_windows_directory(parser->screen, bytes + 4, parser->osc_length - 4);
         return;
     }
     if (parser->string_is_osc && parser->osc_length >= 4u && memcmp(bytes,"9;4;",4u) == 0) {

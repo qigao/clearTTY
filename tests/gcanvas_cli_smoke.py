@@ -7,8 +7,21 @@ import sys
 import tempfile
 
 
+def check_windows_layout(executable):
+    # With no arguments the desktop looks beside the EXE, even when launched
+    # elsewhere. Check the shipped defaults without executing a user's shell.
+    config = executable.with_name("cleartty.ini")
+    shared = executable.parent.parent / "share/cleartty"
+    for path in (config, shared / "themes/solarized-light.ini", shared / "themes/dark.ini",
+                 shared / "keybindings/gcanvas.ini"):
+        if not path.is_file() or not path.stat().st_size:
+            raise RuntimeError(f"Missing desktop startup file: {path}")
+
+
 def run(desktop):
     executable = Path(desktop).resolve()
+    if os.name == "nt":
+        check_windows_layout(executable)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
 

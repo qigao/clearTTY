@@ -57,6 +57,17 @@ struct PaneDrop {
     PaneEdge edge;
 };
 
+// Owned by the destination window and invalidated on pane removal or resize.
+// A new tab can occupy the same index and pane slot after a shell exits.
+struct PaneDropPreview {
+    PaneDrop drop;
+    uint32_t tab_id;
+
+    bool matches(PaneDrop target, uint32_t id) const {
+        return id == tab_id && drop.tab == target.tab && drop.pane == target.pane && drop.edge == target.edge;
+    }
+};
+
 // Fractional coordinates within one pane. Leave its center free for detaching.
 std::optional<PaneEdge> pane_drop_edge(double x, double y);
 
@@ -161,10 +172,9 @@ private:
 #ifdef _WIN32
         std::unique_ptr<History> history;
 #endif
-        const char* open(canvas_launch launch, bool archive, uint16_t cols, uint16_t rows,
-                         uint32_t cell_width, uint32_t cell_height);
         ~Pane();
     };
+    const char* open_pane(Pane& pane, uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height);
     struct Tab {
         uint32_t id;
         uint32_t label_id;

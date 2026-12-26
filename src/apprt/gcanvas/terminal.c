@@ -6,6 +6,7 @@
 
 #include <cleartty/input.h>
 #include <cleartty/render_source_native.h>
+#include <file/fs.h>
 #include <unicode.h>
 #include "../../common/allocation_internal.h"
 #include "../../platform/termio_selection_internal.h"
@@ -13,8 +14,10 @@
 #ifdef _WIN32
 #include "../../common/kitty_osc.h"
 #include <windows.h>
+#include <wchar.h>
 #else
 #include <stdlib.h>
+#include <unistd.h>
 extern char **environ;
 #endif
 
@@ -29,8 +32,27 @@ static const char *failure(cleartty_status status) {
     return status == CLEARTTY_OK ? NULL : cleartty_status_string(status);
 }
 
+#ifdef _WIN32
+static void enable_cmd_directory_reports(void) {
+    // Preserve the default visible prompt and Clink's invisible marker. Never
+    // replace a customized PROMPT or change the user's persistent environment.
+    const wchar_t report[] = L"$E]9;9;$P$E\\$P$G";
+    const wchar_t clink[] = L"C\bL\bI\bN\bK\b \b";
+    wchar_t prompt[64];
+    DWORD count = GetEnvironmentVariableW(L"PROMPT", prompt, 64);
+    if (count >= 64) return;
+    if (!count || _wcsicmp(prompt, L"$P$G") == 0) {
+        SetEnvironmentVariableW(L"PROMPT", report);
+    } else if (wcsncmp(prompt, clink, wcslen(clink)) == 0 && _wcsicmp(prompt + wcslen(clink), L"$P$G") == 0) {
+        wcscpy(prompt + wcslen(clink), report);
+        SetEnvironmentVariableW(L"PROMPT", prompt);
+    }
+}
+#endif
+
 const char *canvas_terminal_setup_environment(void) {
 #ifdef _WIN32
+    enable_cmd_directory_reports();
     if (SetEnvironmentVariableW(L"TERM", L"xterm-256color")) {
         if (SetEnvironmentVariableW(KITTY_OSC_ENV, L"1")) return NULL;
         return "Could not enable Kitty image transport for terminal sessions";
@@ -50,7 +72,8 @@ const char *canvas_terminal_open(canvas_terminal **out, const canvas_launch *lau
     if (status != CLEARTTY_OK) return failure(status);
     canvas_terminal *terminal = storage;
     cleartty_session_options options = {
-        .cols = cols, .rows = rows, .history_rows = CLEARTTY_HISTORY_DEFAULT_ROWS,
+        .cols = cols, .rows = rows,
+        .history_rows = launch->configured_scrollback ? launch->scrollback_lines : CLEARTTY_HISTORY_DEFAULT_ROWS,
         .cell_width = cell_width, .cell_height = cell_height,
         .cursor_style = CLEARTTY_CURSOR_STEADY_BLOCK,
         .colors = launch->colors ? *launch->colors : cleartty_terminal_colors_defaults()
@@ -94,6 +117,40 @@ void canvas_terminal_close(canvas_terminal *terminal) {
 
 const cleartty_render_state *canvas_terminal_published(const canvas_terminal *terminal) {
     return &terminal->state;
+}
+
+static bool local_host(const cleartty_shell_directory *report) {
+    if (!report->host_length) return true;
+    const vstr host = vstr_from_buf(report->host, report->host_length);
+    if (vstr_ieq(host, vstr_from_cstr("localhost"))) return true;
+    char name[CLEARTTY_SHELL_HOST_MAX_BYTES + 1] = {0};
+#ifdef _WIN32
+    DWORD size = sizeof(name);
+    if (!GetComputerNameA(name, &size)) return false;
+#else
+    if (gethostname(name, sizeof(name) - 1) != 0) return false;
+#endif
+    return vstr_ieq(host, vstr_from_cstr(name));
+}
+
+const char *canvas_terminal_directory(canvas_terminal *terminal, cleartty_shell_directory *snapshot) {
+    if (cleartty_termio_directory(terminal->io, snapshot) != CLEARTTY_OK ||
+        !snapshot->path_length || !local_host(snapshot)) return NULL;
+    char *path = snapshot->path;
+#ifdef _WIN32
+    // Only accept /C:/... from a local file URI. Don't probe UNC or device paths.
+    const char drive = path[1];
+    if (snapshot->path_length < 4 || path[2] != ':' || path[3] != '/' ||
+        !((drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z'))) return NULL;
+    char root[] = {drive, ':', '\\', 0};
+    if (GetDriveTypeA(root) == DRIVE_REMOTE) return NULL;
+    ++path;
+    for (char *p = path; *p; ++p) if (*p == '/') *p = '\\';
+#else
+    if (path[1] == '/' || access(path, X_OK) != 0) return NULL;
+#endif
+    fs_stat_t info;
+    return fs_stat(path, &info) == 0 && info.is_directory ? path : NULL;
 }
 
 static const char *prepare_grid(canvas_terminal *terminal, uint16_t cols, uint16_t rows, bool snapshot) {

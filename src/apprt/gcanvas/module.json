@@ -61,12 +61,47 @@
           "when": {
             "os": "windows"
           },
+          "preTasks": [
+            {
+              "name": "cleartty_resource",
+              "tool": "windows-resource",
+              "args": ["$builddir/res/cleartty.res"],
+              "inputs": ["$root/slate.json", "$root/tools/windows/compile_resource.py", "../win32/application.rc", "$root/assets/icons/cleartty.ico"],
+              "outputs": ["$builddir/res/cleartty.res"]
+            },
+            {
+              "name": "cleartty_desktop_files",
+              "tool": "stage-windows-desktop",
+              "args": ["$builddir"],
+              "inputs": [
+                "$root/tools/windows/stage_desktop.py", "$root/examples/portable-windows/cleartty.ini",
+                "$root/keybindings/gcanvas.ini",
+                "$root/themes/dark.ini", "$root/themes/dracula.ini", "$root/themes/gruvbox-dark.ini",
+                "$root/themes/nord.ini", "$root/themes/onedark.ini", "$root/themes/solarized-dark.ini", "$root/themes/solarized-light.ini",
+                "$root/assets/fonts/JetBrainsMonoNerdFont-Regular.ttf", "$root/assets/fonts/JetBrainsMonoNerdFont-Bold.ttf",
+                "$root/assets/fonts/SymbolsOnly/SymbolsNerdFont-Regular.ttf", "$root/assets/fonts/OFL.txt",
+                "$root/assets/fonts/SymbolsOnly/LICENSE", "$root/assets/fonts/SymbolsOnly/UPSTREAM-LICENSE"
+              ],
+              "outputs": [
+                "$builddir/bin/cleartty.ini", "$builddir/share/cleartty/keybindings/gcanvas.ini",
+                "$builddir/share/cleartty/themes/dark.ini", "$builddir/share/cleartty/themes/dracula.ini",
+                "$builddir/share/cleartty/themes/gruvbox-dark.ini", "$builddir/share/cleartty/themes/nord.ini",
+                "$builddir/share/cleartty/themes/onedark.ini", "$builddir/share/cleartty/themes/solarized-dark.ini",
+                "$builddir/share/cleartty/themes/solarized-light.ini",
+                "$builddir/share/cleartty/fonts/JetBrainsMonoNerdFont-Regular.ttf",
+                "$builddir/share/cleartty/fonts/JetBrainsMonoNerdFont-Bold.ttf",
+                "$builddir/share/cleartty/fonts/SymbolsOnly/SymbolsNerdFont-Regular.ttf",
+                "$builddir/share/cleartty/fonts/OFL.txt", "$builddir/share/cleartty/fonts/SymbolsOnly/LICENSE",
+                "$builddir/share/cleartty/fonts/SymbolsOnly/UPSTREAM-LICENSE"
+              ]
+            }
+          ],
           "private": {
             "deps": [
               "cleartty_transport",
               "cleartty_platform"
             ],
-            "libs": ["comctl32", "gdi32", "comdlg32"],
+            "libs": ["comctl32", "gdi32", "comdlg32", "$builddir/res/cleartty.res"],
             "linkFlags": ["-municode", "-mwindows"]
           },
           "install": {

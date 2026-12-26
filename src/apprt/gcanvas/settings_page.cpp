@@ -1,4 +1,5 @@
 #include "settings_page.hpp"
+#include "settings_icons.hpp"
 #include "settings_ui.hpp"
 #include "terminal_view.hpp"
 
@@ -12,15 +13,13 @@ namespace cleartty {
 using namespace settings_ui;
 namespace {
 
-constexpr const char* pages[]{"Appearance", "Fonts", "Startup", "All settings", "INI file"};
+constexpr const char* pages[]{"All settings", "INI file"};
 constexpr int page_count = static_cast<int>(std::size(pages));
-constexpr int all_settings = 3, ini_file = 4;
+constexpr int all_settings = 0, ini_file = 1;
 constexpr const char* field_names[]{"Color scheme", "Default profile", "Tab bar position", "Font size", "Font ligatures",
-                                    "Primary font", "Fallback font"};
-constexpr Setting fields[][4]{{Setting::Theme, Setting::TabBar},
-                              {Setting::FontFamily, Setting::FontFallback, Setting::FontSize, Setting::Ligatures},
-                              {Setting::Profile}};
-constexpr int counts[]{2, 4, 1, 0, 0};
+                                    "Primary font", "Fallback font", "New tabs and splits", "Light theme", "Dark theme"};
+
+constexpr int field_top = 104;
 constexpr int min_footer = 54;
 constexpr int option_height = 32;
 constexpr int option_limit = 6;
@@ -31,17 +30,17 @@ int visible_options(int height, int count) {
 }
 
 struct Layout {
-    float width, height, sidebar, body, right, bottom;
+    float width, height, body, right, bottom, editor_left, editor_width;
     bool fonts;
-    Layout(int w, int h, int footer, int page) : width(static_cast<float>(w)), height(static_cast<float>(h)),
-        sidebar(std::min(164.f, std::max(110.f, width * .3f))), body(sidebar + (w < 500 ? 12 : 23)),
-        right(width - (w < 500 ? 12 : 23)), bottom(std::max(0.f, height - footer)), fonts(page == 1) {}
+    Layout(int w, int h, int footer, SettingsPanel panel) : width(static_cast<float>(w)), height(static_cast<float>(h)),
+        body(tree_width(width) + (w < 600 ? 10 : 20)), right(width - (w < 600 ? 12 : 22)),
+        bottom(std::max(0.f, height - footer)), editor_left(panel == SettingsPanel::File ? (w < 500 ? 12.f : 23.f) : 0),
+        editor_width(width - 2 * editor_left), fonts(panel == SettingsPanel::Fonts) {}
     Rect nav(int i) const {
-        const float start = bottom >= 200 ? 68.f : bottom >= 158 ? 44.f : 3.f;
-        const float step = std::clamp((bottom - start) / page_count, 1.f, 44.f);
-        return {8, start + i * step, sidebar - 16, std::max(1.f, std::min(38.f, step - 2))};
+        const float step = std::min(136.f, width / 3);
+        return {width - (page_count - i) * step, 0, step, tab_height};
     }
-    Rect field(int i, int scroll) const { return {body, 77.f + i * 66.f - scroll, right - body, 54}; }
+    Rect field(int i, int scroll) const { return {body, field_top + i * 66.f - scroll, right - body, 54}; }
     Rect value(int i, int scroll) const {
         const auto row = field(i, scroll);
         if (row.w < 300) return {row.x + 8, row.y + 23, row.w - 16, 28};
@@ -99,11 +98,13 @@ void chevron(gcanvas::Context& context, Rect box, bool open) {
     context.stroke_path(path, gcanvas::Paint::solid(open ? accent : quiet), 1.5f);
 }
 
-void preview(gcanvas::Context& context, const Layout& layout, int scroll, const cleartty_terminal_colors& colors,
-             TerminalView* view) {
-    const float y = 239.f - scroll;
+void preview(gcanvas::Context& context, const Layout& layout, int scroll, const canvas_theme& theme,
+             bool dark, TerminalView* view) {
+    const auto& colors = *canvas_theme_colors(&theme, dark);
+    const float y = (theme.follows_system ? 329.f : 197.f) - scroll;
     const float width = layout.right - layout.body;
-    text(context, layout.body, y - 24, "Theme preview", quiet, 13);
+    text(context, layout.body, y - 24, theme.follows_system ?
+        (dark ? "Dark theme preview" : "Light theme preview") : "Theme preview", quiet, 13);
     const Rect card{layout.body, y, width, 102};
     fill(context, card, rgba(colors.background));
     outline(context, card, line);
@@ -126,38 +127,50 @@ void preview(gcanvas::Context& context, const Layout& layout, int scroll, const 
 
 }
 
-void SettingsPage::select_page(int page) {
-    try {
-        if (page_ >= all_settings) {
-            editor_.commit(config_);
-            refresh_font_ = true;
-            sample_ready_ = false;
-            preview_error_.clear();
-        }
-        if (page >= all_settings) {
-            config_.sync();
-            editor_.open(config_, page == ini_file);
-        }
-        error_.clear();
-    } catch (const std::exception& message) {
-        error_ = message.what();
-        focus_ = page_ >= all_settings ? Hit{Target::Panel} : Hit{Target::Navigation, page_};
-        return;
+SettingsPage::Picker SettingsPage::picker() const {
+    switch (editor_.panel()) {
+    case SettingsPanel::Theme:
+        return {"Theme", config_.theme().follows_system ? 3 : 1, {Setting::Theme, Setting::ThemeLight, Setting::ThemeDark}};
+    case SettingsPanel::Fonts:
+        return {"Fonts", 4, {Setting::FontFamily, Setting::FontFallback, Setting::FontSize, Setting::Ligatures}};
+    case SettingsPanel::Startup: return {"Startup", 2, {Setting::Profile, Setting::InheritDirectory}};
+    case SettingsPanel::Window: return {"Window", 1, {Setting::TabBar}};
+    default: return {"", 0, {}};
     }
-    page_ = page;
-    scroll_ = 0;
-    content_height_ = page == 0 ? 354 : page == 1 ? 444 : 146;
-    focus_ = {Target::Navigation, page_};
+}
+
+const SettingChoice& SettingsPage::dropdown_choice() const {
+    return config_.choice(picker().fields[*dropdown_]);
+}
+
+void SettingsPage::select_page(int page) {
     dropdown_.reset();
     drag_.reset();
-    if (page_ == 1) {
-        try {
-            config_.discover_fonts();
-            error_.clear();
-        } catch (const std::exception& message) {
-            error_ = message.what();
-        }
+    focus_ = {Target::Panel};
+    if (page == page_) return;
+    try {
+        const auto previous = editor_.panel();
+        editor_.commit(config_);
+        config_.sync();
+        editor_.open(config_, page == ini_file);
+        page_ = page;
+        error_.clear();
+        update_panel(previous);
+    } catch (const std::exception& e) {
+        error_ = e.what();
     }
+}
+
+void SettingsPage::update_panel(SettingsPanel previous) {
+    const auto panel = editor_.panel();
+    if (panel == previous) return;
+    scroll_ = 0;
+    content_height_ = field_top + picker().count * 66;
+    refresh_font_ = true;
+    sample_ready_ = false;
+    preview_error_.clear();
+    if (panel == SettingsPanel::Fonts) config_.discover_fonts();
+    if (panel == SettingsPanel::Details) editor_.sync(config_);
 }
 
 std::optional<Setting> SettingsPage::take_font_request() {
@@ -180,21 +193,20 @@ void SettingsPage::choose(size_t option) {
     dropdown_.reset();
     focus_ = {Target::Field, field};
     try {
-        const auto setting = fields[page_][field];
+        const auto setting = picker().fields[field];
         if (config_.choice(setting).options.at(option).kind == SettingOption::Kind::Browse) {
 #ifdef _WIN32
             font_request_ = setting;
 #else
-            select_page(all_settings);
-            if (page_ == all_settings) {
-                focus_ = {Target::Panel};
-                editor_.edit_named(config_, setting == Setting::FontFamily ? "font.file" : "font.fallback_file");
-            }
+            config_.sync();
+            focus_ = {Target::Panel};
+            editor_.edit_named(config_, setting == Setting::FontFamily ? "font.file" : "font.fallback_file");
+            update_panel(SettingsPanel::Fonts);
 #endif
             return;
         }
         config_.select(setting, option);
-        if (page_ == 1) {
+        if (editor_.panel() == SettingsPanel::Fonts) {
             refresh_font_ = true;
             sample_ready_ = false;
             preview_error_.clear();
@@ -209,7 +221,7 @@ SettingsResult SettingsPage::activate(Hit hit) {
     switch (hit.target) {
     case Target::Navigation: select_page(hit.index); break;
     case Target::Field: {
-        const auto& choice = config_.choice(fields[page_][hit.index]);
+        const auto& choice = config_.choice(picker().fields[hit.index]);
         if (choice.options.size() < 2) break;
         dropdown_ = hit.index;
         font_search_.clear();
@@ -223,13 +235,13 @@ SettingsResult SettingsPage::activate(Hit hit) {
     case Target::Cancel: return SettingsResult::Cancel;
     case Target::Save:
         try {
-            if (page_ >= all_settings) editor_.commit(config_);
+            editor_.commit(config_);
             if (!config_.dirty()) break;
             config_.save();
             return SettingsResult::Saved;
         } catch (const std::exception& message) {
             error_ = message.what();
-            if (page_ >= all_settings) focus_ = {Target::Panel};
+            focus_ = {Target::Panel};
         }
         break;
     case Target::None: break;
@@ -238,12 +250,12 @@ SettingsResult SettingsPage::activate(Hit hit) {
 }
 
 void SettingsPage::focus_next(bool backwards, int height) {
-    std::array<Hit, 7> order{};
+    std::array<Hit, 8> order{};
     int length = 0;
     order[length++] = {Target::Navigation, page_};
-    if (page_ >= all_settings) order[length++] = {Target::Panel};
-    for (int i = 0; i < counts[page_]; ++i) {
-        if (config_.choice(fields[page_][i]).options.size() > 1) order[length++] = {Target::Field, i};
+    order[length++] = {Target::Panel};
+    for (int i = 0; i < picker().count; ++i) {
+        if (config_.choice(picker().fields[i]).options.size() > 1) order[length++] = {Target::Field, i};
     }
     order[length++] = {Target::Cancel, 0};
     order[length++] = {Target::Save, 0};
@@ -254,22 +266,22 @@ void SettingsPage::focus_next(bool backwards, int height) {
 
 void SettingsPage::reveal_field(int height) {
     if (focus_.target == Target::Field) {
-        const int row = 77 + focus_.index * 66;
+        const int row = field_top + focus_.index * 66;
         const int first_visible = std::clamp(row + 54 + footer_height_ - height, 0, row);
-        scroll_ = std::clamp(scroll_, first_visible, row);
+        scroll_ = std::clamp(scroll_, std::min(row - tab_height, first_visible), row - tab_height);
     }
 }
 
 void SettingsPage::reveal_option(int height) {
     if (!dropdown_) return;
-    const int length = static_cast<int>(config_.choice(fields[page_][*dropdown_]).options.size());
+    const int length = static_cast<int>(dropdown_choice().options.size());
     const int visible = visible_options(height, length);
     first_option_ = std::clamp(first_option_, std::max(0, option_focus_ - visible + 1),
                                std::min(option_focus_, length - visible));
 }
 
 void SettingsPage::scroll_options(int first, int height) {
-    const int length = static_cast<int>(config_.choice(fields[page_][*dropdown_]).options.size());
+    const int length = static_cast<int>(dropdown_choice().options.size());
     const int visible = visible_options(height, length);
     first_option_ = std::clamp(first, 0, length - visible);
     option_focus_ = std::clamp(option_focus_, first_option_, first_option_ + visible - 1);
@@ -278,8 +290,10 @@ void SettingsPage::scroll_options(int first, int height) {
 void SettingsPage::insert(std::string_view text) {
     if (!typing()) return;
     try {
+        const auto previous = editor_.panel();
         editor_.insert(config_, text);
         error_.clear();
+        update_panel(previous);
     } catch (const std::exception& e) {
         error_ = e.what();
     }
@@ -293,7 +307,7 @@ void SettingsPage::text_event(const gcanvas::text_input_event& event) {
         last_search_ = now;
         if (font_search_.size() + event.text.size() > 256) return;
         font_search_ += event.text;
-        const auto& options = config_.choice(fields[page_][*dropdown_]).options;
+        const auto& options = dropdown_choice().options;
         for (size_t i = 0; i < options.size(); ++i) {
             auto name = std::string_view(options[i].value);
             if (options[i].kind == SettingOption::Kind::FontFile)
@@ -327,30 +341,52 @@ SettingsResult SettingsPage::key(const gcanvas::key_event& event, int height) {
     pressed_ = {};
     if (typing() && editor_.target.composition_id) return SettingsResult::Continue;
     const bool ctrl = (event.mods & (KEY_MOD_CONTROL | KEY_MOD_SUPER)) != 0 && !(event.mods & KEY_MOD_ALT);
+    if (ctrl && event.key == KEY_TAB) {
+        select_page((page_ + ((event.mods & KEY_MOD_SHIFT) ? page_count - 1 : 1)) % page_count);
+        return SettingsResult::Continue;
+    }
     if (ctrl && event.key == KEY_S) {
         dropdown_.reset();
         return activate({Target::Save});
     }
     if (ctrl && event.key == KEY_F) {
-        dropdown_.reset();
         select_page(all_settings);
-        if (page_ == all_settings && error_.empty()) {
-            editor_.search();
-            focus_ = {Target::Panel};
+        if (page_ == all_settings) {
+            try {
+                editor_.commit(config_);
+                editor_.sync(config_);
+                editor_.search();
+                if (editor_.panel() == SettingsPanel::Fonts) config_.discover_fonts();
+                error_.clear();
+            } catch (const std::exception& e) {
+                error_ = e.what();
+            }
         }
         return SettingsResult::Continue;
     }
     if (focus_.target == Target::Panel && event.key != KEY_TAB) {
         try {
+            const auto previous = editor_.panel();
+            const bool enter = event.key == KEY_ENTER || event.key == KEY_KP_ENTER;
+            if (picker().count && (enter || (!typing() && event.key == KEY_SPACE))) {
+                if (event.action == ACTION_PRESS) {
+                    editor_.focus_tree();
+                    focus_ = {Target::Field, 0};
+                    reveal_field(height);
+                    return activate(focus_);
+                }
+                return SettingsResult::Continue;
+            }
             if (!editor_.key(config_, event)) focus_ = {Target::Navigation, page_};
             error_.clear();
+            update_panel(previous);
         } catch (const std::exception& e) {
             error_ = e.what();
         }
         return SettingsResult::Continue;
     }
     if (dropdown_) {
-        const int length = static_cast<int>(config_.choice(fields[page_][*dropdown_]).options.size());
+        const int length = static_cast<int>(dropdown_choice().options.size());
         const int visible = visible_options(height, length);
         switch (event.key) {
         case KEY_ESCAPE: dropdown_.reset(); break;
@@ -383,9 +419,9 @@ SettingsResult SettingsPage::key(const gcanvas::key_event& event, int height) {
         if (event.action == ACTION_PRESS) return SettingsResult::Cancel;
         break;
     case KEY_TAB: focus_next((event.mods & KEY_MOD_SHIFT) != 0, height); break;
-    case KEY_UP: case KEY_DOWN:
+    case KEY_LEFT: case KEY_RIGHT: case KEY_UP: case KEY_DOWN:
         if (focus_.target == Target::Navigation)
-            select_page((page_ + (event.key == KEY_DOWN ? 1 : page_count - 1)) % page_count);
+            select_page((page_ + (event.key == KEY_DOWN || event.key == KEY_RIGHT ? 1 : page_count - 1)) % page_count);
         break;
     case KEY_PAGE_UP: case KEY_PAGE_DOWN:
         scroll_ = std::clamp(scroll_ + (event.key == KEY_PAGE_UP ? -1 : 1) * std::max(32, height - footer_height_ - 32),
@@ -393,7 +429,7 @@ SettingsResult SettingsPage::key(const gcanvas::key_event& event, int height) {
         break;
     case KEY_ENTER: case KEY_KP_ENTER: case KEY_SPACE:
         if (event.action == ACTION_PRESS) {
-            if (focus_.target == Target::Navigation && page_ >= all_settings) {
+            if (focus_.target == Target::Navigation) {
                 focus_ = {Target::Panel};
                 break;
             }
@@ -408,9 +444,9 @@ SettingsResult SettingsPage::key(const gcanvas::key_event& event, int height) {
 }
 
 SettingsPage::Hit SettingsPage::hit(double x, double y, int width, int height) const {
-    const Layout layout(width, height, footer_height_, page_);
+    const Layout layout(width, height, footer_height_, editor_.panel());
     if (dropdown_) {
-        const int length = static_cast<int>(config_.choice(fields[page_][*dropdown_]).options.size());
+        const int length = static_cast<int>(dropdown_choice().options.size());
         const int visible = visible_options(height, length);
         const auto box = layout.dropdown(*dropdown_, scroll_, visible);
         if (length > visible && box.contains(x, y) && x >= box.x + box.w - 14) return {Target::Scrollbar};
@@ -421,9 +457,12 @@ SettingsPage::Hit SettingsPage::hit(double x, double y, int width, int height) c
     if (layout.cancel().contains(x, y)) return {Target::Cancel, 0};
     if (y >= layout.bottom) return {};
     for (int i = 0; i < page_count; ++i) if (layout.nav(i).contains(x, y)) return {Target::Navigation, i};
-    if (page_ >= all_settings && x >= layout.body && x < layout.right) return {Target::Panel};
-    for (int i = 0; i < counts[page_]; ++i) {
-        if (layout.field(i, scroll_).contains(x, y) && config_.choice(fields[page_][i]).options.size() > 1)
+    if (y < tab_height) return {};
+    if (!picker().count || x < tree_width(layout.width)) {
+        if (x >= layout.editor_left && x < layout.editor_left + layout.editor_width) return {Target::Panel};
+    }
+    for (int i = 0; i < picker().count; ++i) {
+        if (layout.field(i, scroll_).contains(x, y) && config_.choice(picker().fields[i]).options.size() > 1)
             return {Target::Field, i};
     }
     return {};
@@ -455,21 +494,22 @@ SettingsResult SettingsPage::click(const gcanvas::mouse_button_event& event, int
             editor_.preedit.clear();
         }
         if (target.target == Target::Panel) {
-            const Layout layout(width, height, footer_height_, page_);
-            const float x = static_cast<float>(event.x) - layout.body, y = static_cast<float>(event.y);
-            const float w = layout.right - layout.body;
+            const Layout layout(width, height, footer_height_, editor_.panel());
+            const float x = static_cast<float>(event.x) - layout.editor_left, y = static_cast<float>(event.y);
+            const float w = layout.editor_width;
+            editor_.layout(w, layout.bottom);
             if (editor_.start_scroll(x, y, w)) pressed_ = {};
             else if (page_ == ini_file) {
                 pressed_ = {};
                 focus_ = target;
                 editor_.click(config_, x, y, w, context);
-                text_drag_ = TextDrag{layout.body, w};
+                text_drag_ = TextDrag{layout.editor_left, w};
             }
         }
         if (target.target == Target::Scrollbar) {
-            const int length = static_cast<int>(config_.choice(fields[page_][*dropdown_]).options.size());
+            const int length = static_cast<int>(dropdown_choice().options.size());
             const int visible = visible_options(height, length);
-            const auto list = Layout(width, height, footer_height_, page_).dropdown(*dropdown_, scroll_, visible);
+            const auto list = Layout(width, height, footer_height_, editor_.panel()).dropdown(*dropdown_, scroll_, visible);
             const auto thumb = scrollbar(list, length, first_option_, visible);
             if (event.y < thumb.y || event.y >= thumb.y + thumb.h)
                 scroll_options(first_option_ + (event.y < thumb.y ? -visible : visible), height);
@@ -486,17 +526,18 @@ SettingsResult SettingsPage::click(const gcanvas::mouse_button_event& event, int
         if (target == prior && target.target != Target::None) {
             if (target.target != Target::Option) focus_ = target;
             if (target.target == Target::Panel) {
-                const Layout layout(width, height, footer_height_, page_);
+                const Layout layout(width, height, footer_height_, editor_.panel());
                 try {
-                    editor_.click(config_, static_cast<float>(event.x) - layout.body, static_cast<float>(event.y),
-                                  layout.right - layout.body, context);
+                    const auto previous = editor_.panel();
+                    editor_.click(config_, static_cast<float>(event.x) - layout.editor_left, static_cast<float>(event.y),
+                                  layout.editor_width, context);
                     error_.clear();
+                    update_panel(previous);
                 } catch (const std::exception& e) {
                     error_ = e.what();
                 }
             }
             const auto result = activate(target);
-            if (target.target == Target::Navigation && page_ >= all_settings && error_.empty()) focus_ = {Target::Panel};
             reveal_option(height);
             return result;
         }
@@ -510,8 +551,8 @@ void SettingsPage::scroll(double amount, int height) {
     const int direction = amount > 0 ? -1 : 1;
     if (dropdown_) {
         scroll_options(first_option_ + direction, height);
-    } else if (page_ >= all_settings) {
-        editor_.scroll(direction);
+    } else if (!picker().count || editor_.over_tree(pointer_x_)) {
+        editor_.scroll(direction, pointer_x_);
     } else {
         scroll_ = std::clamp(scroll_ + direction * 32, 0, std::max(0, content_height_ + footer_height_ - height));
     }
@@ -527,7 +568,7 @@ void SettingsPage::update_sample(SettingsPreview& preview) {
         if (refresh_font_) {
             // Discard a completed job from an older selection or a closed page.
             preview.job = {};
-            if (page_ != 1) return;
+            if (editor_.panel() != SettingsPanel::Fonts) return;
             refresh_font_ = false;
             preview.job = config_.preview_font();
         } else if (preview.job.valid()) {
@@ -543,26 +584,29 @@ void SettingsPage::update_sample(SettingsPreview& preview) {
 void SettingsPage::draw(gcanvas::Context& context, int width, int height, SettingsPreview* sample) {
     context.use_default_font();
     if (sample) update_sample(*sample);
-    const auto& problem = error_.empty() && page_ == 1 ? preview_error_ : error_;
+    const auto& problem = error_.empty() && editor_.panel() == SettingsPanel::Fonts ? preview_error_ : error_;
     const bool dirty = config_.dirty() || editor_.dirty();
     const std::string message = !problem.empty() ? problem : config_.restart_required() ?
         "Restart after saving to apply all changes." : dirty ? "Unsaved changes    Ctrl+S to save" :
         page_ == ini_file ? "Edit the main INI here. Included files stay unchanged." :
-        page_ == all_settings ? "Select a value to edit. Reset removes its override." : "";
+        picker().count ? "Expand a category to edit individual settings." :
+        "Select on the left. Edit or reset values on the right.";
     const bool stacked = width < 410;
     const float status_width = static_cast<float>(std::max(1, width - (stacked ? 32 : 226)));
     auto status = wrap(context, message, status_width, 4);
     const int reserved = font_dropdown() && problem.empty() ? 2 : 0;
     const int status_height = std::max(reserved, static_cast<int>(status.size())) * line_height;
     footer_height_ = std::max(min_footer, status_height + (stacked ? min_footer : 16));
-    const Layout layout(width, height, footer_height_, page_);
+    const Layout layout(width, height, footer_height_, editor_.panel());
     const float body_width = layout.right - layout.body;
     std::vector<std::string> notes;
-    if (page_ == 1) {
+    if (editor_.panel() == SettingsPanel::Theme)
+        content_height_ = config_.theme().follows_system ? 446 : 314;
+    if (editor_.panel() == SettingsPanel::Fonts) {
         notes = wrap(context, "Open a list and type a font name to jump to it.", body_width, 6);
         auto fallback = wrap(context, "Changing the primary font resets style files and variation axes.", body_width, 4);
         notes.insert(notes.end(), fallback.begin(), fallback.end());
-        content_height_ = 408 + static_cast<int>(notes.size()) * line_height;
+        content_height_ = 435 + static_cast<int>(notes.size()) * line_height;
     }
     if (last_body_height_ != height - footer_height_) {
         last_body_height_ = height - footer_height_;
@@ -572,7 +616,7 @@ void SettingsPage::draw(gcanvas::Context& context, int width, int height, Settin
     reveal_option(height);
     const auto pointed = keyboard_ ? Hit{} : hit(pointer_x_, pointer_y_, width, height);
     if (font_dropdown() && problem.empty()) {
-        const auto& options = config_.choice(fields[page_][*dropdown_]).options;
+        const auto& options = dropdown_choice().options;
         const auto& active = options[pointed.target == Target::Option ? pointed.index : option_focus_];
         if (active.kind == SettingOption::Kind::FontFile) {
             status = wrap(context, active.value, status_width, 3);
@@ -592,28 +636,35 @@ void SettingsPage::draw(gcanvas::Context& context, int width, int height, Settin
     };
 
     fill(context, {0, 0, layout.width, layout.height}, background);
-    fill(context, {0, 0, layout.sidebar, layout.height}, sidebar_ink);
-    fill(context, {layout.sidebar, 0, 1, layout.height}, line);
-    context.set_rect_mask(0, 0, layout.sidebar, layout.bottom);
-    if (layout.bottom >= 158) text(context, 14, layout.bottom >= 200 ? 21 : 7, "Settings", ink, 21);
+    fill(context, {0, 0, layout.width, tab_height}, sidebar_ink);
+    fill(context, {0, tab_height - 1, layout.width, 1}, line);
+    const float heading_width = layout.nav(0).x;
+    if (heading_width >= 126) draw_icon(context, "settings", 18, 16, quiet);
+    if (heading_width >= 90) text(context, heading_width >= 126 ? 43 : 10, 11, "Settings", ink, 20);
     for (int i = 0; i < page_count; ++i) {
         const Rect box = layout.nav(i);
         const Hit target{Target::Navigation, i};
         if (page_ == i || pointed == target) fill(context, box, page_ == i ? surface : hover);
-        if (page_ == i) fill(context, {box.x, box.y + 5, 3, box.h - 10}, accent);
-        text(context, box.x + 10, box.y + (box.h - 18) / 2, pages[i], page_ == i ? ink : quiet);
-        ring(box, target);
+        if (page_ == i) fill(context, {box.x, tab_height - 3, box.w, 3}, accent);
+        constexpr const char* short_names[]{"All", "INI"};
+        const float reserve = box.w >= 112 ? 23 : 0;
+        const auto label_text = fit(context, box.w < 92 ? short_names[i] : pages[i], box.w - 6 - reserve);
+        const float x = box.x + (box.w - context.measure_text(label_text).get_x() - reserve) / 2;
+        const auto tint = page_ == i ? accent : quiet;
+        if (reserve) draw_icon(context, i == all_settings ? "tree" : "ini", x, (box.h - 16) / 2, tint);
+        text(context, x + reserve, (box.h - 18) / 2, label_text, tint);
+        ring({box.x + 2, 2, box.w - 4, box.h - 4}, target);
     }
-    context.remove_rect_mask();
 
-    if (page_ >= all_settings && body_width > 0 && layout.bottom > 0) {
-        editor_.draw(context, config_, layout.body, body_width, layout.bottom, focus_.target == Target::Panel,
-                     pointed.target == Target::Panel ? pointer_y_ : -1);
-    } else if (body_width > 0 && layout.bottom > 0) {
-        context.set_rect_mask(layout.body - 2, 0, body_width + 4, layout.bottom);
-        text(context, layout.body, 24.f - scroll_, pages[page_], ink, 26);
-        for (int i = 0; i < counts[page_]; ++i) {
-            const auto field = fields[page_][i];
+    if (layout.editor_width > 0 && layout.bottom > tab_height)
+        editor_.draw(context, config_, layout.editor_left, layout.editor_width, layout.bottom, focus_.target == Target::Panel,
+                     pointer_x_, pointed.target == Target::Panel ? pointer_y_ : -1);
+    const auto controls = picker();
+    if (controls.count && body_width > 0 && layout.bottom > tab_height) {
+        context.set_rect_mask(layout.body - 2, tab_height, body_width + 4, layout.bottom - tab_height);
+        text(context, layout.body, 61.f - scroll_, controls.title, ink, 20);
+        for (int i = 0; i < controls.count; ++i) {
+            const auto field = controls.fields[i];
             const auto& choice = config_.choice(field);
             const auto row = layout.field(i, scroll_);
             const auto box = layout.value(i, scroll_);
@@ -628,18 +679,21 @@ void SettingsPage::draw(gcanvas::Context& context, int width, int height, Settin
                   !dropdown_ && (pointed == target || (keyboard_ && focus_ == target)));
             if (enabled && box.w > 30) chevron(context, box, dropdown_ == i);
         }
-        if (page_ == 0) preview(context, layout, scroll_, config_.preview(), sample ? &sample->view : nullptr);
-        if (page_ == 1) {
-            const Rect card{layout.body, 341.f - scroll_, body_width, 46};
+        if (editor_.panel() == SettingsPanel::Theme) {
+            const bool dark = focus_.target == Target::Field && focus_.index > 0 ? focus_.index == 2 : config_.system_dark();
+            preview(context, layout, scroll_, config_.theme(), dark, sample ? &sample->view : nullptr);
+        }
+        if (editor_.panel() == SettingsPanel::Fonts) {
+            const Rect card{layout.body, 368.f - scroll_, body_width, 46};
             const auto& colors = config_.preview();
             fill(context, card, rgba(colors.background));
             outline(context, card, line);
             if (sample && sample_ready_)
-                sample->view.draw_font_sample({static_cast<int>(card.x) + 10, 344 - scroll_, static_cast<int>(card.w) - 20, 40},
+                sample->view.draw_font_sample({static_cast<int>(card.x) + 10, 371 - scroll_, static_cast<int>(card.w) - 20, 40},
                                        rgba(colors.foreground));
             else text(context, card.x + 10, card.y + 14,
                       sample && preview_error_.empty() ? "Loading preview…" : "Preview unavailable", rgba(colors.foreground));
-            float y = 396.f - scroll_;
+            float y = 423.f - scroll_;
             for (const auto& note : notes) {
                 text(context, layout.body, y, note, quiet, 13);
                 y += line_height;
@@ -664,7 +718,7 @@ void SettingsPage::draw(gcanvas::Context& context, int width, int height, Settin
     ring(cancel, {Target::Cancel, 0}); ring(save, {Target::Save, 0});
 
     if (dropdown_) {
-        const auto& choice = config_.choice(fields[page_][*dropdown_]);
+        const auto& choice = dropdown_choice();
         const int length = static_cast<int>(choice.options.size());
         const int visible = visible_options(height, length);
         const auto list = layout.dropdown(*dropdown_, scroll_, visible);

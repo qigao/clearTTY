@@ -100,12 +100,12 @@ struct SettingsFixture {
     std::filesystem::path folder = std::filesystem::temp_directory_path() /
         ("cleartty-settings-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::path path = folder / "cleartty.ini";
-    std::vector<std::filesystem::path> font_files;
+    std::vector<std::filesystem::path> extra_files;
     std::filesystem::path copy_font(const std::filesystem::path& relative, const char* source) {
         const auto destination = folder / relative;
         std::filesystem::create_directories(destination.parent_path());
         std::filesystem::copy_file(source, destination);
-        font_files.push_back(destination);
+        extra_files.push_back(destination);
         return destination;
     }
     static constexpr std::string_view original = "; Keep this comment\r\n[app]\r\ninclude = shell.ini\r\n"
@@ -122,7 +122,7 @@ struct SettingsFixture {
     }
     ~SettingsFixture() {
         std::error_code ignored;
-        for (auto file : font_files) {
+        for (auto file : extra_files) {
             while (file != folder && std::filesystem::remove(file, ignored)) file = file.parent_path();
         }
         std::filesystem::remove(path, ignored);
@@ -360,6 +360,19 @@ suite("gCanvas tabs and panes") {
         check_true(tabs->join_target(0, *tabs) == 1u);
         tabs->close(1);
         check_false(tabs->join_target(0, *tabs).has_value());
+    }
+
+    it("rejects a replacement tab at the same pane drop coordinates after a shell exits") {
+        using cleartty::PaneEdge;
+        const cleartty::PaneDrop target{0, 0, PaneEdge::Left};
+        tabs->select(0);
+        const cleartty::PaneDropPreview preview{target, tabs->id(0)};
+        check_true(preview.matches(target, tabs->id(0)));
+        check_false(preview.matches({0, 0, PaneEdge::Right}, tabs->id(0)));
+        check_false(preview.matches({0, 1, PaneEdge::Left}, tabs->id(0)));
+        tabs->close_pane(0, 0);
+        check_equal(tabs->selected(), size_t{0});
+        check_false(preview.matches(target, tabs->id(0)));
     }
 
     it("previews and joins a background tab to the left of a specific pane without replacing either shell") {
@@ -1095,6 +1108,254 @@ suite("gCanvas tabs and panes") {
         check_equal(files.read(), std::string("; external edit\n"));
     }
 
+    it("checks the origin of an unchanged relative font path before replacing the INI") {
+        SettingsFixture files;
+        files.copy_font("sub/main.ttf", "assets/fonts/JetBrainsMonoNerdFont-Regular.ttf");
+        files.extra_files.push_back(files.folder / "sub/font.ini");
+        files.write(files.folder / "sub/font.ini", "[font]\nfile = main.ttf\n");
+        const std::string root = "[app]\ncommand = sh\ninclude = sub/font.ini\n";
+        files.write(files.path, root);
+        cleartty::SettingsConfig config(files.path.u8string().c_str());
+        const auto preview = config.preview_font().get();
+        check_not_null(preview.get());
+        config.set_document(root + "[font]\nfile = main.ttf\n");
+        check_true(config.restart_required());
+        check_true(config.changed(cleartty::Setting::FontFamily));
+        check_throws_as(config.save(), std::runtime_error);
+        check_equal(files.read(), root);
+        config.set_document(root + "[font]\nfile = sub/main.ttf\n");
+        config.save();
+        check_equal(files.read(), config.document());
+    }
+
+    it("validates font inputs changed in an include after an unrelated edit") {
+        SettingsFixture files;
+        cleartty::SettingsConfig config(files.path.u8string().c_str());
+        config.select(cleartty::Setting::TabBar, 1);
+        files.write(files.folder / "shell.ini", "[app]\ncommand = sh\n[font]\nfile = missing.ttf\n");
+        check_throws_as(config.save(), std::runtime_error);
+        check_equal(files.read(), std::string(SettingsFixture::original));
+    }
+
+    it("resets either half of a primary source change and preserves independent fallback edits") {
+        SettingsFixture files;
+        const auto path = files.path.u8string();
+        cleartty::SettingsConfig config(path.c_str());
+        const auto index = [&](const char* name) { return files.index(config, name); };
+        config.set_value(index("font.family"), "Consolas");
+        config.set_value(index("font.file"), std::nullopt);
+        check_false(config.dirty());
+        config.set_value(index("font.family"), "Consolas");
+        config.set_value(index("font.family"), std::nullopt);
+        check_false(config.dirty());
+        config.set_document(config.document() + "[font]\nfallback_families = Consolas\n");
+        config.set_value(index("font.fallback_families"), "none");
+        const auto independent = config.document();
+        config.set_value(index("font.fallback_file"), "example.ttf");
+        config.set_value(index("font.fallback_file"), std::nullopt);
+        check_equal(config.document(), independent);
+        config.select_font_file(cleartty::Setting::FontFallback, "example.ttf");
+        config.sync();
+        config.set_value(index("font.fallback_file"), std::nullopt);
+        check_equal(config.document(), independent);
+    }
+
+    it("remembers which font clears belong to the picker after saving and reopening") {
+        SettingsFixture files;
+        const auto path = files.path.u8string();
+        const auto original = std::string(SettingsFixture::original) + "[font]\nfallback_families = OldFamily\n";
+        files.write(files.path, original);
+        const auto icons = files.copy_font("icons.ttf", "assets/fonts/SymbolsOnly/SymbolsNerdFont-Regular.ttf");
+        cleartty::SettingsConfig config(path.c_str());
+        config.select_font_file(cleartty::Setting::FontFallback, icons.generic_u8string());
+        config.save();
+        cleartty::SettingsConfig reopened(path.c_str());
+        reopened.set_value(files.index(reopened, "font.fallback_file"), std::nullopt);
+        check_equal(reopened.document(), original);
+    }
+
+    it("restores inherited styles on primary reset and keeps an independently edited style") {
+        SettingsFixture files;
+        const auto original = std::string(SettingsFixture::original) + "[font]\nbold_file = original.ttf\n";
+        files.write(files.path, original);
+        cleartty::SettingsConfig config(files.path.u8string().c_str());
+        config.select_font_file(cleartty::Setting::FontFamily, "new.ttf");
+        config.sync();
+        const auto bold = files.index(config, "font.bold_file");
+        check_true(config.entries()[bold].value.empty());
+        config.set_value(files.index(config, "font.italic_file"), "custom.ttf");
+        config.set_value(files.index(config, "font.family"), std::nullopt);
+        check_equal(config.entries()[bold].value, std::string("original.ttf"));
+        check_equal(config.entries()[files.index(config, "font.italic_file")].value, std::string("custom.ttf"));
+        config.set_value(files.index(config, "font.italic_file"), std::nullopt);
+        check_equal(config.document(), original);
+    }
+
+    it("keeps INI-only options out of desktop edits and restart prompts") {
+        using namespace gcanvas;
+        SettingsFixture files;
+        cleartty::SettingsConfig config(files.path.u8string().c_str());
+        for (const auto* name : {"surface.rows", "surface.cols", "window.opacity", "cursor.style", "clipboard.osc52_write"})
+            check_false(config.entries()[files.index(config, name)].desktop_supported());
+        config.set_document(config.document() + "[window]\nopacity = 0.7\n");
+        check_true(config.dirty());
+        check_false(config.restart_required());
+        cleartty::SettingsEditor editor;
+        editor.open(config, false);
+        editor.insert(config, "window.opacity");
+        key_event event{};
+        event.key = KEY_ENTER;
+        event.action = ACTION_PRESS;
+        check_throws_as(editor.key(config, event), std::runtime_error);
+        config.save();
+        check_equal(files.read(), config.document());
+    }
+
+    it("shares the new pane directory preference across Startup, the tree and the saved INI") {
+        using cleartty::Setting;
+        SettingsFixture files;
+        cleartty::SettingsConfig config(files.path.u8string().c_str());
+        const auto index = files.index(config, "app.inherit_directory");
+        check_true(config.entries()[index].desktop_supported());
+        check_equal(config.entries()[index].value, std::string("true"));
+        config.select(Setting::InheritDirectory, 1);
+        config.sync();
+        check_equal(config.entries()[index].value, std::string("false"));
+        check_false(config.restart_required());
+        config.set_value(index, std::nullopt);
+        check_false(config.dirty());
+        cleartty::SettingsEditor editor;
+        editor.open(config, false);
+        editor.insert(config, "startup inherit directory");
+        gcanvas::key_event toggle{};
+        toggle.action = gcanvas::ACTION_PRESS;
+        toggle.key = gcanvas::KEY_ENTER;
+        editor.key(config, toggle);
+        check_equal(config.choice(Setting::InheritDirectory).selected, size_t{1});
+        check_true(config.changed(Setting::InheritDirectory));
+        check_false(config.restart_required());
+        config.save();
+        canvas_settings loaded{};
+        canvas_startup* raw = nullptr;
+        check_null(canvas_startup_load(files.path.u8string().c_str(), &loaded, &raw));
+        canvas_startup_close(raw);
+        check_false(loaded.inherit_directory);
+    }
+
+    it("groups profiles and hints, counts their overrides and restores expansion after search") {
+        SettingsFixture files;
+        cleartty::SettingsConfig config(files.path.u8string().c_str());
+        config.set_document(config.document() +
+            "[hint.links]\nsource=hyperlink\naction=copy\ntarget=0\nalphabet=asdf\nmatches=4\n");
+        config.set_value(files.index(config, "profile.one.title"), "Local");
+        cleartty::SettingsTree tree;
+        const auto find = [&](const char* path) {
+            for (int i = 0; i < tree.size(); ++i) if (tree[i].path == path) return i;
+            return -1;
+        };
+        tree.rebuild(config.entries(), "");
+        check_false(tree.any_open());
+        check_equal(tree.matches(), static_cast<int>(config.entries().size()));
+        check_true(tree.panel(0) == cleartty::SettingsPanel::Theme);
+        tree.toggle(0);
+        tree.rebuild(config.entries(), "");
+        for (auto path : {"theme.files", "theme.colors", "theme.palette"})
+            check_equal(tree[find(path)].parent, 0);
+        const auto background = files.index(config, "colors.background");
+        const auto selected = tree.select(config.entries(), background);
+        check_equal(tree[selected].parent, find("theme.colors"));
+        check_equal(tree.entry_at(tree.section(selected), 1), background);
+        check_equal(find("app.theme"), -1);
+        tree.expand_all(false);
+        tree.rebuild(config.entries(), "");
+        const int profiles = find("profile");
+        check_true(profiles >= 0);
+        check_equal(tree[profiles].settings, 6);
+        check_equal(tree[profiles].overrides, 1);
+        tree.toggle(profiles);
+        tree.rebuild(config.entries(), "");
+        const int one = find("profile.one");
+        check_equal(tree[one].parent, profiles);
+        check_equal(find("profile.one.title"), -1);
+        tree.toggle(one);
+        tree.rebuild(config.entries(), "");
+        check_equal(tree[find("profile.one.title")].parent, one);
+        check_equal(find("profile.two.title"), -1);
+        tree.rebuild(config.entries(), "Profiles");
+        check_equal(tree.matches(), 6);
+        check_true(find("profile.two.title") >= 0);
+        tree.rebuild(config.entries(), "Hints links");
+        check_equal(tree[0].path, std::string("hint"));
+        tree.rebuild(config.entries(), "Hint links matches");
+        check_equal(tree.matches(), 1);
+        check_equal(tree.size(), 3);
+        check_equal(tree[0].path, std::string("hint"));
+        check_equal(tree[1].path, std::string("hint.links"));
+        check_equal(tree[2].entry.value(), files.index(config, "hint.links.matches"));
+        tree.rebuild(config.entries(), "not a real setting");
+        check_equal(tree.size(), 0);
+        tree.rebuild(config.entries(), "");
+        check_true(find("profile.one.title") >= 0);
+        check_equal(find("profile.two.title"), -1);
+        check_equal(find("hint.links"), -1);
+        tree.expand_all(true);
+        tree.rebuild(config.entries(), "");
+        std::vector<int> seen(config.entries().size());
+        for (int i = 0; i < tree.size(); ++i)
+            if (tree[i].entry) ++seen.at(*tree[i].entry);
+        check_true(std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; }));
+    }
+
+    it("browses parent and child rows by keyboard and edits only the selected profile") {
+        using namespace gcanvas;
+        SettingsFixture files;
+        cleartty::SettingsConfig config(files.path.u8string().c_str());
+        cleartty::SettingsEditor editor;
+        editor.open(config, false);
+        const auto key = [&](keyboard_key code, keyboard_mod mods = {}) {
+            key_event event{};
+            event.key = code;
+            event.mods = mods;
+            event.action = ACTION_PRESS;
+            return editor.key(config, event);
+        };
+        key(KEY_DOWN);
+        key(KEY_END); // Profiles
+        key(KEY_RIGHT);
+        key(KEY_RIGHT); // one
+        key(KEY_DOWN);  // two
+        key(KEY_SPACE);
+        key(KEY_END);   // two.title
+        key(KEY_ENTER);
+        check_equal(editor.selection(), std::string("Two"));
+        editor.insert(config, "Remote");
+        key(KEY_ENTER);
+        check_equal(config.entries()[files.index(config, "profile.two.title")].value, std::string("Remote"));
+        check_equal(config.entries()[files.index(config, "profile.one.title")].value, std::string("One"));
+        key(KEY_LEFT); // parent
+        key(KEY_LEFT); // collapse two
+        key(KEY_UP);   // one
+        key(KEY_ENTER);
+        key(KEY_RIGHT);
+        key(KEY_ENTER);
+        check_equal(editor.selection(), std::string("sh"));
+        key(KEY_ESCAPE);
+        key(KEY_RIGHT, KEY_MOD_CONTROL);
+        key(KEY_END);
+        key(KEY_DELETE);
+        check_false(config.dirty());
+        key(KEY_LEFT, KEY_MOD_CONTROL);
+        key(KEY_DOWN); // Fonts follows Theme.
+        key(KEY_ENTER);
+        key(KEY_RIGHT);
+        key(KEY_ENTER);
+        check_equal(config.entries()[files.index(config, "font.ligatures")].value, std::string("false"));
+        key(KEY_DELETE);
+        check_false(config.dirty());
+        editor.edit_named(config, "font.file");
+        check_equal(editor.selection(), config.entries()[files.index(config, "font.file")].value);
+    }
+
     it("filters settings by keyboard, edits a number and saves the combined picker and editor draft") {
         using namespace gcanvas;
         using cleartty::SettingsResult;
@@ -1107,7 +1368,9 @@ suite("gCanvas tabs and panes") {
             event.action = ACTION_PRESS;
             return page.key(event);
         };
-        key(KEY_TAB);
+        key(KEY_DOWN); // Fonts
+        key(KEY_DOWN); // Startup
+        key(KEY_DOWN); // Window
         key(KEY_TAB);
         key(KEY_ENTER);
         key(KEY_DOWN);
@@ -1116,18 +1379,28 @@ suite("gCanvas tabs and panes") {
         check_true(page.typing());
         text_input_event commit{};
         commit.kind = text_input_kind::Commit;
-        commit.text = "Surface rows";
+        commit.text = "Surface resize wait ms";
         page.text_event(commit);
         key(KEY_ENTER);
-        check_equal(page.selection(), std::string("30"));
-        page.insert("0");
+        check_equal(page.selection(), std::string("100"));
+        page.insert("5001");
+        key(KEY_TAB, KEY_MOD_CONTROL); // Invalid drafts must keep focus in the detail editor.
+        key(KEY_A, KEY_MOD_CONTROL);
+        check_equal(page.selection(), std::string("5001"));
         check_true(key(KEY_S, KEY_MOD_CONTROL) == SettingsResult::Continue);
         check_true(files.read() == SettingsFixture::original);
         key(KEY_A, KEY_MOD_CONTROL);
         page.insert("87");
+        key(KEY_TAB, KEY_MOD_CONTROL);
+        key(KEY_A, KEY_MOD_CONTROL);
+        check_equal(page.selection(), page.config().document());
+        check_true(files.read() == SettingsFixture::original);
+        key(KEY_TAB, static_cast<keyboard_mod>(KEY_MOD_CONTROL | KEY_MOD_SHIFT));
+        key(KEY_ENTER);
+        check_equal(page.selection(), std::string("87"));
         check_true(key(KEY_S, KEY_MOD_CONTROL) == SettingsResult::Saved);
         cleartty::SettingsConfig saved(files.path.u8string().c_str());
-        check_equal(saved.entries()[files.index(saved, "surface.rows")].value, std::string("87"));
+        check_equal(saved.entries()[files.index(saved, "surface.resize_wait_ms")].value, std::string("87"));
         check_equal(saved.choice(cleartty::Setting::TabBar).selected, size_t{1});
     }
 
@@ -1143,8 +1416,7 @@ suite("gCanvas tabs and panes") {
             event.action = ACTION_PRESS;
             return page.key(event);
         };
-        key(KEY_UP);
-        key(KEY_TAB);
+        key(KEY_TAB, KEY_MOD_CONTROL);
         key(KEY_END, KEY_MOD_CONTROL);
         page.insert(u8"; 你好");
         key(KEY_BACKSPACE);
@@ -1186,18 +1458,48 @@ suite("gCanvas tabs and panes") {
             mouse(x, y, true);
             return mouse(x, y, false);
         };
-        click(40, 220);
+        click(599, 24); // All settings tab.
         draw();
         const auto ligatures = files.index(page.config(), "font.ligatures");
-        click(510, 125);
+        click(20, 148); // Expand Fonts.
+        draw();
+        click(52, 179); // Select the leaf without changing the value.
+        check_false(page.config().dirty());
+        draw();
+        page.move(600, 125);
+        page.scroll(-1, height); // Scroll the details down three fields.
+        draw();
+        click(600, 125);
+        check_equal(page.selection(), page.config().entries()[files.index(page.config(), "font.weight")].value);
+        page.move(60, 145);
+        page.scroll(-1, height); // Only the tree moves.
+        draw();
+        click(52, 148); // Three rows down in the tree, select size_pt.
+        click(600, 125);
+        check_equal(page.selection(), page.config().entries()[files.index(page.config(), "font.size_pt")].value);
+        page.move(60, 145);
+        page.scroll(1, height);
+        draw();
+        click(52, 179); // Re-selecting ligatures also reveals its right-hand row.
+        draw();
+        click(600, 125);
         check_equal(page.config().entries()[ligatures].value, std::string("false"));
         draw();
         click(740, 125);
         check_false(page.config().dirty());
         check_equal(page.config().entries()[ligatures].value, std::string("true"));
-        click(40, 263);
+        click(50, 426); // Collapse all.
         draw();
-        mouse(230, 93, true);
+        click(50, 426); // Expand all.
+        draw();
+        click(60, 178); // Theme > Theme files > theme.
+        draw();
+        click(600, 125);
+        check_true(page.typing());
+        check_false(page.config().dirty());
+        click(733, 24); // INI file tab.
+        draw();
+        mouse(66, 93, true);
         mouse(620, 93, false);
         check_equal(page.selection(), std::string("; Keep this comment"));
         page.insert("; replacement");
@@ -1257,6 +1559,11 @@ suite("gCanvas tabs and panes") {
         cleartty::SettingsConfig settings(path.c_str());
         check_equal(settings.choice(Setting::Theme).options.front().label, std::string("Follow system"));
         settings.select(Setting::Theme, 1);
+        settings.sync();
+        settings.set_value(files.index(settings, "app.theme_light"), std::nullopt);
+        check_false(settings.dirty());
+        check_true(settings.theme().follows_system);
+        settings.select(Setting::Theme, 1);
         check_true(settings.changed(Setting::Theme));
         settings.save();
         const auto saved = files.read();
@@ -1277,6 +1584,11 @@ suite("gCanvas tabs and panes") {
         cleartty::SettingsConfig settings(path.c_str(), themes);
         const auto& choices = settings.choice(Setting::Theme).options;
         check_equal(choices[1].label, std::string("Follow system"));
+        settings.select(Setting::Theme, 1);
+        settings.sync();
+        settings.set_value(files.index(settings, "app.theme"), std::nullopt);
+        check_false(settings.dirty());
+        check_false(settings.theme().follows_system);
         settings.select(Setting::Theme, 1);
         settings.save();
         cleartty::SettingsConfig reopened(path.c_str(), themes);
@@ -1314,12 +1626,70 @@ suite("gCanvas tabs and panes") {
         context.draw_frame();
         const auto pixels = context.read_pixels();
         check_equal(pixels.size(), size_t{width * height * 4});
-        const auto sample = static_cast<size_t>((263 * width + 450) * 4);
+        const auto sample = static_cast<size_t>((220 * width + 450) * 4);
         check_equal(pixels[sample], uint8_t{0x24});
         check_equal(pixels[sample + 1], uint8_t{0x3b});
         check_equal(pixels[sample + 2], uint8_t{0x52});
         context.present_frame();
         check_true(key(gcanvas::KEY_ESCAPE) == cleartty::SettingsResult::Cancel);
+        check_true(files.read() == SettingsFixture::original);
+    }
+
+    it("finds custom themes and independently stages light and dark choices") {
+        using cleartty::Setting;
+        SettingsFixture files;
+        files.extra_files = {files.folder / "themes" / "My Light.ini", files.folder / "themes" / "broken.ini"};
+        files.write(files.extra_files[0], "[colors]\nbackground = \"#ffeecc\"\n");
+        files.write(files.extra_files[1], "[app]\ncommand = invalid\n");
+        files.write(files.path, std::string(SettingsFixture::original) +
+            "[app]\r\ntheme_light = themes/nord.ini\r\ntheme_dark = themes/nord.ini\r\n");
+        const auto path = files.path.u8string();
+        cleartty::SettingsConfig config(path.c_str());
+        const auto select = [&](Setting field, const std::string& name) {
+            const auto& options = config.choice(field).options;
+            auto found = std::find_if(options.begin(), options.end(), [&](const auto& item) { return item.label == name; });
+            if (found == options.end()) throw std::logic_error("Missing theme " + name);
+            config.select(field, static_cast<size_t>(found - options.begin()));
+        };
+        select(Setting::ThemeLight, "My Light");
+        check_true(config.changed(Setting::Theme));
+        check_false(config.restart_required());
+        check_equal(config.theme().light.background, 0xffeeccffu);
+        check_equal(config.theme().dark.background, 0x243b52ffu);
+        check_throws_as(select(Setting::ThemeDark, "broken"), std::runtime_error);
+        check_equal(config.theme().dark.background, 0x243b52ffu);
+        select(Setting::ThemeLight, "Nord");
+        check_false(config.dirty());
+        select(Setting::ThemeDark, "My Light");
+        config.save();
+        cleartty::SettingsConfig reopened(path.c_str());
+        check_true(reopened.theme().follows_system);
+        check_equal(reopened.theme().light.background, 0x243b52ffu);
+        check_equal(reopened.theme().dark.background, 0xffeeccffu);
+    }
+
+    it("opens the theme picker from a tree search and keeps the preview across navigation") {
+        using namespace gcanvas;
+        SettingsFixture files;
+        cleartty::SettingsPage page(files.path.u8string().c_str());
+        const auto key = [&](keyboard_key code, keyboard_mod mods = {}) {
+            key_event event{};
+            event.action = ACTION_PRESS;
+            event.key = code;
+            event.mods = mods;
+            return page.key(event);
+        };
+        key(KEY_F, KEY_MOD_CONTROL);
+        page.insert("theme");
+        key(KEY_ENTER);
+        key(KEY_DOWN);
+        key(KEY_ENTER);
+        check_equal(page.config().preview().background, 0x243b52ffu);
+        key(KEY_TAB, KEY_MOD_CONTROL);
+        key(KEY_A, KEY_MOD_CONTROL);
+        check_contains(page.selection().c_str(), "theme = \"themes/nord.ini\"");
+        key(KEY_TAB, KEY_MOD_CONTROL);
+        check_equal(page.config().preview().background, 0x243b52ffu);
         check_true(files.read() == SettingsFixture::original);
     }
 
@@ -1337,8 +1707,10 @@ suite("gCanvas tabs and panes") {
             event.action = gcanvas::ACTION_RELEASE;
             return settings.click(event, 800, 500);
         };
-        check_true(click(660, 100) == cleartty::SettingsResult::Continue);
-        check_true(click(660, 172) == cleartty::SettingsResult::Continue);
+        click(60, 178); // Startup
+        click(60, 118); // Theme
+        check_true(click(660, 130) == cleartty::SettingsResult::Continue);
+        check_true(click(660, 198) == cleartty::SettingsResult::Continue);
         check_true(files.read() == SettingsFixture::original);
         check_true(click(730, 475) == cleartty::SettingsResult::Saved);
         check_contains(files.read().c_str(), "theme = \"themes/nord.ini\"");
@@ -1358,20 +1730,20 @@ suite("gCanvas tabs and panes") {
             event.action = ACTION_RELEASE;
             page.click(event, 800, height);
         };
-        click(40, 130, 500);
-        click(600, 230, 500);
+        click(55, 148, 500);
+        click(600, 260, 500);
         key_event event{};
         event.action = ACTION_PRESS;
         event.key = KEY_END;
         page.key(event, 150);
         // The fourth and last visible row must be the final font size.
-        click(600, 135, 150);
+        click(600, 119, 150);
         const auto& size = page.config().choice(cleartty::Setting::FontSize);
         check_equal(size.options.at(size.selected).value, std::string("32"));
-        click(600, 230, 500);
+        click(600, 260, 500);
         event.key = KEY_HOME;
         page.key(event, 150);
-        click(600, 40, 500);
+        click(600, 65, 500);
         check_equal(size.options.at(size.selected).value, std::string("9"));
         check_equal(files.read(), std::string(SettingsFixture::original));
     }
@@ -1388,16 +1760,16 @@ suite("gCanvas tabs and panes") {
             event.action = down ? ACTION_PRESS : ACTION_RELEASE;
             page.click(event, 800, 500);
         };
-        button(40, 130, true);
-        button(40, 130, false);
-        button(600, 230, true);
-        button(600, 230, false);
-        button(761, 50, true);
-        page.move(761, 165);
-        button(761, 165, false);
+        button(55, 148, true);
+        button(55, 148, false);
+        button(600, 260, true);
+        button(600, 260, false);
+        button(761, 55, true);
+        page.move(761, 195);
+        button(761, 195, false);
         check_false(page.config().dirty());
-        button(600, 200, true);
-        button(600, 200, false);
+        button(600, 225, true);
+        button(600, 225, false);
         const auto& size = page.config().choice(cleartty::Setting::FontSize);
         check_equal(size.options.at(size.selected).value, std::string("32"));
     }
@@ -1926,6 +2298,71 @@ suite("gCanvas pointer routing") {
         check_equal(cleartty::scroll_rows(CLEARTTY_ACTION_NONE), int64_t{0});
     }
 };
+suite("gCanvas working directories") {
+    it("inherits from the focused pane for splits and tabs without changing the startup directory") {
+        SettingsFixture files;
+        const auto project = files.folder / "project work";
+        std::filesystem::create_directory(project);
+        const auto startup = files.folder.u8string();
+        std::string path;
+#ifdef _WIN32
+        path = "/";
+#endif
+        for (unsigned char c : project.generic_u8string()) {
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                c == '/' || c == ':' || c == '-' || c == '.' || c == '_') path += c;
+            else {
+                const char digits[] = "0123456789ABCDEF";
+                path += '%';
+                path += digits[c >> 4];
+                path += digits[c & 15];
+            }
+        }
+        // Each shell prints a marker from its actual working directory. The
+        // initial pane reports a local project and the split reports a remote host.
+        files.extra_files = {files.folder / "report.txt", project / "report.txt"};
+        files.write(files.extra_files[0], "\x1b]7;file://localhost" + path + "\x07startup-ready\n");
+        files.write(files.extra_files[1], "\x1b]7;file://remote.invalid" + path + "\x07project-ready\n");
+        canvas_settings active{};
+        active.inherit_directory = true;
+        active.tab_limit = 6;
+        active.pane_limit = 2;
+        active.launch.directory = startup.c_str();
+#ifdef _WIN32
+        active.launch.command_line = "cmd.exe /d /q /c \"type report.txt & set /p answer=\"";
+#else
+        active.launch.command_line = "cat report.txt; IFS= read -r answer";
+#endif
+        cleartty::Tabs sessions(active);
+        const auto open = [&](std::u32string_view marker) {
+            check_null(sessions.open(80, 10, 8, 16));
+            check_true(wait_for_text(sessions.at(sessions.selected()), marker));
+        };
+        open(U"startup-ready");
+        check_null(sessions.split(true, 80, 10, 8, 16));
+        check_true(wait_for_text(sessions.at(0), U"project-ready"));
+        open(U"startup-ready"); // The focused split reported a remote path.
+        sessions.select(0);
+        sessions.focus_pane(0);
+        open(U"project-ready");
+        sessions.select(0);
+        active.inherit_directory = false;
+        open(U"startup-ready");
+        active.inherit_directory = true;
+        sessions.select(0);
+        sessions.close(2);
+        sessions.close_pane(0, 1);
+        std::filesystem::remove(files.extra_files[1]);
+        // Windows can retain the shell's working directory briefly after PTY close.
+        std::error_code error;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        while (!std::filesystem::remove(project, error) && error && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        check_false(std::filesystem::exists(project));
+        open(U"startup-ready"); // The original pane's directory is now gone.
+    }
+};
+
 suite("gCanvas terminal scrollback") {
     before_each() {
         settings = canvas_settings{};
@@ -1943,6 +2380,30 @@ suite("gCanvas terminal scrollback") {
 
     after_each() {
         tabs.reset();
+    }
+
+    it("uses configured scrollback and a zero resize delay for a live session") {
+        SettingsFixture files;
+        files.write(files.path, std::string(SettingsFixture::original) +
+            "[surface]\nscrollback_lines = 1\nresize_wait_ms = 0\n");
+        canvas_settings loaded{};
+        canvas_startup* raw = nullptr;
+        check_null(canvas_startup_load(files.path.u8string().c_str(), &loaded, &raw));
+        std::unique_ptr<canvas_startup, decltype(&canvas_startup_close)> owner(raw, canvas_startup_close);
+        loaded.launch.command_line = settings.launch.command_line;
+        loaded.launch.directory = nullptr;
+        cleartty::Tabs session(loaded);
+        check_null(session.open(20, 4, 8, 16));
+        auto* terminal = session.at(0);
+        check_true(wait_for_text(terminal, U"L8"));
+        check_null(canvas_terminal_scroll_view(terminal, 1));
+        check_true(canvas_terminal_at_history_start(terminal));
+        const cleartty_render_state* frame = nullptr;
+        for (int i = 0; i < 400 && !session.grid_ready(0, 0, 40, 8); ++i) {
+            check_null(session.frame(0, 0, 40, 8, 0, &frame));
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check_true(session.grid_ready(0, 0, 40, 8));
     }
 
     it("keeps the published grid during a resize burst and transfers the pending pane") {

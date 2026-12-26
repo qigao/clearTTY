@@ -12,6 +12,7 @@ extern "C" {
 typedef struct canvas_terminal canvas_terminal;
 struct cleartty_render_state;
 struct cleartty_terminal_colors;
+struct cleartty_shell_directory;
 
 typedef struct canvas_launch {
     char **argv; /* Positional CLI form. */
@@ -21,13 +22,17 @@ typedef struct canvas_launch {
     const struct cleartty_history_sink *history_sink;
     void (*output)(void *, const char *, size_t);
     void *output_context;
+    bool configured_scrollback; /* Zero lines is distinct from the default. */
+    uint32_t scrollback_lines;
 } canvas_launch;
 
-/* Set the desktop process's TERM once before starting window or PTY workers. */
+/* Set the desktop process's child environment once before starting window or PTY workers. */
 const char *canvas_terminal_setup_environment(void);
 const char *canvas_terminal_open(canvas_terminal **out, const canvas_launch *launch,
     uint16_t cols, uint16_t rows, uint32_t cell_width, uint32_t cell_height);
 void canvas_terminal_close(canvas_terminal *terminal);
+/* Returns a local directory within the caller's snapshot, or NULL to use the launch default. */
+const char *canvas_terminal_directory(canvas_terminal *terminal, struct cleartty_shell_directory *snapshot);
 const char *canvas_terminal_resize(canvas_terminal *terminal, uint16_t cols, uint16_t rows);
 /* Desktop resize handoff. One worker owns scene sync and the pending
  * frame until it completes. The window can still draw the published frame.

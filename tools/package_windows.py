@@ -27,7 +27,7 @@ def package(preset, build_dir):
         staging = Path(scratch)
         prefix = staging / stem
         run("slate", "install", "--preset", preset, "--build-dir", build_dir,
-            "--targets", "cleartty", "cleartty-icat", "cleartty-open",
+            "--targets", "cleartty", "icat", "cleartty-open",
             "--components", "runtime", "--prefix", prefix)
         staged_archive = staging / archive.name
         run("slate", "fs", "pack", "-C", staging, staged_archive, stem)

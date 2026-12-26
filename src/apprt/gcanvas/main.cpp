@@ -142,9 +142,8 @@ struct PaneTarget {
 };
 
 struct PanePreview {
-    size_t tab;
+    cleartty::PaneDropPreview target;
     cleartty::TerminalViewport bounds;
-    cleartty::PaneEdge edge;
     const char* error;
 
     void draw(gcanvas::Context& context) const {
@@ -157,6 +156,7 @@ struct PanePreview {
         context.set_line_width(2);
         context.stroke_rect(box.left + 1, box.top + 1, box.width - 2, box.height - 2);
         using cleartty::PaneEdge;
+        const auto edge = target.drop.edge;
         const char* label = error ? error : edge == PaneEdge::Left ? "Split left" :
             edge == PaneEdge::Right ? "Split right" : edge == PaneEdge::Top ? "Split above" : "Split below";
         context.use_default_font();
@@ -565,6 +565,8 @@ private:
         const auto next_theme = config.theme();
         if (saved && config.changed(Setting::TabBar))
             settings.tabs_at_bottom = config.choice(Setting::TabBar).selected != 0;
+        if (saved && config.changed(Setting::InheritDirectory))
+            settings.inherit_directory = config.choice(Setting::InheritDirectory).selected == 0;
         const bool restart = saved && config.restart_required();
         settings_page.reset();
         update_title();
@@ -1123,7 +1125,7 @@ private:
         } else {
             if (settings_preview.job.valid() && !settings_preview.loading()) settings_preview.job = {};
             // Preview the destination without changing the selected tab or routing input to it.
-            const size_t index = pane_preview ? pane_preview->tab : tabs.selected();
+            const size_t index = pane_preview ? pane_preview->target.drop.tab : tabs.selected();
             const auto projection = tabs.project(index, cols(), rows());
             const auto area = content_area();
             const auto region = bar_region();
@@ -1277,6 +1279,7 @@ public:
     }
 
     void clear_drop() {
+        joining = false;
         for (auto& item : windows) {
             item->tab_drop.reset();
             item->pane_preview.reset();
@@ -1284,13 +1287,24 @@ public:
     }
 
     void tab_drag(TerminalWindow& source, double x, double y, size_t from, bool finish) {
-        clear_drop();
         const auto drop = drop_at(source, x, y, from);
+        const auto* pane = std::get_if<JoinTarget>(&drop);
+        // Never reinterpret an invalidated preview as a detach, reorder or
+        // join to a different shell. Motion can establish a fresh preview.
+        if (finish && (joining || pane)) {
+            const auto* preview = pane && pane->window->pane_preview ? &*pane->window->pane_preview : nullptr;
+            if (!preview || !preview->target.matches(pane->drop, pane->window->tabs.id(pane->drop.tab)) || preview->error) {
+                if (preview && preview->error) source.report_error(preview->error);
+                clear_drop();
+                return;
+            }
+        }
+        clear_drop();
         if (const auto* outside = std::get_if<DetachTarget>(&drop)) {
             if (finish) pending_detach.push_back({&source, source.tabs.id(from), outside->position});
             return;
         }
-        if (const auto* pane = std::get_if<JoinTarget>(&drop)) {
+        if (pane) {
             auto& destination = *pane->window;
             const auto cols = destination.cols(), rows = destination.rows();
             if (!finish) {
@@ -1298,7 +1312,8 @@ public:
                 const auto* error = source.tabs.preview_join(from, destination.tabs, pane->drop, cols, rows, bounds);
                 const auto projection = destination.tabs.project(pane->drop.tab, cols, rows);
                 const auto box = error ? pane->bounds : destination.content_area().viewport(bounds, projection);
-                destination.pane_preview = PanePreview{pane->drop.tab, box, pane->drop.edge, error};
+                destination.pane_preview = PanePreview{{pane->drop, destination.tabs.id(pane->drop.tab)}, box, error};
+                joining = true;
                 return;
             }
             if (const auto* error = source.tabs.join(from, destination.tabs, pane->drop, cols, rows)) {
@@ -1335,6 +1350,7 @@ private:
     std::vector<std::unique_ptr<TerminalWindow>> windows;
     std::vector<std::shared_ptr<LaunchSettings>> pending;
     std::vector<DetachRequest> pending_detach;
+    bool joining = false; // Survives the destination window closing during a drag.
     std::string themes;
     uint64_t window_limit = 1;
     bool system_dark = true;
@@ -1644,6 +1660,7 @@ static int desktop_main(int argc, char** argv) {
             settings.ligatures = true;
             settings.mtsdf = true;
             settings.launch.argv = argv + font + 1;
+            settings.inherit_directory = true;
             settings.launch.directory = working_directory ? launch->directory.c_str() : nullptr;
             settings.tab_limit = CANVAS_DEFAULT_TAB_LIMIT;
             settings.pane_limit = CLEARTTY_SPLIT_MAX_PANES;
